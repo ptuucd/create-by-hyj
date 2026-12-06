@@ -5,44 +5,81 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>網站管理員後台</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #f1f5f9; color: #1e293b; margin: 0; line-height: 1.6; }
-    .topbar { background: #0f172a; color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
-    .topbar a, .topbar button { color: #e2e8f0; background: none; border: 1px solid #334155; padding: 6px 14px; border-radius: 6px; text-decoration: none; cursor: pointer; font-size: 13px; }
-    .auth-box { max-width: 420px; margin: 64px auto; background: #fff; padding: 32px; border-radius: 14px; box-shadow: 0 10px 25px rgba(0,0,0,0.06); }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif; background: #f1f5f9; color: #1e293b; margin: 0; line-height: 1.6; }
+    .topbar { background: #0f172a; color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .topbar a, .topbar button { color: #e2e8f0; background: none; border: 1px solid #334155; padding: 6px 14px; border-radius: 6px; text-decoration: none; cursor: pointer; font-size: 13px; font-family: inherit; }
+    .topbar a:hover, .topbar button:hover { background: #1e293b; }
+
+    .auth-box { max-width: 420px; width: calc(100% - 32px); margin: 56px auto; background: #fff; padding: 28px; border-radius: 14px; box-shadow: 0 10px 25px rgba(0,0,0,0.06); }
     .auth-box h2 { margin-top: 0; font-size: 22px; }
-    .dashboard { max-width: 920px; margin: 28px auto; padding: 0 20px; display: none; }
+    .dashboard { max-width: 960px; margin: 28px auto 64px; padding: 0 20px; display: none; }
     .panel { background: #fff; padding: 24px; border-radius: 12px; margin-bottom: 24px; box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
     .panel h3 { margin-top: 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
     .form-group { margin-bottom: 14px; }
     .form-group label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 5px; color: #475569; }
-    input[type="text"], input[type="password"], input[type="url"], select {
-      width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; box-sizing: border-box; font-size: 14px; font-family: inherit;
+    input[type="text"], input[type="password"], input[type="url"], select, textarea {
+      width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; font-family: inherit; background: #fff;
     }
+    textarea { resize: vertical; line-height: 1.55; }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: #2563eb; }
     .row { display: flex; gap: 12px; flex-wrap: wrap; }
     .row > div { flex: 1; min-width: 200px; }
-    .btn { background: #2563eb; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 500; }
+
+    .btn { background: #2563eb; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 500; font-family: inherit; transition: 0.15s; }
     .btn:hover { background: #1d4ed8; }
     .btn:disabled { background: #94a3b8; cursor: not-allowed; }
     .btn-danger { background: #dc2626; }
     .btn-danger:hover { background: #b91c1c; }
     .btn-secondary { background: #64748b; }
+    .btn-secondary:hover { background: #475569; }
+    .btn-outline { background: #fff; color: #334155; border: 1px solid #cbd5e1; }
+    .btn-outline:hover { background: #f8fafc; }
+    .btn-warn { background: #d97706; }
+    .btn-warn:hover { background: #b45309; }
     .btn-sm { padding: 5px 10px; font-size: 12px; }
+
     .tag-list { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
     .tag { background: #e0e7ff; color: #1e40af; padding: 5px 12px; border-radius: 16px; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
     .tag button { background: none; border: none; color: #1e40af; font-weight: bold; cursor: pointer; padding: 0; font-size: 15px; }
-    .post-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #f1f5f9; gap: 12px; }
+
+    .theme-grid { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .theme-card {
+      border: 2px solid #cbd5e1; border-radius: 10px; padding: 8px 12px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;
+      background: #fff; transition: 0.15s; font-family: inherit;
+    }
+    .theme-card:hover { border-color: #64748b; }
+    .theme-card.active { border-color: #0f172a; background: #f8fafc; box-shadow: 0 0 0 2px rgba(15,23,42,0.1); }
+    .theme-dot { width: 16px; height: 16px; border-radius: 50%; display: inline-block; border: 1px solid rgba(0,0,0,0.15); }
+
+    .post-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #f1f5f9; gap: 12px; flex-wrap: wrap; }
     .post-item:last-child { border-bottom: none; }
+    .post-item-info { flex: 1; min-width: 220px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .post-item-actions { display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0; align-items: center; }
+
+    .status-pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+    .st-published { background: #dcfce7; color: #15803d; }
+    .st-draft { background: #e2e8f0; color: #475569; }
+    .st-archived { background: #ffedd5; color: #c2410c; }
+    .pin-pill { background: #fef3c7; color: #92400e; font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+
+    .order-bar { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; display: none; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #92400e; }
+    .draft-recover-bar { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; display: none; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #1e40af; }
+
     .status { margin-top: 12px; font-size: 13px; font-weight: 500; }
     .link-switch { display: inline-block; margin-top: 14px; font-size: 13px; color: #2563eb; cursor: pointer; text-decoration: underline; }
-    .toast { position: fixed; bottom: 20px; right: 20px; background: #0f172a; color: #fff; padding: 12px 20px; border-radius: 8px; font-size: 14px; display: none; z-index: 100; }
+    .toast { position: fixed; bottom: 20px; right: 20px; max-width: calc(100vw - 40px); background: #0f172a; color: #fff; padding: 12px 18px; border-radius: 10px; font-size: 14px; display: none; z-index: 200; box-shadow: 0 10px 25px rgba(0,0,0,0.22); }
     .storage-pill { font-size: 12px; padding: 3px 10px; border-radius: 12px; font-weight: 600; }
     .storage-gdrive { background: #dcfce7; color: #166534; }
     .storage-github { background: #e2e8f0; color: #475569; }
+    .deploy-banner { display: none; background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; padding: 10px 14px; border-radius: 10px; margin-bottom: 18px; font-size: 13px; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 
     /* 匿名小建議卡片樣式 */
-    .sug-card { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .sug-card { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
     .sug-card:last-child { margin-bottom: 0; }
-    .sug-meta { font-size: 12px; color: #64748b; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+    .sug-meta { font-size: 12px; color: #64748b; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .sug-badge { background: #fef3c7; color: #92400e; padding: 2px 8px; border-radius: 10px; font-weight: 600; font-size: 11px; }
     .sug-text { font-size: 14px; color: #1e293b; white-space: pre-line; word-break: break-word; }
     .sug-config-box { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 14px; margin-top: 14px; font-size: 13px; }
@@ -55,7 +92,7 @@
     .tb-group { display: inline-flex; gap: 4px; padding-right: 8px; margin-right: 2px; border-right: 1px solid #cbd5e1; align-items: center; flex-wrap: wrap; }
     .tb-group:last-child { border-right: none; padding-right: 0; margin-right: 0; }
     .tb-label { font-size: 12px; color: #64748b; font-weight: 600; margin-right: 2px; }
-    .tb-btn { background: #fff; border: 1px solid #cbd5e1; color: #1e293b; border-radius: 5px; padding: 4px 8px; font-size: 13px; cursor: pointer; min-width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; }
+    .tb-btn { background: #fff; border: 1px solid #cbd5e1; color: #1e293b; border-radius: 5px; padding: 4px 8px; font-size: 13px; cursor: pointer; min-width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; font-family: inherit; }
     .tb-btn:hover { background: #e2e8f0; }
     .tb-btn-img { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; font-weight: 600; }
     .tb-btn-img:hover { background: #dbeafe; }
@@ -71,22 +108,48 @@
     .rich-editor-area:empty:before { content: attr(data-placeholder); color: #94a3b8; pointer-events: none; }
     .rich-editor-area a { color: #2563eb; text-decoration: underline; }
     .rich-editor-area img { max-width: 100%; height: auto; border-radius: 8px; margin: 10px 0; display: block; border: 1px solid #cbd5e1; }
+    .rich-editor-area blockquote { margin: 10px 0; padding: 8px 12px; border-left: 4px solid #2563eb; background: #f8fafc; }
     .rich-editor-area table { width: 100%; border-collapse: collapse; margin: 12px 0; }
     .rich-editor-area th, .rich-editor-area td { border: 1px solid #94a3b8; padding: 8px 10px; min-width: 60px; }
     .rich-editor-area th { background: #f1f5f9; font-weight: 600; }
 
-    .mini-modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,0.45); display: none; align-items: center; justify-content: center; z-index: 90; padding: 16px; }
-    .mini-modal { background: #fff; padding: 20px 24px; border-radius: 12px; width: 100%; max-width: 360px; box-shadow: 0 12px 30px rgba(0,0,0,0.18); }
+    .mini-modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: none; align-items: center; justify-content: center; z-index: 90; padding: 16px; }
+    .mini-modal { background: #fff; padding: 20px 24px; border-radius: 12px; width: 100%; max-width: 400px; box-shadow: 0 12px 30px rgba(0,0,0,0.18); max-height: 90vh; overflow-y: auto; }
     .mini-modal h4 { margin: 0 0 14px; font-size: 16px; }
+    .preview-modal-card { max-width: 860px; padding: 24px; }
+
+    /* 預覽視窗樣式 */
+    .preview-split { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 20px; align-items: start; }
+    .pv-card { border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+    .pv-card > img { width: 100%; height: 160px; object-fit: cover; }
+    .pv-card-body { padding: 16px; }
+    .pv-excerpt {
+      max-height: 112px; overflow: hidden; font-size: 13.5px; color: #475569; margin: 8px 0 12px;
+      -webkit-mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
+    }
+    .pv-full { border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; background: #fff; max-height: 60vh; overflow-y: auto; }
+    .pv-rich img { max-width: 100%; height: auto; border-radius: 8px; }
+    .pv-rich table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+    .pv-rich th, .pv-rich td { border: 1px solid #cbd5e1; padding: 6px 8px; }
+    .pv-rich blockquote { margin: 10px 0; padding: 8px 12px; border-left: 4px solid var(--pv-primary, #2563eb); background: #f8fafc; }
+
+    @media (max-width: 720px) {
+      .topbar { padding: 12px 16px; }
+      .dashboard { padding: 0 12px; margin-top: 16px; }
+      .panel { padding: 16px; }
+      .preview-split { grid-template-columns: 1fr; }
+      .tb-group { border-right: none; padding-right: 0; }
+    }
   </style>
 </head>
 <body>
 
   <div class="topbar">
     <strong>網站管理後台</strong>
-    <div>
-      <a href="./index.html">← 返回首頁</a>
-      <button id="logout-btn" style="display:none; margin-left:8px;" onclick="logout()">登出</button>
+    <div class="topbar-actions">
+      <a href="./index.html" target="_blank" rel="noopener">前往首頁 ↗</a>
+      <button id="logout-btn" style="display:none;" onclick="logout()">登出</button>
     </div>
   </div>
 
@@ -126,6 +189,11 @@
   <!-- 3. 管理後台主介面 -->
   <div id="dashboard-view" class="dashboard">
 
+    <div id="deploy-banner" class="deploy-banner">
+      <span>✅ 最新更改已寫入 GitHub！GitHub Pages 約需 30 秒～1 分鐘完成部署。</span>
+      <a href="./index.html" target="_blank" rel="noopener" style="color:#15803d;font-weight:700;">開新分頁查看首頁 ↗</a>
+    </div>
+
     <!-- 匿名小建議信箱與 Google 雲端橋接設定 -->
     <div class="panel">
       <h3>
@@ -137,45 +205,80 @@
       </div>
 
       <details id="sug-settings-details" style="margin-top:16px;">
-        <summary style="cursor:pointer; font-size:13px; font-weight:600; color:#2563eb;">⚙️ Google 雲端橋接設定（建議箱與 Google 雲端硬碟存圖共用）</summary>
+        <summary style="cursor:pointer; font-size:13px; font-weight:600; color:#2563eb;">⚙️ Google 雲端橋接與會員同步設定（建議箱 / 圖床 / 學生帳號同步）</summary>
         <div class="sug-config-box">
           <div style="margin-bottom:10px;">
-            <strong>1. 你的專屬金鑰：</strong>
+            <strong>1. 建議箱專屬金鑰：</strong>
             <span id="admin-sug-key" class="key-pill">計算中...</span>
             <button type="button" class="btn btn-sm btn-secondary" style="margin-left:6px;" onclick="copySugKey()">複製密鑰</button>
           </div>
-          <div class="form-group" style="margin-bottom:8px;">
-            <label>2. Google Apps Script 網頁應用程式網址</label>
-            <div style="display:flex; gap:8px;">
-              <input type="url" id="cfg-sug-url" placeholder="https://script.google.com/macros/s/.../exec" />
-              <button type="button" class="btn btn-sm" style="flex-shrink:0;" onclick="saveSuggestionUrl()">儲存網址</button>
+          <div class="form-group" style="margin-bottom:14px;">
+            <label>2. 匿名建議與存圖 Google Apps Script 網址</label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input type="url" id="cfg-sug-url" placeholder="https://script.google.com/macros/s/.../exec" style="flex:1; min-width:220px;" />
+              <button type="button" id="save-sug-url-btn" class="btn btn-sm" style="flex-shrink:0;" onclick="saveSuggestionUrl()">儲存網址</button>
             </div>
+          </div>
+
+          <hr style="border:none;border-top:1px dashed #cbd5e1;margin:14px 0;" />
+
+          <div class="form-group" style="margin-bottom:10px;">
+            <label>3. 學生會員登入與錯題同步 Apps Script 網址（對應 <code>UserSyncBackend.gs</code>）</label>
+            <input type="url" id="cfg-user-sync-url" placeholder="https://script.google.com/macros/s/.../exec" />
+          </div>
+          <div class="form-group" style="margin-bottom:10px;">
+            <label>4. Google 一鍵登入 OAuth Client ID（選填，格式：xxx.apps.googleusercontent.com）</label>
+            <input type="text" id="cfg-google-client-id" placeholder="xxxx-yyyy.apps.googleusercontent.com" />
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button type="button" id="save-user-sync-btn" class="btn btn-sm" onclick="saveUserSyncSettings()">儲存會員同步設定</button>
+            <button type="button" id="test-user-sync-btn" class="btn btn-sm btn-secondary" onclick="testUserSyncPing()">測試同步連線</button>
+            <span id="user-sync-test-status" style="font-size:12px;color:#475569;"></span>
           </div>
         </div>
       </details>
     </div>
-    
-    <!-- 網站標題與分類管理 -->
+
+    <!-- 網站標題、主題配色與分類管理 -->
     <div class="panel">
-      <h3>網站標題與分類管理</h3>
+      <h3>網站標題、主題配色與分類管理</h3>
       <div class="row">
         <div class="form-group">
           <label>網站主標題</label>
           <input type="text" id="cfg-title" />
         </div>
         <div class="form-group">
-          <label>網站副標題（選填）</label>
-          <input type="text" id="cfg-subtitle" />
+          <label>網站副標題（選填，支援直接按 Enter 換行）</label>
+          <textarea id="cfg-subtitle" rows="3" placeholder="可按 Enter 換行輸入多行公告或警語..."></textarea>
         </div>
       </div>
-      <button class="btn btn-sm" onclick="saveSiteInfo()">更新網站標題</button>
 
-      <div style="margin-top:20px;">
-        <label style="display:block; font-size:13px; font-weight:600; margin-bottom:8px; color:#475569;">自訂分類（新增後會自動出現在首頁，點擊 × 可刪除）</label>
+      <div class="form-group">
+        <label>全站主色系 / 網站主題風格</label>
+        <div class="theme-grid" id="theme-picker">
+          <button type="button" class="theme-card" data-theme="blue" onclick="selectSiteTheme('blue')">
+            <span class="theme-dot" style="background:#2563eb;"></span>預設科技藍
+          </button>
+          <button type="button" class="theme-card" data-theme="green" onclick="selectSiteTheme('green')">
+            <span class="theme-dot" style="background:#0f766e;"></span>護眼森林綠
+          </button>
+          <button type="button" class="theme-card" data-theme="orange" onclick="selectSiteTheme('orange')">
+            <span class="theme-dot" style="background:#ea580c;"></span>段考衝刺橘
+          </button>
+          <button type="button" class="theme-card" data-theme="morandi" onclick="selectSiteTheme('morandi')">
+            <span class="theme-dot" style="background:#5b6e82;"></span>簡約莫蘭迪
+          </button>
+        </div>
+      </div>
+
+      <button type="button" id="save-site-info-btn" class="btn btn-sm" onclick="saveSiteInfo()">更新標題與主題設定</button>
+
+      <div style="margin-top:22px; padding-top:16px; border-top:1px solid #f1f5f9;">
+        <label style="display:block; font-size:13px; font-weight:600; margin-bottom:8px; color:#475569;">自訂分類（顯示各分類總篇數；刪除時可選擇轉移舊文章）</label>
         <div id="category-tags" class="tag-list"></div>
-        <div style="display:flex; gap:8px; max-width:360px;">
+        <div style="display:flex; gap:8px; max-width:380px;">
           <input type="text" id="new-category-input" placeholder="輸入新分類名稱..." onkeydown="if(event.key==='Enter') addCategory()" />
-          <button class="btn btn-sm" onclick="addCategory()">新增分類</button>
+          <button type="button" id="add-cat-btn" class="btn btn-sm" onclick="addCategory()">新增分類</button>
         </div>
       </div>
     </div>
@@ -186,6 +289,15 @@
         <span id="editor-heading">發布新文章</span>
         <span id="img-storage-badge" class="storage-pill storage-github">圖片儲存：偵測中...</span>
       </h3>
+
+      <div id="draft-recover-bar" class="draft-recover-bar">
+        <span>📝 偵測到本機有尚未發布的暫存編輯內容，要恢復嗎？</span>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn btn-sm" onclick="restoreLocalAutosave()">恢復暫存</button>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="discardLocalAutosave()">捨棄</button>
+        </div>
+      </div>
+
       <input type="hidden" id="edit-post-id" value="" />
       <div class="row">
         <div class="form-group">
@@ -193,20 +305,43 @@
           <select id="post-category"></select>
         </div>
         <div class="form-group">
+          <label>發布狀態</label>
+          <select id="post-status">
+            <option value="published">✅ 已發布（顯示於首頁）</option>
+            <option value="draft">📝 草稿（僅後台可見）</option>
+            <option value="archived">📦 封存隱藏（保留資料但不顯示於首頁）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="form-group">
           <label>文章標題</label>
           <input type="text" id="post-title" placeholder="輸入文章標題" />
         </div>
-      </div>
-      <div class="form-group">
-        <label>首頁卡片封面主圖（選填，若要放多張筆記圖片請直接在下方內文點擊「🖼️ 插入圖片」）</label>
-        <input type="file" id="post-image" accept="image/*" />
-        <div id="current-image-hint" style="font-size:12px; color:#64748b; margin-top:4px; display:none;">
-          目前已有封面圖 <label style="display:inline; font-weight:normal; cursor:pointer;"><input type="checkbox" id="remove-image-chk" /> 移除現有圖片</label>
+        <div class="form-group" style="display:flex; flex-direction:column; justify-content:flex-end; padding-bottom:6px;">
+          <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; margin:0; font-size:14px; color:#1e293b;">
+            <input type="checkbox" id="post-pinned" style="width:16px;height:16px;" />
+            📌 置頂此文章（固定顯示在上方）
+          </label>
+          <label id="bump-updated-wrap" style="display:none; align-items:center; gap:8px; cursor:pointer; margin:6px 0 0; font-size:13px; color:#475569;">
+            <input type="checkbox" id="post-bump-updated" style="width:15px;height:15px;" />
+            ✨ 標記為「今日更新」（首頁會亮起已更新標籤）
+          </label>
         </div>
       </div>
 
       <div class="form-group">
-        <label>文章與筆記內容（可一次多選插入多張圖片、支援截圖 Ctrl+V 直接貼上）</label>
+        <label>首頁卡片封面主圖（選填，若要放多張筆記圖片請直接在下方內文點擊「🖼️ 插入圖片」）</label>
+        <input type="file" id="post-image" accept="image/*" />
+        <div id="current-image-hint" style="font-size:12px; color:#64748b; margin-top:6px; display:none;">
+          <img id="current-image-thumb" src="" alt="目前封面" style="max-height:64px;border-radius:6px;border:1px solid #cbd5e1;vertical-align:middle;margin-right:8px;" />
+          目前已有封面圖 <label style="display:inline; font-weight:normal; cursor:pointer; margin-left:6px;"><input type="checkbox" id="remove-image-chk" /> 移除現有圖片</label>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>文章與筆記內容（可多選插入圖片、支援 Ctrl+V 貼上截圖，從外部貼上會自動清理雜亂樣式）</label>
         <div class="editor-wrapper" id="editor-wrapper">
           <div class="editor-toolbar">
             <div class="tb-group">
@@ -215,7 +350,10 @@
                 <option value="P">一般內文</option>
                 <option value="H2">大標題</option>
                 <option value="H3">中標題</option>
+                <option value="BLOCKQUOTE">重點引用框</option>
               </select>
+              <button type="button" class="tb-btn" onmousedown="event.preventDefault()" onclick="execCmd('undo')" title="復原">↶</button>
+              <button type="button" class="tb-btn" onmousedown="event.preventDefault()" onclick="execCmd('redo')" title="重做">↷</button>
               <button type="button" class="tb-btn" onmousedown="event.preventDefault()" onclick="execCmd('bold')" title="粗體"><b>B</b></button>
               <button type="button" class="tb-btn" onmousedown="event.preventDefault()" onclick="execCmd('italic')" title="斜體"><i>I</i></button>
               <button type="button" class="tb-btn" onmousedown="event.preventDefault()" onclick="execCmd('underline')" title="底線"><u>U</u></button>
@@ -260,7 +398,8 @@
               <button type="button" class="tb-btn tb-btn-img" onmousedown="event.preventDefault()" onclick="triggerInlineImageUpload()" title="一次選取並插入多張圖片">🖼️ 插入圖片</button>
               <button type="button" class="tb-btn" onmousedown="event.preventDefault()" onclick="openLinkModal()" title="在文中插入超連結">🔗 插入連結</button>
               <button type="button" class="tb-btn" onmousedown="event.preventDefault()" onclick="openTableModal()" title="插入表格">📊 插入表格</button>
-              <button type="button" class="tb-btn" onmousedown="event.preventDefault()" onclick="execCmd('removeFormat')" title="清除選取文字格式">清除格式</button>
+              <button type="button" class="tb-btn" onmousedown="event.preventDefault()" onclick="execCmd('insertHorizontalRule')" title="插入分隔線">― 分隔線</button>
+              <button type="button" class="tb-btn" onmousedown="event.preventDefault()" onclick="clearSelectedFormatting()" title="清除選取文字格式">清除格式</button>
             </div>
           </div>
 
@@ -291,13 +430,41 @@
         </div>
       </details>
 
-      <button id="publish-btn" class="btn" onclick="submitPost()">發布文章</button>
-      <button id="cancel-edit-btn" class="btn btn-secondary" style="display:none; margin-left:8px;" onclick="resetPostForm()">取消編輯</button>
+      <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+        <button type="button" id="publish-btn" class="btn" onclick="submitPost()">發布文章</button>
+        <button type="button" class="btn btn-outline" onclick="openPreviewModal()">👁️ 預覽效果</button>
+        <button type="button" id="cancel-edit-btn" class="btn btn-secondary" style="display:none;" onclick="resetPostForm(true)">取消編輯</button>
+      </div>
     </div>
 
-    <!-- 已發布文章列表 -->
+    <!-- 文章管理列表 -->
     <div class="panel">
-      <h3>已發布文章管理</h3>
+      <h3>
+        <span>文章管理（置頂、排序與狀態篩選）</span>
+      </h3>
+
+      <div class="row" style="margin-bottom:12px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <input type="text" id="admin-post-search" placeholder="🔎 搜尋文章標題..." oninput="renderAdminPosts()" />
+        </div>
+        <div class="form-group" style="margin-bottom:0; max-width:220px;">
+          <select id="admin-post-filter-status" onchange="renderAdminPosts()">
+            <option value="all">全部狀態</option>
+            <option value="published">僅看已發布</option>
+            <option value="draft">僅看草稿</option>
+            <option value="archived">僅看封存隱藏</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="order-dirty-bar" class="order-bar">
+        <span>↕️ 文章顯示順序已調整，記得儲存才會套用到首頁！</span>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="save-order-btn" class="btn btn-sm btn-warn" onclick="savePostOrder()">💾 儲存排序</button>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="revertPostOrder()">還原順序</button>
+        </div>
+      </div>
+
       <div id="admin-post-list"></div>
     </div>
 
@@ -343,6 +510,33 @@
     </div>
   </div>
 
+  <!-- 刪除分類轉移確認視窗 -->
+  <div id="delete-cat-modal" class="mini-modal-bg" onclick="if(event.target===this) closeMiniModal('delete-cat-modal')">
+    <div class="mini-modal">
+      <h4>刪除分類並整理文章</h4>
+      <p id="del-cat-desc" style="font-size:13px; color:#475569; margin:0 0 12px;"></p>
+      <div class="form-group">
+        <label>將受影響的文章移轉至：</label>
+        <select id="del-cat-target"></select>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="closeMiniModal('delete-cat-modal')">取消</button>
+        <button type="button" id="confirm-del-cat-btn" class="btn btn-danger btn-sm" onclick="confirmDeleteCategory()">確認刪除並移轉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 發布前預覽視窗 -->
+  <div id="preview-modal" class="mini-modal-bg" onclick="if(event.target===this) closeMiniModal('preview-modal')">
+    <div class="mini-modal preview-modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h4 style="margin:0;">👁️ 首頁卡片與彈窗實際效果預覽</h4>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeMiniModal('preview-modal')">關閉預覽</button>
+      </div>
+      <div id="preview-stage"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -353,16 +547,116 @@
     };
     const API_BASE = `https://api.github.com/repos/${CONFIG.owner}/${CONFIG.repo}`;
     const CACHE_KEY = 'hyj_encrypted_auth_v2';
+    const DRAFT_AUTOSAVE_KEY = 'hyj_admin_draft_autosave_v1';
+
+    const THEME_COLORS = {
+      blue: { primary: '#2563eb', soft: '#dbeafe', text: '#1d4ed8' },
+      green: { primary: '#0f766e', soft: '#ccfbf1', text: '#0f766e' },
+      orange: { primary: '#ea580c', soft: '#ffedd5', text: '#c2410c' },
+      morandi: { primary: '#5b6e82', soft: '#e6ecf2', text: '#475569' }
+    };
 
     let activeToken = '';
     let currentEncryptedToken = '';
     let suggestionReadKey = '';
-    let siteData = { siteTitle: '我的網站', siteSubtitle: '', suggestionApiUrl: '', encryptedToken: '', encryptedUpdatedAt: 0, categories: [], posts: [] };
+    let siteData = {
+      siteTitle: '我的網站',
+      siteSubtitle: '',
+      siteTheme: 'blue',
+      suggestionApiUrl: '',
+      userSyncApiUrl: '',
+      googleClientId: '',
+      encryptedToken: '',
+      encryptedUpdatedAt: 0,
+      categories: [],
+      posts: []
+    };
     let savedRange = null;
     let isUploadingInlineImages = false;
+    let editorDirty = false;
+    let toastTimer = null;
+    let orderBackupSnapshot = null;
+    let pendingDeleteCatIndex = -1;
 
     const editorEl = document.getElementById('post-editor');
     const wrapperEl = document.getElementById('editor-wrapper');
+
+    function markEditorDirty() {
+      editorDirty = true;
+      saveLocalAutosave();
+    }
+
+    function saveLocalAutosave() {
+      const title = document.getElementById('post-title').value;
+      const html = editorEl.innerHTML;
+      if (!title.trim() && !editorEl.textContent.trim() && !editorEl.querySelector('img, table')) return;
+      try {
+        localStorage.setItem(DRAFT_AUTOSAVE_KEY, JSON.stringify({
+          editId: document.getElementById('edit-post-id').value || '',
+          category: document.getElementById('post-category').value,
+          status: document.getElementById('post-status').value,
+          pinned: document.getElementById('post-pinned').checked,
+          title,
+          contentHtml: html,
+          linkText: document.getElementById('post-link-text').value,
+          linkUrl: document.getElementById('post-link-url').value,
+          savedAt: Date.now()
+        }));
+      } catch (e) {}
+    }
+
+    function checkLocalAutosave() {
+      try {
+        const raw = localStorage.getItem(DRAFT_AUTOSAVE_KEY);
+        if (!raw) return;
+        const d = JSON.parse(raw);
+        if (d && (d.title || d.contentHtml)) {
+          document.getElementById('draft-recover-bar').style.display = 'flex';
+        }
+      } catch (e) {}
+    }
+
+    function restoreLocalAutosave() {
+      try {
+        const d = JSON.parse(localStorage.getItem(DRAFT_AUTOSAVE_KEY) || 'null');
+        if (!d) return;
+        document.getElementById('edit-post-id').value = d.editId || '';
+        document.getElementById('editor-heading').textContent = d.editId ? '編輯文章（已恢復暫存）' : '發布新文章（已恢復暫存）';
+        document.getElementById('post-category').value = d.category || '';
+        document.getElementById('post-status').value = d.status || 'published';
+        document.getElementById('post-pinned').checked = Boolean(d.pinned);
+        document.getElementById('post-title').value = d.title || '';
+        editorEl.innerHTML = sanitizeAdminEditorHtml(d.contentHtml || '');
+        document.getElementById('post-link-text').value = d.linkText || '';
+        document.getElementById('post-link-url').value = d.linkUrl || '';
+        document.getElementById('bump-updated-wrap').style.display = d.editId ? 'inline-flex' : 'none';
+        document.getElementById('publish-btn').textContent = d.editId ? '儲存修改' : '發布文章';
+        document.getElementById('cancel-edit-btn').style.display = d.editId ? 'inline-block' : 'none';
+        document.getElementById('draft-recover-bar').style.display = 'none';
+        editorDirty = true;
+        showToast('已恢復上次未發布的暫存內容！');
+      } catch (e) {}
+    }
+
+    function discardLocalAutosave() {
+      try { localStorage.removeItem(DRAFT_AUTOSAVE_KEY); } catch (e) {}
+      document.getElementById('draft-recover-bar').style.display = 'none';
+    }
+
+    window.addEventListener('beforeunload', (e) => {
+      if (editorDirty || orderBackupSnapshot) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
+
+    ['post-title', 'post-category', 'post-status', 'post-pinned', 'post-link-text', 'post-link-url'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', markEditorDirty);
+      }
+    });
+    editorEl.addEventListener('input', markEditorDirty);
 
     function updateStorageBadge() {
       const badge = document.getElementById('img-storage-badge');
@@ -374,6 +668,13 @@
         badge.className = 'storage-pill storage-github';
         badge.textContent = '圖片存至 GitHub（設定上方網址可改存 Google 雲端）';
       }
+    }
+
+    function selectSiteTheme(themeKey) {
+      siteData.siteTheme = themeKey;
+      document.querySelectorAll('.theme-card').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.theme === themeKey);
+      });
     }
 
     function saveSelection() {
@@ -410,9 +711,54 @@
       document.getElementById('inline-image-input').click();
     }
 
+    function sanitizePastedHtml(htmlStr) {
+      const doc = new DOMParser().parseFromString(htmlStr, 'text/html');
+      doc.querySelectorAll('script, style, meta, link, iframe, object, embed, svg, math, form').forEach(el => el.remove());
+      doc.querySelectorAll('*').forEach(el => {
+        [...el.attributes].forEach(attr => {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith('on') || name === 'class' || name === 'id') {
+            el.removeAttribute(attr.name);
+          }
+          if (name === 'style') {
+            // 只保留安全且有用的語意顏色/螢光/粗斜體/對齊，清掉外部字型、字體大小與雜亂白底/黑底
+            const safeProps = [];
+            if (el.style.color) safeProps.push(`color:${el.style.color}`);
+            if (el.style.backgroundColor && !/^rgba?\(\s*255,\s*255,\s*255/i.test(el.style.backgroundColor)) {
+              safeProps.push(`background-color:${el.style.backgroundColor}`);
+            }
+            if (el.style.fontWeight) safeProps.push(`font-weight:${el.style.fontWeight}`);
+            if (el.style.fontStyle) safeProps.push(`font-style:${el.style.fontStyle}`);
+            if (el.style.textAlign) safeProps.push(`text-align:${el.style.textAlign}`);
+            if (safeProps.length > 0) el.setAttribute('style', safeProps.join(';'));
+            else el.removeAttribute('style');
+          }
+          if (name === 'href' && /^\s*(javascript|vbscript|data):/i.test(attr.value)) {
+            el.removeAttribute(attr.name);
+          }
+        });
+      });
+      return doc.body.innerHTML;
+    }
+
+    function sanitizeAdminEditorHtml(raw) {
+      const doc = new DOMParser().parseFromString(String(raw || ''), 'text/html');
+      doc.querySelectorAll('script, style, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
+      doc.querySelectorAll('*').forEach(el => {
+        [...el.attributes].forEach(attr => {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith('on')) el.removeAttribute(attr.name);
+          if (name === 'href' && /^\s*(javascript|vbscript|data):/i.test(attr.value)) el.removeAttribute(attr.name);
+          if (name === 'src' && /^\s*(javascript|vbscript):/i.test(attr.value)) el.removeAttribute(attr.name);
+        });
+      });
+      return doc.body.innerHTML;
+    }
+
     editorEl.addEventListener('paste', (e) => {
-      const items = e.clipboardData && e.clipboardData.items;
-      if (!items) return;
+      const clipboard = e.clipboardData;
+      if (!clipboard) return;
+      const items = clipboard.items || [];
       const imageFiles = [];
       for (const item of items) {
         if (item.kind === 'file' && item.type.startsWith('image/')) {
@@ -424,6 +770,15 @@
         e.preventDefault();
         saveSelection();
         handleInlineImages(imageFiles);
+        return;
+      }
+
+      const pastedHtml = clipboard.getData('text/html');
+      if (pastedHtml) {
+        e.preventDefault();
+        const cleaned = sanitizePastedHtml(pastedHtml);
+        document.execCommand('insertHTML', false, cleaned);
+        markEditorDirty();
       }
     });
 
@@ -449,19 +804,19 @@
     });
 
     async function uploadSingleImage(file) {
-      const compressedB64 = await compressImageToBase64(file);
+      const { base64, mimeType, ext } = await compressImageToBase64(file);
       const gasUrl = (siteData.suggestionApiUrl || '').trim();
 
       if (gasUrl) {
-        const fileName = `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.jpg`;
+        const fileName = `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
         const res = await fetch(gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
             action: 'uploadImage',
             key: suggestionReadKey,
-            base64: compressedB64,
-            mimeType: 'image/jpeg',
+            base64,
+            mimeType,
             fileName
           })
         });
@@ -474,13 +829,13 @@
 
       const ym = new Date().toISOString().slice(0, 7);
       const uniqueId = Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-      const imgPath = `images/${ym}/img_${uniqueId}.jpg`;
+      const imgPath = `images/${ym}/img_${uniqueId}.${ext}`;
       const imgRes = await fetch(`${API_BASE}/contents/${imgPath}`, {
         method: 'PUT',
         headers: { 'Authorization': `Bearer ${activeToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: `Upload ${imgPath}`,
-          content: compressedB64,
+          content: base64,
           branch: CONFIG.branch
         })
       });
@@ -519,6 +874,9 @@
           img.src = localPreviewUrl;
           img.setAttribute('data-gh-src', finalUrl);
           img.alt = '筆記圖片';
+          img.onload = () => {
+            try { URL.revokeObjectURL(localPreviewUrl); } catch (e) {}
+          };
 
           const pAfter = document.createElement('p');
           pAfter.innerHTML = '<br>';
@@ -539,6 +897,7 @@
           }
 
           saveSelection();
+          markEditorDirty();
           successCount++;
         }
         showToast(`已成功上傳 ${successCount} 張圖片至 ${targetLabel}！`);
@@ -567,6 +926,7 @@
       } catch (e) {}
       document.execCommand(cmd, false, val);
       saveSelection();
+      markEditorDirty();
     }
 
     function execFormatBlock(tag) {
@@ -574,6 +934,15 @@
       restoreSelection();
       document.execCommand('formatBlock', false, tag);
       saveSelection();
+      markEditorDirty();
+    }
+
+    function clearSelectedFormatting() {
+      restoreSelection();
+      document.execCommand('removeFormat', false, null);
+      document.execCommand('formatBlock', false, 'P');
+      saveSelection();
+      markEditorDirty();
     }
 
     function openLinkModal() {
@@ -602,7 +971,7 @@
       a.textContent = displayText;
 
       const sel = window.getSelection();
-      if (sel.rangeCount > 0) {
+      if (sel.rangeCount > 0 && editorEl.contains(sel.getRangeAt(0).commonAncestorContainer)) {
         const range = sel.getRangeAt(0);
         range.deleteContents();
         const space = document.createTextNode('\u00A0');
@@ -616,6 +985,7 @@
         editorEl.appendChild(a);
       }
       saveSelection();
+      markEditorDirty();
     }
 
     function openTableModal() {
@@ -639,8 +1009,14 @@
       }
       html += '</tbody></table><p><br></p>';
 
-      document.execCommand('insertHTML', false, html);
+      const sel = window.getSelection();
+      if (sel.rangeCount > 0 && editorEl.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+        document.execCommand('insertHTML', false, html);
+      } else {
+        editorEl.insertAdjacentHTML('beforeend', html);
+      }
       saveSelection();
+      markEditorDirty();
     }
 
     function getActiveTableCell() {
@@ -673,6 +1049,7 @@
       } else {
         tr.after(newTr);
       }
+      markEditorDirty();
     }
 
     function tableAddCol() {
@@ -688,6 +1065,7 @@
         if (refCell) refCell.after(newCell);
         else tr.appendChild(newCell);
       });
+      markEditorDirty();
     }
 
     function tableDelRow() {
@@ -695,12 +1073,10 @@
       if (!cell) return;
       const tr = cell.parentElement;
       const table = tr.closest('table');
-      if (table.querySelectorAll('tr').length <= 1) {
-        table.remove();
-      } else {
-        tr.remove();
-      }
+      if (table.querySelectorAll('tr').length <= 1) table.remove();
+      else tr.remove();
       updateTableToolbarVisibility();
+      markEditorDirty();
     }
 
     function tableDelCol() {
@@ -717,10 +1093,87 @@
         });
       }
       updateTableToolbarVisibility();
+      markEditorDirty();
     }
 
     function closeMiniModal(id) {
       document.getElementById(id).style.display = 'none';
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        ['link-modal', 'table-modal', 'delete-cat-modal', 'preview-modal'].forEach(closeMiniModal);
+      }
+    });
+
+    // === 發布前預覽效果 ===
+    function openPreviewModal() {
+      const title = document.getElementById('post-title').value.trim() || '（尚未輸入文章標題）';
+      const category = document.getElementById('post-category').value;
+      const status = document.getElementById('post-status').value;
+      const pinned = document.getElementById('post-pinned').checked;
+      const linkText = document.getElementById('post-link-text').value.trim();
+      const linkUrl = document.getElementById('post-link-url').value.trim();
+      const theme = THEME_COLORS[siteData.siteTheme || 'blue'] || THEME_COLORS.blue;
+
+      const editId = document.getElementById('edit-post-id').value;
+      const existing = editId ? siteData.posts.find(p => p.id === editId) : null;
+      let coverUrl = existing ? existing.imageUrl : '';
+      if (document.getElementById('remove-image-chk').checked) coverUrl = '';
+      const fileInput = document.getElementById('post-image');
+      if (fileInput.files && fileInput.files[0]) {
+        coverUrl = URL.createObjectURL(fileInput.files[0]);
+      }
+
+      const contentHtml = sanitizeAdminEditorHtml(editorEl.innerHTML.trim() || '<span style="color:#94a3b8;">（尚未輸入內文）</span>');
+      const statusLabel = status === 'draft' ? '📝 草稿（前台不會顯示）' : status === 'archived' ? '📦 封存（前台不會顯示）' : '✅ 已發布';
+      const today = new Date().toISOString().split('T')[0];
+
+      document.getElementById('preview-stage').innerHTML = `
+        <div style="margin-bottom:12px; font-size:13px; color:#475569;">
+          目前狀態：<strong>${statusLabel}</strong>
+        </div>
+        <div class="preview-split" style="--pv-primary:${theme.primary};">
+          <div>
+            <div style="font-size:12px;font-weight:700;color:#64748b;margin-bottom:6px;">首頁卡片樣式預覽</div>
+            <div class="pv-card" style="${pinned ? 'border-color:#fcd34d;' : ''}">
+              ${coverUrl ? `<img src="${escapeHtml(coverUrl)}" alt="封面預覽" />` : ''}
+              <div class="pv-card-body">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                    ${pinned ? '<span class="pin-pill">📌 置頂</span>' : ''}
+                    ${category ? `<span style="background:${theme.soft};color:${theme.text};padding:2px 8px;border-radius:999px;font-weight:600;">${escapeHtml(category)}</span>` : ''}
+                  </div>
+                  <span style="color:#64748b;">${today}</span>
+                </div>
+                <h3 style="margin:8px 0 6px;font-size:17px;border:none;padding:0;">${escapeHtml(title)}</h3>
+                <div class="pv-excerpt pv-rich">${contentHtml}</div>
+                <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid #f1f5f9;">
+                  <span style="font-size:12px;font-weight:600;color:${theme.primary};">點開檢閱全文 →</span>
+                  ${linkUrl ? `<span style="background:${theme.primary};color:#fff;padding:5px 12px;border-radius:6px;font-size:12px;">${escapeHtml(linkText || '前往連結')}</span>` : ''}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:12px;font-weight:700;color:#64748b;margin-bottom:6px;">點開全文彈窗樣式預覽</div>
+            <div class="pv-full pv-rich">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12px;">
+                <div style="display:flex;gap:6px;">
+                  ${pinned ? '<span class="pin-pill">📌 置頂</span>' : ''}
+                  ${category ? `<span style="background:${theme.soft};color:${theme.text};padding:2px 10px;border-radius:999px;font-weight:600;">${escapeHtml(category)}</span>` : ''}
+                </div>
+                <span style="color:#64748b;">${today}</span>
+              </div>
+              <h2 style="margin:6px 0 12px;font-size:22px;">${escapeHtml(title)}</h2>
+              ${coverUrl ? `<img src="${escapeHtml(coverUrl)}" style="max-height:240px;object-fit:cover;width:100%;border-radius:8px;margin-bottom:12px;" />` : ''}
+              <div style="font-size:15px;line-height:1.7;">${contentHtml}</div>
+              ${linkUrl ? `<div style="margin-top:16px;padding-top:12px;border-top:1px solid #e2e8f0;"><span style="display:inline-block;background:${theme.primary};color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;">${escapeHtml(linkText || '前往連結')}</span></div>` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+      document.getElementById('preview-modal').style.display = 'flex';
     }
 
     // === 加密 / 解密與 Base64 工具 ===
@@ -896,6 +1349,7 @@
         const fileRes = await fetch(`${API_BASE}/contents/data.json?ref=${CONFIG.branch}&t=${Date.now()}`, {
           headers: { 'Authorization': `Bearer ${token}` }
         });
+        if (!fileRes.ok) throw new Error('讀取遠端 data.json 失敗');
         const fileMeta = await fileRes.json();
         const existingData = JSON.parse(b64ToUtf8(fileMeta.content));
 
@@ -975,6 +1429,7 @@
       } else {
         await loadSiteData();
       }
+      checkLocalAutosave();
     }
 
     async function loadSiteData() {
@@ -982,6 +1437,7 @@
         const res = await fetch(`${API_BASE}/contents/data.json?ref=${CONFIG.branch}&t=${Date.now()}`, {
           headers: { 'Authorization': `Bearer ${activeToken}` }
         });
+        if (!res.ok) throw new Error('GitHub API read failed');
         const meta = await res.json();
         siteData = JSON.parse(b64ToUtf8(meta.content));
       } catch (e) {
@@ -995,7 +1451,11 @@
       document.getElementById('cfg-title').value = siteData.siteTitle || '';
       document.getElementById('cfg-subtitle').value = siteData.siteSubtitle || '';
       document.getElementById('cfg-sug-url').value = siteData.suggestionApiUrl || '';
-      if (!siteData.suggestionApiUrl) {
+      document.getElementById('cfg-user-sync-url').value = siteData.userSyncApiUrl || '';
+      document.getElementById('cfg-google-client-id').value = siteData.googleClientId || '';
+      selectSiteTheme(siteData.siteTheme || 'blue');
+
+      if (!siteData.suggestionApiUrl || !siteData.userSyncApiUrl) {
         document.getElementById('sug-settings-details').open = true;
       }
       updateStorageBadge();
@@ -1008,6 +1468,10 @@
       const getRes = await fetch(`${API_BASE}/contents/data.json?ref=${CONFIG.branch}&t=${Date.now()}`, {
         headers: { 'Authorization': `Bearer ${activeToken}` }
       });
+      if (!getRes.ok) {
+        if (getRes.status === 401) throw new Error('GitHub Token 已過期或無效，請登出重設');
+        throw new Error(`無法取得遠端 data.json（HTTP ${getRes.status}）`);
+      }
       const meta = await getRes.json();
       const latestRemote = JSON.parse(b64ToUtf8(meta.content));
 
@@ -1028,24 +1492,88 @@
           branch: CONFIG.branch
         })
       });
-      if (!putRes.ok) throw new Error('儲存資料失敗');
+      if (!putRes.ok) {
+        if (putRes.status === 409) throw new Error('遠端資料版本衝突（409），請重新整理頁面後再儲存');
+        throw new Error(`儲存資料失敗（HTTP ${putRes.status}）`);
+      }
+      document.getElementById('deploy-banner').style.display = 'flex';
       if (!silent) {
         showToast('已成功儲存！（首頁約 30 秒～1 分鐘完成更新）');
       }
     }
 
-    // === 匿名小建議讀取與管理 ===
-    function copySugKey() {
-      navigator.clipboard.writeText(suggestionReadKey);
-      showToast('已複製專屬讀取密鑰！');
+    // === 匿名小建議與會員同步設定 ===
+    async function copySugKey() {
+      try {
+        await navigator.clipboard.writeText(suggestionReadKey);
+        showToast('已複製專屬讀取密鑰！');
+      } catch (e) {
+        showToast('自動複製失敗，請手動選取密鑰複製');
+      }
     }
 
     async function saveSuggestionUrl() {
+      const btn = document.getElementById('save-sug-url-btn');
+      const prev = siteData.suggestionApiUrl || '';
       const url = document.getElementById('cfg-sug-url').value.trim();
-      siteData.suggestionApiUrl = url;
-      updateStorageBadge();
-      await commitDataJson('Update suggestion API URL');
-      loadSuggestions();
+      btn.disabled = true;
+      try {
+        siteData.suggestionApiUrl = url;
+        updateStorageBadge();
+        await commitDataJson('Update suggestion API URL');
+        loadSuggestions();
+      } catch (err) {
+        siteData.suggestionApiUrl = prev;
+        updateStorageBadge();
+        alert('儲存網址失敗：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function saveUserSyncSettings() {
+      const btn = document.getElementById('save-user-sync-btn');
+      const prevUrl = siteData.userSyncApiUrl || '';
+      const prevCid = siteData.googleClientId || '';
+      btn.disabled = true;
+      try {
+        siteData.userSyncApiUrl = document.getElementById('cfg-user-sync-url').value.trim();
+        siteData.googleClientId = document.getElementById('cfg-google-client-id').value.trim();
+        await commitDataJson('Update user sync & Google Sign-In settings');
+      } catch (err) {
+        siteData.userSyncApiUrl = prevUrl;
+        siteData.googleClientId = prevCid;
+        alert('儲存設定失敗：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function testUserSyncPing() {
+      const url = document.getElementById('cfg-user-sync-url').value.trim();
+      const statusEl = document.getElementById('user-sync-test-status');
+      const btn = document.getElementById('test-user-sync-btn');
+      if (!url) {
+        statusEl.style.color = '#dc2626';
+        statusEl.textContent = '請先填入會員同步 Apps Script 網址';
+        return;
+      }
+      btn.disabled = true;
+      statusEl.style.color = '#2563eb';
+      statusEl.textContent = '正在連線檢查...';
+      try {
+        const sep = url.includes('?') ? '&' : '?';
+        const res = await fetch(`${url}${sep}action=ping&t=${Date.now()}`);
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || '服務異常');
+        statusEl.style.color = '#16a34a';
+        statusEl.textContent = `連線正常！Google 登入：${data.googleLoginReady ? '已就緒' : '後端未填 Client ID'}｜Gmail 驗證信：${data.emailOtpReady ? '可用' : '今日額度不足'}`;
+      } catch (err) {
+        statusEl.style.color = '#dc2626';
+        statusEl.textContent = '連線失敗：' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     async function loadSuggestions() {
@@ -1055,7 +1583,7 @@
 
       if (!apiUrl) {
         badgeEl.textContent = '0';
-        listEl.innerHTML = '<p style="color:#64748b; font-size:13px; margin:0;">尚未設定網址，請展開下方「⚙️ Google 雲端橋接設定」完成綁定。</p>';
+        listEl.innerHTML = '<p style="color:#64748b; font-size:13px; margin:0;">尚未設定網址，請展開下方「⚙️ Google 雲端橋接與會員同步設定」完成綁定。</p>';
         return;
       }
 
@@ -1108,43 +1636,132 @@
       }
     }
 
+    // === 網站標題、主題與分類管理 ===
     async function saveSiteInfo() {
-      siteData.siteTitle = document.getElementById('cfg-title').value.trim();
-      siteData.siteSubtitle = document.getElementById('cfg-subtitle').value.trim();
-      await commitDataJson('Update site title');
+      const btn = document.getElementById('save-site-info-btn');
+      const prevTitle = siteData.siteTitle;
+      const prevSub = siteData.siteSubtitle;
+      const prevTheme = siteData.siteTheme;
+      btn.disabled = true;
+      try {
+        siteData.siteTitle = document.getElementById('cfg-title').value.trim();
+        siteData.siteSubtitle = document.getElementById('cfg-subtitle').value.replace(/\r\n/g, '\n').trim();
+        await commitDataJson('Update site title, subtitle, and theme');
+      } catch (err) {
+        siteData.siteTitle = prevTitle;
+        siteData.siteSubtitle = prevSub;
+        siteData.siteTheme = prevTheme;
+        selectSiteTheme(prevTheme || 'blue');
+        alert('更新網站設定失敗：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     function renderAdminCategories() {
       const tagsEl = document.getElementById('category-tags');
       const selectEl = document.getElementById('post-category');
       const cats = siteData.categories || [];
+      const counts = {};
+      cats.forEach(c => { counts[c] = 0; });
+      (siteData.posts || []).forEach(p => {
+        if (p.category && counts[p.category] !== undefined) counts[p.category]++;
+      });
 
+      const currentSelectVal = selectEl.value;
       tagsEl.innerHTML = cats.length > 0
-        ? cats.map((c, idx) => `<span class="tag">${escapeHtml(c)} <button onclick="deleteCategory(${idx})" title="刪除分類">×</button></span>`).join('')
+        ? cats.map((c, idx) => `<span class="tag">${escapeHtml(c)} <span style="opacity:0.75;font-size:12px;">(${counts[c] || 0})</span> <button type="button" onclick="requestDeleteCategory(${idx})" title="刪除分類">×</button></span>`).join('')
         : '<span style="color:#94a3b8; font-size:13px;">目前尚無分類，請在下方新增</span>';
 
       selectEl.innerHTML = '<option value="">未分類</option>' + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      if (currentSelectVal && cats.includes(currentSelectVal)) {
+        selectEl.value = currentSelectVal;
+      }
     }
 
     async function addCategory() {
       const input = document.getElementById('new-category-input');
+      const btn = document.getElementById('add-cat-btn');
       const name = input.value.trim();
       if (!name) return;
       if (!siteData.categories) siteData.categories = [];
       if (siteData.categories.includes(name)) { showToast('此分類已存在'); return; }
 
-      siteData.categories.push(name);
-      input.value = '';
-      renderAdminCategories();
-      await commitDataJson(`Add category: ${name}`);
+      const prevCats = [...siteData.categories];
+      btn.disabled = true;
+      try {
+        siteData.categories.push(name);
+        input.value = '';
+        renderAdminCategories();
+        await commitDataJson(`Add category: ${name}`);
+      } catch (err) {
+        siteData.categories = prevCats;
+        renderAdminCategories();
+        alert('新增分類失敗：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
     }
 
-    async function deleteCategory(idx) {
+    async function requestDeleteCategory(idx) {
       const target = siteData.categories[idx];
-      if (!confirm(`確定要刪除「${target}」分類嗎？`)) return;
-      siteData.categories.splice(idx, 1);
-      renderAdminCategories();
-      await commitDataJson(`Delete category: ${target}`);
+      if (!target) return;
+      const affected = (siteData.posts || []).filter(p => p.category === target);
+
+      if (affected.length === 0) {
+        if (!confirm(`確定要刪除「${target}」分類嗎？`)) return;
+        const prevCats = [...siteData.categories];
+        try {
+          siteData.categories.splice(idx, 1);
+          renderAdminCategories();
+          await commitDataJson(`Delete category: ${target}`);
+        } catch (err) {
+          siteData.categories = prevCats;
+          renderAdminCategories();
+          alert('刪除分類失敗：' + err.message);
+        }
+        return;
+      }
+
+      pendingDeleteCatIndex = idx;
+      document.getElementById('del-cat-desc').textContent = `「${target}」底下目前有 ${affected.length} 篇文章，刪除分類後要如何處理這些文章？`;
+      const others = siteData.categories.filter((_, i) => i !== idx);
+      const sel = document.getElementById('del-cat-target');
+      sel.innerHTML = `<option value="">改為「未分類」</option>` +
+        others.map(c => `<option value="${escapeHtml(c)}">移轉至「${escapeHtml(c)}」</option>`).join('');
+      document.getElementById('delete-cat-modal').style.display = 'flex';
+    }
+
+    async function confirmDeleteCategory() {
+      if (pendingDeleteCatIndex < 0) return;
+      const idx = pendingDeleteCatIndex;
+      const target = siteData.categories[idx];
+      const newCategory = document.getElementById('del-cat-target').value;
+      const btn = document.getElementById('confirm-del-cat-btn');
+
+      const prevCats = [...siteData.categories];
+      const prevPostCats = (siteData.posts || []).map(p => p.category);
+      btn.disabled = true;
+
+      try {
+        siteData.categories.splice(idx, 1);
+        (siteData.posts || []).forEach(p => {
+          if (p.category === target) p.category = newCategory;
+        });
+        closeMiniModal('delete-cat-modal');
+        renderAdminCategories();
+        renderAdminPosts();
+        await commitDataJson(`Delete category ${target} and reassign posts`);
+      } catch (err) {
+        siteData.categories = prevCats;
+        (siteData.posts || []).forEach((p, i) => { p.category = prevPostCats[i]; });
+        renderAdminCategories();
+        renderAdminPosts();
+        alert('刪除分類失敗：' + err.message);
+      } finally {
+        pendingDeleteCatIndex = -1;
+        btn.disabled = false;
+      }
     }
 
     // === 抽取文章中所有 Google 雲端硬碟圖片 ID ===
@@ -1169,7 +1786,7 @@
       return Array.from(ids);
     }
 
-    // === 文章發布 / 編輯 / 刪除 ===
+    // === 文章發布 / 編輯 / 複製 / 置頂 / 排序 / 刪除 ===
     async function submitPost() {
       if (isUploadingInlineImages) {
         alert('請等待內文圖片上傳完成後再發布！');
@@ -1179,6 +1796,8 @@
       const btn = document.getElementById('publish-btn');
       const editId = document.getElementById('edit-post-id').value;
       const category = document.getElementById('post-category').value;
+      const status = document.getElementById('post-status').value || 'published';
+      const pinned = document.getElementById('post-pinned').checked;
       const title = document.getElementById('post-title').value.trim();
       const contentHtml = getCleanEditorHtml();
       const plainText = editorEl.textContent.trim();
@@ -1206,20 +1825,27 @@
           imageUrl = await uploadSingleImage(fileInput.files[0]);
         }
 
+        const today = new Date().toISOString().split('T')[0];
+
         if (existingPost) {
-          Object.assign(existingPost, { category, title, content: contentHtml, imageUrl, linkText, linkUrl });
+          const bumpUpdated = document.getElementById('post-bump-updated').checked;
+          Object.assign(existingPost, {
+            category, status, pinned, title, content: contentHtml, imageUrl, linkText, linkUrl
+          });
+          if (bumpUpdated) existingPost.updatedAt = today;
           await commitDataJson(`Edit post: ${title}`);
         } else {
-          const today = new Date().toISOString().split('T')[0];
           siteData.posts.unshift({
             id: 'post_' + Date.now(),
-            category, title, content: contentHtml, imageUrl, linkText, linkUrl,
+            category, status, pinned, title, content: contentHtml, imageUrl, linkText, linkUrl,
             createdAt: today
           });
           await commitDataJson(`Publish post: ${title}`);
         }
 
-        resetPostForm();
+        discardLocalAutosave();
+        resetPostForm(false);
+        renderAdminCategories();
         renderAdminPosts();
       } catch (err) {
         alert(`發生錯誤：${err.message}`);
@@ -1230,29 +1856,74 @@
     }
 
     function editPost(id) {
+      if (editorDirty && !confirm('編輯區尚有未儲存的內容，確定要載入這篇文章覆蓋目前編輯區嗎？')) {
+        return;
+      }
       const post = siteData.posts.find(p => p.id === id);
       if (!post) return;
       document.getElementById('edit-post-id').value = post.id;
       document.getElementById('editor-heading').textContent = '編輯文章';
       document.getElementById('post-category').value = post.category || '';
+      document.getElementById('post-status').value = post.status || 'published';
+      document.getElementById('post-pinned').checked = Boolean(post.pinned);
+      document.getElementById('post-bump-updated').checked = false;
+      document.getElementById('bump-updated-wrap').style.display = 'inline-flex';
       document.getElementById('post-title').value = post.title;
 
       const raw = String(post.content || '');
-      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table)\b/i.test(raw);
-      editorEl.innerHTML = hasHtmlTag ? raw : escapeHtml(raw).replace(/\n/g, '<br>');
+      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|blockquote|hr|code|pre|mark)\b/i.test(raw);
+      editorEl.innerHTML = hasHtmlTag ? sanitizeAdminEditorHtml(raw) : escapeHtml(raw).replace(/\n/g, '<br>');
 
       document.getElementById('post-link-text').value = post.linkText || '';
       document.getElementById('post-link-url').value = post.linkUrl || '';
       document.getElementById('remove-image-chk').checked = false;
-      document.getElementById('current-image-hint').style.display = post.imageUrl ? 'block' : 'none';
+      const hintEl = document.getElementById('current-image-hint');
+      hintEl.style.display = post.imageUrl ? 'block' : 'none';
+      document.getElementById('current-image-thumb').src = post.imageUrl || '';
+
       document.getElementById('publish-btn').textContent = '儲存修改';
       document.getElementById('cancel-edit-btn').style.display = 'inline-block';
+      editorDirty = false;
       document.getElementById('editor-panel').scrollIntoView({ behavior: 'smooth' });
     }
 
-    function resetPostForm() {
+    function duplicatePost(id) {
+      if (editorDirty && !confirm('編輯區尚有未儲存的內容，確定要套用這篇文章作為新文章範本嗎？')) {
+        return;
+      }
+      const post = siteData.posts.find(p => p.id === id);
+      if (!post) return;
+      document.getElementById('edit-post-id').value = '';
+      document.getElementById('editor-heading').textContent = '複製為新文章';
+      document.getElementById('post-category').value = post.category || '';
+      document.getElementById('post-status').value = 'draft';
+      document.getElementById('post-pinned').checked = false;
+      document.getElementById('bump-updated-wrap').style.display = 'none';
+      document.getElementById('post-title').value = `${post.title} (複製)`;
+
+      const raw = String(post.content || '');
+      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|blockquote|hr|code|pre|mark)\b/i.test(raw);
+      editorEl.innerHTML = hasHtmlTag ? sanitizeAdminEditorHtml(raw) : escapeHtml(raw).replace(/\n/g, '<br>');
+
+      document.getElementById('post-link-text').value = post.linkText || '';
+      document.getElementById('post-link-url').value = post.linkUrl || '';
+      document.getElementById('remove-image-chk').checked = false;
+      document.getElementById('current-image-hint').style.display = 'none';
+      document.getElementById('publish-btn').textContent = '發布文章';
+      document.getElementById('cancel-edit-btn').style.display = 'inline-block';
+      markEditorDirty();
+      document.getElementById('editor-panel').scrollIntoView({ behavior: 'smooth' });
+      showToast('已複製內容至編輯區（預設為草稿狀態，可調整後發布）');
+    }
+
+    function resetPostForm(askConfirm = false) {
+      if (askConfirm && editorDirty && !confirm('確定要取消編輯並清空目前輸入的內容嗎？')) return;
       document.getElementById('edit-post-id').value = '';
       document.getElementById('editor-heading').textContent = '發布新文章';
+      document.getElementById('post-status').value = 'published';
+      document.getElementById('post-pinned').checked = false;
+      document.getElementById('post-bump-updated').checked = false;
+      document.getElementById('bump-updated-wrap').style.display = 'none';
       document.getElementById('post-title').value = '';
       editorEl.innerHTML = '';
       document.getElementById('table-tools-bar').style.display = 'none';
@@ -1262,6 +1933,59 @@
       document.getElementById('current-image-hint').style.display = 'none';
       document.getElementById('publish-btn').textContent = '發布文章';
       document.getElementById('cancel-edit-btn').style.display = 'none';
+      editorDirty = false;
+      discardLocalAutosave();
+    }
+
+    async function togglePinPost(id) {
+      const post = siteData.posts.find(p => p.id === id);
+      if (!post) return;
+      const prev = Boolean(post.pinned);
+      post.pinned = !prev;
+      renderAdminPosts();
+      try {
+        await commitDataJson(`${post.pinned ? 'Pin' : 'Unpin'} post: ${post.title}`);
+      } catch (err) {
+        post.pinned = prev;
+        renderAdminPosts();
+        alert('更新置頂狀態失敗：' + err.message);
+      }
+    }
+
+    function movePostOrder(id, delta) {
+      const idx = siteData.posts.findIndex(p => p.id === id);
+      const targetIdx = idx + delta;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= siteData.posts.length) return;
+      if (!orderBackupSnapshot) {
+        orderBackupSnapshot = [...siteData.posts];
+      }
+      const [item] = siteData.posts.splice(idx, 1);
+      siteData.posts.splice(targetIdx, 0, item);
+      document.getElementById('order-dirty-bar').style.display = 'flex';
+      renderAdminPosts();
+    }
+
+    function revertPostOrder() {
+      if (!orderBackupSnapshot) return;
+      siteData.posts = orderBackupSnapshot;
+      orderBackupSnapshot = null;
+      document.getElementById('order-dirty-bar').style.display = 'none';
+      renderAdminPosts();
+      showToast('已還原文章順序');
+    }
+
+    async function savePostOrder() {
+      const btn = document.getElementById('save-order-btn');
+      btn.disabled = true;
+      try {
+        await commitDataJson('Reorder posts');
+        orderBackupSnapshot = null;
+        document.getElementById('order-dirty-bar').style.display = 'none';
+      } catch (err) {
+        alert('儲存排序失敗：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     async function deletePost(id) {
@@ -1272,13 +1996,21 @@
 
       const candidateIds = extractGoogleDriveFileIds(targetPost);
       const title = targetPost.title;
+      const prevPosts = [...siteData.posts];
 
-      // 先從文章列表移除並寫入 data.json
-      siteData.posts.splice(idx, 1);
-      renderAdminPosts();
-      await commitDataJson(`Delete post: ${title}`, true);
+      try {
+        siteData.posts.splice(idx, 1);
+        renderAdminCategories();
+        renderAdminPosts();
+        await commitDataJson(`Delete post: ${title}`, true);
+      } catch (err) {
+        siteData.posts = prevPosts;
+        renderAdminCategories();
+        renderAdminPosts();
+        alert('刪除文章失敗：' + err.message);
+        return;
+      }
 
-      // 過濾掉其他剩餘文章仍有使用的圖片 ID，避免誤刪
       const stillUsedIds = new Set();
       siteData.posts.forEach(p => {
         extractGoogleDriveFileIds(p).forEach(fid => stillUsedIds.add(fid));
@@ -1306,7 +2038,7 @@
         } catch (err) {
           console.error('同步刪除雲端圖片失敗:', err);
         }
-        showToast('文章已刪除，但雲端圖片清理失敗（請確認 Apps Script 已部署為新版本）');
+        showToast('文章已刪除，但雲端圖片清理失敗');
       } else {
         showToast('已成功刪除文章！（首頁約 30 秒～1 分鐘完成更新）');
       }
@@ -1314,39 +2046,93 @@
 
     function renderAdminPosts() {
       const list = document.getElementById('admin-post-list');
-      if (!siteData.posts || siteData.posts.length === 0) {
-        list.innerHTML = '<p style="color:#64748b; font-size:14px;">目前尚未發布任何文章。</p>';
+      const kw = (document.getElementById('admin-post-search').value || '').trim().toLowerCase();
+      const statusFilter = document.getElementById('admin-post-filter-status').value || 'all';
+      const canReorder = !kw && statusFilter === 'all';
+
+      const posts = (siteData.posts || []).filter(p => {
+        const st = p.status || 'published';
+        if (statusFilter !== 'all' && st !== statusFilter) return false;
+        if (kw && !String(p.title || '').toLowerCase().includes(kw)) return false;
+        return true;
+      });
+
+      if (posts.length === 0) {
+        list.innerHTML = '<p style="color:#64748b; font-size:14px;">目前沒有符合條件的文章。</p>';
         return;
       }
-      list.innerHTML = siteData.posts.map(p => `
-        <div class="post-item">
-          <div>
-            ${p.category ? `<span class="tag" style="padding:2px 8px; font-size:12px;">${escapeHtml(p.category)}</span>` : ''}
-            <strong style="margin-left:${p.category ? '6px' : '0'};">${escapeHtml(p.title)}</strong>
-            <span style="color:#94a3b8; font-size:12px; margin-left:8px;">${escapeHtml(p.createdAt)}</span>
+
+      const statusMap = {
+        published: { text: '已發布', cls: 'st-published' },
+        draft: { text: '草稿', cls: 'st-draft' },
+        archived: { text: '封存', cls: 'st-archived' }
+      };
+
+      list.innerHTML = posts.map((p, idx) => {
+        const st = statusMap[p.status || 'published'] || statusMap.published;
+        return `
+          <div class="post-item">
+            <div class="post-item-info">
+              <span class="status-pill ${st.cls}">${st.text}</span>
+              ${p.pinned ? '<span class="pin-pill">📌 置頂</span>' : ''}
+              ${p.category ? `<span class="tag" style="padding:2px 8px; font-size:12px;">${escapeHtml(p.category)}</span>` : ''}
+              <strong>${escapeHtml(p.title)}</strong>
+              <span style="color:#94a3b8; font-size:12px;">${escapeHtml(p.createdAt || '')}${p.updatedAt ? ` (修:${escapeHtml(p.updatedAt)})` : ''}</span>
+            </div>
+            <div class="post-item-actions">
+              ${canReorder ? `
+                <button type="button" class="btn btn-sm btn-outline" onclick="movePostOrder('${escapeJs(p.id)}', -1)" ${idx === 0 ? 'disabled' : ''} title="上移">↑</button>
+                <button type="button" class="btn btn-sm btn-outline" onclick="movePostOrder('${escapeJs(p.id)}', 1)" ${idx === posts.length - 1 ? 'disabled' : ''} title="下移">↓</button>
+              ` : ''}
+              <button type="button" class="btn btn-sm btn-outline" onclick="togglePinPost('${escapeJs(p.id)}')" title="切換置頂">${p.pinned ? '取消置頂' : '📌 置頂'}</button>
+              <button type="button" class="btn btn-sm btn-outline" onclick="duplicatePost('${escapeJs(p.id)}')" title="複製成新文章">📋 複製</button>
+              <button type="button" class="btn btn-sm btn-secondary" onclick="editPost('${escapeJs(p.id)}')">編輯</button>
+              <button type="button" class="btn btn-sm btn-danger" onclick="deletePost('${escapeJs(p.id)}')">刪除</button>
+            </div>
           </div>
-          <div style="display:flex; gap:6px; flex-shrink:0;">
-            <button class="btn btn-sm btn-secondary" onclick="editPost('${escapeJs(p.id)}')">編輯</button>
-            <button class="btn btn-sm btn-danger" onclick="deletePost('${escapeJs(p.id)}')">刪除</button>
-          </div>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
     function compressImageToBase64(file) {
       return new Promise((resolve, reject) => {
+        const objUrl = URL.createObjectURL(file);
         const img = new Image();
         img.onload = () => {
+          try { URL.revokeObjectURL(objUrl); } catch (e) {}
           const maxW = 1200;
           const scale = img.width > maxW ? maxW / img.width : 1;
           const canvas = document.createElement('canvas');
-          canvas.width = img.width * scale;
-          canvas.height = img.height * scale;
-          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.82).split(',')[1]);
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+
+          const isPng = file.type === 'image/png';
+          if (isPng && file.size < 450 * 1024) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve({
+              base64: canvas.toDataURL('image/png').split(',')[1],
+              mimeType: 'image/png',
+              ext: 'png'
+            });
+            return;
+          }
+
+          // 若是轉成 JPEG，先填白底避免去背 PNG 變黑底
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve({
+            base64: canvas.toDataURL('image/jpeg', 0.85).split(',')[1],
+            mimeType: 'image/jpeg',
+            ext: 'jpg'
+          });
         };
-        img.onerror = reject;
-        img.src = URL.createObjectURL(file);
+        img.onerror = (err) => {
+          try { URL.revokeObjectURL(objUrl); } catch (e) {}
+          reject(err);
+        };
+        img.src = objUrl;
       });
     }
 
@@ -1362,7 +2148,8 @@
       const t = document.getElementById('toast');
       t.textContent = msg;
       t.style.display = 'block';
-      setTimeout(() => t.style.display = 'none', 4000);
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { t.style.display = 'none'; }, 4000);
     }
 
     initAuth();
