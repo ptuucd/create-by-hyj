@@ -1,6 +1,7 @@
 {
   "siteTitle": "HYJ",
   "siteSubtitle": "This page by Gemini~ 看來之後會常常用到它啦~ 欸咦！如果有錯本人不負責的😗，本網站內容「僅供參考」！！！",
+  "siteTheme": "blue",
   "categories": [
     "刷題網站",
     "📢 update",
@@ -90,5 +91,7 @@
   ],
   "encryptedToken": "PGLw47IhMkqpbjbZlZD9LriOHmv0jLtvOzfQfKYHcyNx7F6Gx5ER9LKLuLu2K8o+gQkpNpHEZsA67NdqS6z/bL5arLl99lemGWIVDTzMTB3X4ngdeclE3TJLWh9FXpYlAnBCKzY6Y/14peVs0chQ+T2X5kmSQj6J+lF+xoUlAph+T8re8kFPy5k=",
   "encryptedUpdatedAt": 1795352990629,
-  "suggestionApiUrl": "https://script.google.com/macros/s/AKfycby_06g5VljmjZ3-KfEDs2XTZl9AH-kZWxuvBnMMQ4tNr7Wm1UaydKCfQTatQRk410AR/exec"
+  "suggestionApiUrl": "https://script.google.com/macros/s/AKfycby_06g5VljmjZ3-KfEDs2XTZl9AH-kZWxuvBnMMQ4tNr7Wm1UaydKCfQTatQRk410AR/exec",
+  "userSyncApiUrl": "",
+  "googleClientId": ""
 }
