@@ -179,6 +179,7 @@
       </div>
       <div class="header-actions">
         <button type="button" id="user-auth-btn" class="header-btn header-btn-user" onclick="openUserAuthModal()">👤 登入同步錯題</button>
+        <button type="button" id="portal-sync-now-btn" class="header-btn" style="display:none;" onclick="syncPortalNow()">🔄 立即同步</button>
         <button type="button" class="header-btn header-btn-accent" onclick="openSuggestModal()">💬 給個小建議</button>
         <a href="./admin.html" class="header-btn">管理員登入</a>
       </div>
@@ -231,7 +232,7 @@
     </div>
   </div>
 
-  <script src="./hyj-sync.js?v=2"></script>
+  <script src="./hyj-sync.js?v=3"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -360,13 +361,31 @@
 
     function updateUserAuthButton() {
       const btn = document.getElementById('user-auth-btn');
+      const syncBtn = document.getElementById('portal-sync-now-btn');
       if (!btn || !window.HYJ_SYNC) return;
       const user = window.HYJ_SYNC.getUser();
       if (user) {
-        btn.textContent = `☁️ ${user.nickname || '已登入'}（已同步）`;
+        btn.textContent = `☁️ ${user.nickname || '已登入'}`;
+        if (syncBtn) syncBtn.style.display = 'inline-flex';
       } else {
         btn.textContent = '👤 登入同步錯題';
+        if (syncBtn) syncBtn.style.display = 'none';
       }
+    }
+
+    async function syncPortalNow() {
+      const syncBtn = document.getElementById('portal-sync-now-btn');
+      if (!window.HYJ_SYNC) return;
+      if (syncBtn) {
+        syncBtn.disabled = true;
+        syncBtn.textContent = '⏳ 同步中...';
+      }
+      await window.HYJ_SYNC.syncNow('pull');
+      if (syncBtn) {
+        syncBtn.disabled = false;
+        syncBtn.textContent = '🔄 立即同步';
+      }
+      renderPosts();
     }
 
     function openUserAuthModal() {
@@ -453,15 +472,20 @@
       const stats = window.HYJ_SYNC.getQuizStats(quizId);
       if (!stats) return '';
 
-      const hasAnyActivity = stats.doneCount > 0 || stats.wrongCount > 0 || stats.lastVisitedAt > 0;
+      const cur = stats.cursor;
+      const hasCursor = Boolean(cur && (cur.idx > 0 || cur.deckLen > 0));
+      const curPos = cur ? (cur.idx + 1) : 0;
+      const curTotal = (cur && cur.deckLen) || stats.totalQuestions || 0;
+      const hasAnyActivity = stats.doneCount > 0 || stats.wrongCount > 0 || stats.lastVisitedAt > 0 || (cur && cur.idx > 0);
       const visitText = stats.lastVisitedAt ? `🕒 上次練習：${formatRelativeTime(stats.lastVisitedAt)}` : '尚未開始刷題';
       const wrongText = stats.wrongCount > 0 ? `<span class="quiz-wrong-pill">📕 錯題本 ${stats.wrongCount} 題</span>` : '<span>錯題本 0 題</span>';
-      const pct = stats.totalQuestions > 0 && stats.doneCount > 0
-        ? Math.min(100, Math.round((stats.doneCount / stats.totalQuestions) * 100))
-        : 0;
-      const doneText = stats.totalQuestions > 0
-        ? `已刷 ${stats.doneCount} / ${stats.totalQuestions} 題 (${pct}%)`
-        : (stats.doneCount > 0 ? `已刷 ${stats.doneCount} 題` : '');
+
+      const pctBase = curTotal > 0 ? Math.max(stats.doneCount, cur && cur.idx > 0 ? curPos : 0) : 0;
+      const pct = curTotal > 0 && pctBase > 0 ? Math.min(100, Math.round((pctBase / curTotal) * 100)) : 0;
+      const posLabel = hasCursor && curTotal > 0
+        ? `📍 刷到第 ${curPos} / ${curTotal} 題`
+        : (stats.totalQuestions > 0 ? `共 ${stats.totalQuestions} 題` : '');
+      const doneText = stats.doneCount > 0 ? `（已答 ${stats.doneCount} 題）` : '';
 
       return `
         <div class="quiz-progress-box">
@@ -469,12 +493,12 @@
             <span>${visitText}</span>
             <span>${hasAnyActivity ? wrongText : '<span>點前往連結開始</span>'}</span>
           </div>
-          ${doneText ? `
-            <div class="quiz-progress-row" style="margin-top:4px;font-size:11px;color:#64748b;">
-              <span>${doneText}</span>
+          ${(posLabel || doneText) ? `
+            <div class="quiz-progress-row" style="margin-top:4px;font-size:11.5px;color:#475569;">
+              <span><strong>${posLabel}</strong>${doneText}</span>
               <span>${stats.isCloudSynced ? '☁️ 已同步' : '💾 本機紀錄'}</span>
             </div>
-            ${stats.totalQuestions > 0 ? `<div class="quiz-progress-track"><div class="quiz-progress-fill" style="width:${pct}%"></div></div>` : ''}
+            ${curTotal > 0 ? `<div class="quiz-progress-track"><div class="quiz-progress-fill" style="width:${pct}%"></div></div>` : ''}
           ` : ''}
         </div>
       `;
