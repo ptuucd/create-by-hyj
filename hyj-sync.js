@@ -1,5 +1,5 @@
 /**
- * HYJ 刷題平台 — 跨站共用帳號登入與錯題/進度雲端同步模組
+ * HYJ 刷題平台 — 跨站共用帳號登入、斷點續刷與錯題/進度雲端同步模組
  * 適用於 https://ptuucd.github.io/* 同網域下所有頁面
  */
 (function (global) {
@@ -10,11 +10,12 @@
     PROGRESS: 'hyj_cloud_progress_v1',
     LOCAL_DONE: 'hyj_local_done_v1',
     LOCAL_VISITS: 'hyj_local_visits_v1',
+    LOCAL_CURSOR: 'hyj_local_cursor_v1',
     BOOKMARKS: 'hyj_bookmarks_v1',
     ENDPOINT: 'hyj_sync_endpoint_v1'
   };
 
-  // 已發布題庫的 localStorage 對照表（讓入口頁可直接讀取舊網站進度並協助上雲）
+  // 已發布題庫的 localStorage 對照表
   const KNOWN_QUIZ_KEYS = {
     'pe2-115up': { wrongKey: 'pe_qu_259_wrong_set_v1', totalQuestions: 259 },
     'ee-ma-125': { wrongKey: 'dl_115_wrong_set_v1', totalQuestions: 180 },
@@ -31,11 +32,14 @@
     session: null,
     progressMap: {},
     attachedQuiz: null,
+    hasLocalInteraction: false,
     dirtyQueue: {},
     debounceTimers: {},
     listeners: [],
     modalInjected: false,
-    badgeEl: null,
+    dockEl: null,
+    toastEl: null,
+    toastTimer: null,
     gisLoaded: false,
     gisLoadingPromise: null,
     otpCooldownTimer: null,
@@ -79,8 +83,32 @@
     );
   }
 
-  function unionIds(a, b) {
-    return normalizeIds([...(a || []), ...(b || [])]);
+  // 把目前刷到哪裡壓縮編碼進 lastScope（<= 64 字元，完全相容既有 Google Sheets 欄位）
+  function encodeCursor(cursor) {
+    if (!cursor || typeof cursor !== 'object') return String(cursor || '').slice(0, 64);
+    const clean = (v) => String(v === undefined || v === null ? '' : v).replace(/\|/g, '_').trim();
+    const sc = clean(cursor.scope || 'all').slice(0, 16);
+    const md = clean(cursor.mode || '').slice(0, 12);
+    const idx = Math.max(0, Number(cursor.idx) || 0);
+    const qid = clean(cursor.qid || '').slice(0, 12);
+    const len = Math.max(0, Number(cursor.deckLen) || 0);
+    return `@v1|${sc}|${md}|${idx}|${qid}|${len}`.slice(0, 64);
+  }
+
+  function decodeCursor(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return null;
+    if (str.startsWith('@v1|')) {
+      const parts = str.split('|');
+      return {
+        scope: parts[1] || 'all',
+        mode: parts[2] || '',
+        idx: Math.max(0, Number(parts[3]) || 0),
+        qid: parts[4] || '',
+        deckLen: Math.max(0, Number(parts[5]) || 0)
+      };
+    }
+    return { scope: str, mode: '', idx: 0, qid: '', deckLen: 0 };
   }
 
   function extractQuizIdFromUrl(url) {
@@ -131,9 +159,7 @@
 
   function clearSession() {
     state.session = null;
-    try {
-      localStorage.removeItem(KEYS.SESSION);
-    } catch (e) {}
+    try { localStorage.removeItem(KEYS.SESSION); } catch (e) {}
     state.syncState = 'idle';
     notifyListeners();
     updateBadgeUI();
@@ -149,6 +175,16 @@
         });
       } catch (e) {}
     });
+  }
+
+  function showToast(msg, durationMs = 2800) {
+    if (!state.toastEl) return;
+    state.toastEl.textContent = msg;
+    state.toastEl.style.display = 'block';
+    if (state.toastTimer) clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => {
+      if (state.toastEl) state.toastEl.style.display = 'none';
+    }, durationMs);
   }
 
   async function callApi(payload, options = {}) {
@@ -195,8 +231,7 @@
 
     if (opts.skipRemoteConfig) return;
 
-    // 若是在獨立題庫站（或緩存超過 5 分鐘），向入口站 data.json 讀取最新後端設定
-    const stale = !cached || (Date.now() - (cached.updatedAt || 0) > 5 * 60 * 1000);
+    const stale = !cached || (Date.now() - (cached.updatedAt || 0) > 3 * 60 * 1000);
     if (stale && /^https?:/i.test(global.location.protocol)) {
       const dataUrl = global.location.pathname.includes('/create-by-hyj/')
         ? `./data.json?t=${Date.now()}`
@@ -223,6 +258,7 @@
     const cfg = KNOWN_QUIZ_KEYS[quizId];
     const doneMap = safeReadJson(KEYS.LOCAL_DONE, {});
     const visitMap = safeReadJson(KEYS.LOCAL_VISITS, {});
+    const cursorMap = safeReadJson(KEYS.LOCAL_CURSOR, {});
     const cloud = state.progressMap[quizId] || null;
 
     let localWrong = null;
@@ -233,23 +269,30 @@
 
     const localDone = Array.isArray(doneMap[quizId]) ? normalizeIds(doneMap[quizId]) : null;
     const localVisit = Number(visitMap[quizId]) || 0;
+    const localCursor = cursorMap[quizId] || null;
+    const cloudCursor = cloud && cloud.lastScope ? decodeCursor(cloud.lastScope) : null;
+    const effectiveCursor = (cloud && (!localCursor || (cloud.updatedAt || 0) >= (localCursor.updatedAt || 0)))
+      ? cloudCursor
+      : localCursor;
 
     return {
       wrongIds: localWrong !== null ? localWrong : (cloud ? cloud.wrongIds || [] : []),
       doneIds: localDone !== null ? localDone : (cloud ? cloud.doneIds || [] : []),
       totalQuestions: (cfg && cfg.totalQuestions) || (cloud && cloud.totalQuestions) || 0,
       lastVisitedAt: Math.max(localVisit, (cloud && cloud.lastVisitedAt) || 0),
+      cursor: effectiveCursor,
       hasLocalData: Boolean((localWrong && localWrong.length > 0) || (localDone && localDone.length > 0) || localVisit > 0)
     };
   }
 
-  function applyCloudToLocalStorage(progressMap) {
+  function applyCloudToLocalStorage(progressMap, allowCursorRestore = true) {
     if (!progressMap || typeof progressMap !== 'object') return;
     state.progressMap = progressMap;
     safeWriteJson(KEYS.PROGRESS, progressMap);
 
     const doneMap = safeReadJson(KEYS.LOCAL_DONE, {});
     const visitMap = safeReadJson(KEYS.LOCAL_VISITS, {});
+    const cursorMap = safeReadJson(KEYS.LOCAL_CURSOR, {});
 
     Object.keys(progressMap).forEach(qid => {
       const entry = progressMap[qid];
@@ -264,15 +307,23 @@
       if (entry.lastVisitedAt) {
         visitMap[qid] = Math.max(Number(visitMap[qid]) || 0, Number(entry.lastVisitedAt) || 0);
       }
+      const decoded = decodeCursor(entry.lastScope);
+      if (decoded) {
+        cursorMap[qid] = Object.assign({ updatedAt: entry.updatedAt || Date.now() }, decoded);
+      }
     });
 
     safeWriteJson(KEYS.LOCAL_DONE, doneMap);
     safeWriteJson(KEYS.LOCAL_VISITS, visitMap);
+    safeWriteJson(KEYS.LOCAL_CURSOR, cursorMap);
 
     if (state.attachedQuiz && progressMap[state.attachedQuiz.quizId]) {
       const mine = progressMap[state.attachedQuiz.quizId];
       if (typeof state.attachedQuiz.onCloudUpdate === 'function') {
-        state.attachedQuiz.onCloudUpdate(mine);
+        state.attachedQuiz.onCloudUpdate(mine, {
+          cursor: decodeCursor(mine.lastScope),
+          allowCursorRestore: allowCursorRestore && !state.hasLocalInteraction
+        });
       }
     }
     notifyListeners();
@@ -292,9 +343,11 @@
           doneIds: normalizeIds(liveSnap.doneIds),
           totalQuestions: liveSnap.totalQuestions || snap.totalQuestions,
           lastVisitedAt: Math.max(liveSnap.lastVisitedAt || 0, snap.lastVisitedAt),
+          lastScope: liveSnap.cursor ? encodeCursor(liveSnap.cursor) : (liveSnap.lastScope || ''),
           hasLocalData: Boolean(
             (liveSnap.wrongIds && liveSnap.wrongIds.length) ||
-            (liveSnap.doneIds && liveSnap.doneIds.length)
+            (liveSnap.doneIds && liveSnap.doneIds.length) ||
+            (liveSnap.cursor && liveSnap.cursor.idx > 0)
           )
         };
       }
@@ -304,6 +357,7 @@
           wrongIds: snap.wrongIds,
           doneIds: snap.doneIds,
           totalQuestions: snap.totalQuestions,
+          lastScope: snap.lastScope || '',
           lastVisitedAt: snap.lastVisitedAt,
           mergeGuest: true,
           updatedAt: Date.now()
@@ -311,7 +365,6 @@
       }
     });
 
-    // 合併個人常用書籤
     const localBm = safeReadJson(KEYS.BOOKMARKS, []);
     const mergedBm = Array.from(new Set([...(cloudBookmarks || []), ...(Array.isArray(localBm) ? localBm : [])]));
     safeWriteJson(KEYS.BOOKMARKS, mergedBm);
@@ -333,10 +386,10 @@
       } catch (e) {}
     }
 
-    applyCloudToLocalStorage(finalMap);
+    applyCloudToLocalStorage(finalMap, true);
   }
 
-  async function pullAllProgress() {
+  async function pullAllProgress(forceCursorRestore = false) {
     if (!state.session || !state.apiUrl) return null;
     state.syncState = 'syncing';
     updateBadgeUI();
@@ -350,7 +403,8 @@
         const mergedBm = Array.from(new Set([...res.bookmarks, ...(Array.isArray(localBm) ? localBm : [])]));
         safeWriteJson(KEYS.BOOKMARKS, mergedBm);
       }
-      applyCloudToLocalStorage(res.progress || {});
+      if (forceCursorRestore) state.hasLocalInteraction = false;
+      applyCloudToLocalStorage(res.progress || {}, true);
       state.syncState = 'synced';
       updateBadgeUI();
       return res.progress || {};
@@ -367,11 +421,24 @@
     const wrongIds = payload.wrongIds !== undefined ? normalizeIds(payload.wrongIds) : undefined;
     const doneIds = payload.doneIds !== undefined ? normalizeIds(payload.doneIds) : undefined;
 
-    // 永遠先更新本地快取
+    if (payload.userInteracted) {
+      state.hasLocalInteraction = true;
+    }
+
     const doneMap = safeReadJson(KEYS.LOCAL_DONE, {});
     if (doneIds !== undefined) {
       doneMap[quizId] = doneIds;
       safeWriteJson(KEYS.LOCAL_DONE, doneMap);
+    }
+
+    let encodedScope = '';
+    if (payload.cursor) {
+      encodedScope = encodeCursor(payload.cursor);
+      const cursorMap = safeReadJson(KEYS.LOCAL_CURSOR, {});
+      cursorMap[quizId] = Object.assign({ updatedAt: now }, payload.cursor);
+      safeWriteJson(KEYS.LOCAL_CURSOR, cursorMap);
+    } else if (payload.lastScope !== undefined) {
+      encodedScope = String(payload.lastScope || '').slice(0, 64);
     }
 
     const prev = state.progressMap[quizId] || { wrongIds: [], doneIds: [], totalQuestions: 0, attemptCount: 0 };
@@ -380,7 +447,7 @@
       doneIds: doneIds !== undefined ? doneIds : (prev.doneIds || []),
       totalQuestions: payload.totalQuestions || prev.totalQuestions || 0,
       attemptCount: Math.max(Number(payload.attemptCount) || 0, prev.attemptCount || 0),
-      lastScope: payload.lastScope !== undefined ? payload.lastScope : (prev.lastScope || ''),
+      lastScope: encodedScope || prev.lastScope || '',
       lastVisitedAt: Math.max(Number(payload.lastVisitedAt) || 0, prev.lastVisitedAt || 0, now),
       updatedAt: now
     };
@@ -395,17 +462,17 @@
       clearTimeout(state.debounceTimers[quizId]);
     }
     if (immediate) {
-      flushQuizProgress(quizId, false);
+      return flushQuizProgress(quizId, false);
     } else {
       state.debounceTimers[quizId] = setTimeout(() => {
         flushQuizProgress(quizId, false);
-      }, 4500);
+      }, 1500);
     }
   }
 
   async function flushQuizProgress(quizId, keepalive = false) {
     const pending = state.dirtyQueue[quizId];
-    if (!pending || !state.session || !state.apiUrl) return;
+    if (!pending || !state.session || !state.apiUrl) return true;
     delete state.dirtyQueue[quizId];
     if (state.debounceTimers[quizId]) {
       clearTimeout(state.debounceTimers[quizId]);
@@ -427,11 +494,12 @@
       state.syncState = 'synced';
       updateBadgeUI();
       notifyListeners();
+      return true;
     } catch (e) {
-      // 失敗則放回 dirtyQueue 下次再補送
       state.dirtyQueue[quizId] = pending;
       state.syncState = 'error';
       updateBadgeUI();
+      return false;
     }
   }
 
@@ -451,6 +519,60 @@
       token: state.session.token,
       items
     }, { keepalive: true }).catch(() => {});
+  }
+
+  // 一鍵「立即同步」核心函式
+  async function syncNow(preferDirection = 'auto') {
+    injectStylesAndModal();
+    if (!state.session) {
+      // 未登入時先存下本地題庫進度，並跳出登入提示
+      if (state.attachedQuiz && typeof state.attachedQuiz.getSnapshot === 'function') {
+        const snap = state.attachedQuiz.getSnapshot();
+        pushQuizProgress(state.attachedQuiz.quizId, Object.assign({ lastVisitedAt: Date.now() }, snap), false);
+      }
+      showToast('已先保存於本機，登入 Google 或 Email 帳號即可立即同步上雲！', 3200);
+      openAuthModal();
+      return false;
+    }
+
+    if (!state.apiUrl) {
+      showToast('尚未完成雲端網址設定，請稍候再試');
+      return false;
+    }
+
+    state.syncState = 'syncing';
+    updateBadgeUI();
+
+    try {
+      const hasQuiz = Boolean(state.attachedQuiz && state.attachedQuiz.quizId && typeof state.attachedQuiz.getSnapshot === 'function');
+      const shouldPush = preferDirection === 'push' || (preferDirection === 'auto' && hasQuiz && (state.hasLocalInteraction || Object.keys(state.dirtyQueue).length > 0));
+
+      if (shouldPush && hasQuiz) {
+        const qid = state.attachedQuiz.quizId;
+        const snap = state.attachedQuiz.getSnapshot();
+        const ok = await pushQuizProgress(qid, Object.assign({ lastVisitedAt: Date.now() }, snap), true);
+        if (!ok) throw new Error('上傳失敗');
+        const curPos = snap.cursor ? (snap.cursor.idx + 1) : 1;
+        const total = snap.cursor && snap.cursor.deckLen ? snap.cursor.deckLen : snap.totalQuestions;
+        showToast(total ? `✅ 已立即同步至雲端（目前第 ${curPos} / ${total} 題）` : '✅ 已立即同步至雲端！');
+        return true;
+      } else {
+        const map = await pullAllProgress(preferDirection === 'pull');
+        if (!map) throw new Error('拉取失敗');
+        if (hasQuiz && map[state.attachedQuiz.quizId]) {
+          const cur = decodeCursor(map[state.attachedQuiz.quizId].lastScope);
+          showToast(cur && cur.deckLen ? `✅ 已從雲端同步最新進度（第 ${cur.idx + 1} / ${cur.deckLen} 題）` : '✅ 已從雲端拉取最新進度！');
+        } else {
+          showToast(`✅ 已從雲端同步完成（共 ${Object.keys(map).length} 科紀錄）`);
+        }
+        return true;
+      }
+    } catch (err) {
+      state.syncState = 'error';
+      updateBadgeUI();
+      showToast('⚠️ 同步失敗，請確認網路連線後再試');
+      return false;
+    }
   }
 
   function recordVisit(quizId) {
@@ -479,6 +601,7 @@
       doneCount: snap.doneIds.length,
       totalQuestions: snap.totalQuestions || (cloud && cloud.totalQuestions) || 0,
       lastVisitedAt: snap.lastVisitedAt,
+      cursor: snap.cursor,
       isCloudSynced: Boolean(state.session && cloud)
     };
   }
@@ -536,7 +659,7 @@
     return res;
   }
 
-  // ================= Auth Modal & Floating Badge UI =================
+  // ================= Auth Modal & Floating Dock UI =================
 
   function injectStylesAndModal() {
     if (state.modalInjected) return;
@@ -544,19 +667,39 @@
 
     const style = document.createElement('style');
     style.textContent = `
-      .hyj-sync-pill {
-        position: fixed; right: 16px; bottom: 16px; z-index: 9990;
-        background: #0f172a; color: #f8fafc; border: 1px solid #334155;
-        border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 600;
-        display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
-        box-shadow: 0 8px 20px rgba(15,23,42,0.22); font-family: system-ui, -apple-system, sans-serif;
-        transition: transform 0.15s, background 0.15s;
+      .hyj-sync-dock {
+        position: fixed; right: 14px; bottom: 14px; z-index: 9990;
+        display: inline-flex; align-items: center; gap: 6px;
+        background: rgba(15, 23, 42, 0.94); backdrop-filter: blur(8px);
+        padding: 5px; border-radius: 999px; border: 1px solid #334155;
+        box-shadow: 0 8px 22px rgba(15,23,42,0.28);
+        font-family: system-ui, -apple-system, sans-serif;
       }
-      .hyj-sync-pill:hover { transform: translateY(-2px); background: #1e293b; }
+      .hyj-sync-pill, .hyj-sync-now-btn {
+        border: none; border-radius: 999px; padding: 7px 12px; font-size: 12.5px; font-weight: 600;
+        display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+        font-family: inherit; transition: background 0.15s, transform 0.12s;
+      }
+      .hyj-sync-now-btn {
+        background: #2563eb; color: #fff;
+      }
+      .hyj-sync-now-btn:hover { background: #1d4ed8; }
+      .hyj-sync-now-btn:disabled { opacity: 0.7; cursor: wait; }
+      .hyj-sync-pill {
+        background: transparent; color: #f8fafc;
+      }
+      .hyj-sync-pill:hover { background: rgba(255,255,255,0.12); }
       .hyj-sync-dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; display: inline-block; }
       .hyj-sync-dot.ok { background: #22c55e; }
       .hyj-sync-dot.busy { background: #f59e0b; }
       .hyj-sync-dot.err { background: #ef4444; }
+      .hyj-sync-toast {
+        position: fixed; right: 16px; bottom: 68px; z-index: 9991;
+        background: #0f172a; color: #f8fafc; padding: 9px 14px; border-radius: 10px;
+        font-size: 13px; font-weight: 500; box-shadow: 0 10px 24px rgba(0,0,0,0.25);
+        border: 1px solid #334155; max-width: calc(100vw - 32px); display: none;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
       .hyj-auth-backdrop {
         position: fixed; inset: 0; background: rgba(15,23,42,0.65); z-index: 10000;
         display: none; align-items: center; justify-content: center; padding: 16px;
@@ -603,6 +746,11 @@
     `;
     document.head.appendChild(style);
 
+    const toastEl = document.createElement('div');
+    toastEl.className = 'hyj-sync-toast';
+    document.body.appendChild(toastEl);
+    state.toastEl = toastEl;
+
     const modal = document.createElement('div');
     modal.id = 'hyj-auth-modal';
     modal.className = 'hyj-auth-backdrop';
@@ -613,22 +761,25 @@
         <button type="button" class="hyj-auth-close" id="hyj-auth-close-btn" title="關閉">✕</button>
         <div id="hyj-auth-logged-in" style="display:none;">
           <h3 style="margin:0 0 6px;font-size:19px;">☁️ 跨站同步帳號</h3>
-          <p style="margin:0 0 14px;font-size:13px;color:#64748b;">你在所有 <code>ptuucd.github.io</code> 刷題網站的錯題本與進度都會自動備份到雲端。</p>
+          <p style="margin:0 0 14px;font-size:13px;color:#64748b;">你在所有 <code>ptuucd.github.io</code> 刷題網站的錯題本、已刷進度與看到第幾題都會同步到雲端。</p>
           <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-bottom:14px;">
             <div style="font-weight:700;font-size:15px;" id="hyj-user-name-display"></div>
             <div style="font-size:13px;color:#64748b;margin-top:2px;" id="hyj-user-email-display"></div>
             <div style="font-size:12px;color:#16a34a;margin-top:6px;" id="hyj-user-sync-summary"></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="hyj-btn" style="flex:1;" id="hyj-manual-pull-btn">🔄 立即從雲端拉取同步</button>
-            <button type="button" class="hyj-btn hyj-btn-danger" id="hyj-logout-btn">登出</button>
+            <button type="button" class="hyj-btn" style="flex:1;" id="hyj-manual-push-btn">⬆️ 上傳目前進度</button>
+            <button type="button" class="hyj-btn hyj-btn-outline" style="flex:1;" id="hyj-manual-pull-btn">⬇️ 從雲端拉取</button>
+          </div>
+          <div style="margin-top:8px;">
+            <button type="button" class="hyj-btn hyj-btn-danger" style="width:100%;" id="hyj-logout-btn">登出帳號</button>
           </div>
           <div class="hyj-status" id="hyj-account-status"></div>
         </div>
 
         <div id="hyj-auth-guest">
           <h3 style="margin:0 0 4px;font-size:19px;">👤 學生帳號登入 / 註冊</h3>
-          <p style="margin:0 0 12px;font-size:13px;color:#64748b;">登入後在所有刷題網站都能自動儲存錯題本與進度，換手機、電腦都不遺失。</p>
+          <p style="margin:0 0 12px;font-size:13px;color:#64748b;">登入後在所有刷題網站都能自動儲存錯題本與目前刷到第幾題，換手機、電腦都不遺失。</p>
 
           <div id="hyj-google-wrap">
             <div id="hyj-google-btn-slot" class="hyj-google-slot"></div>
@@ -642,7 +793,6 @@
             <button type="button" class="hyj-auth-tab" data-tab="reset">忘記密碼</button>
           </div>
 
-          <!-- Login Form -->
           <div id="hyj-panel-login">
             <div class="hyj-fg">
               <label>Email 信箱</label>
@@ -655,7 +805,6 @@
             <button type="button" class="hyj-btn" style="width:100%;" id="hyj-login-submit">登入並同步</button>
           </div>
 
-          <!-- Register Form -->
           <div id="hyj-panel-register" style="display:none;">
             <div class="hyj-fg">
               <label>Email 信箱（將透過 Gmail 寄送 6 位數驗證碼）</label>
@@ -679,7 +828,6 @@
             <button type="button" class="hyj-btn" style="width:100%;" id="hyj-reg-submit">驗證並完成註冊</button>
           </div>
 
-          <!-- Reset Password Form -->
           <div id="hyj-panel-reset" style="display:none;">
             <div class="hyj-fg">
               <label>已註冊的 Email 信箱</label>
@@ -808,14 +956,25 @@
       }
     };
 
+    document.getElementById('hyj-manual-push-btn').onclick = async () => {
+      const accStatus = document.getElementById('hyj-account-status');
+      accStatus.style.color = '#2563eb';
+      accStatus.textContent = '正在上傳至雲端...';
+      const ok = await syncNow('push');
+      accStatus.style.color = ok ? '#16a34a' : '#dc2626';
+      accStatus.textContent = ok ? '已立即上傳目前題庫進度到 Google 雲端！' : '上傳失敗（若在首頁請用下方「從雲端拉取」）';
+      renderAuthModalState();
+    };
+
     document.getElementById('hyj-manual-pull-btn').onclick = async () => {
       const accStatus = document.getElementById('hyj-account-status');
       accStatus.style.color = '#2563eb';
-      accStatus.textContent = '同步中...';
-      const map = await pullAllProgress();
+      accStatus.textContent = '正在從雲端拉取...';
+      const map = await pullAllProgress(true);
       if (map) {
         accStatus.style.color = '#16a34a';
-        accStatus.textContent = `已完成雲端同步（共 ${Object.keys(map).length} 科紀錄）`;
+        accStatus.textContent = `已完成雲端拉取同步（共 ${Object.keys(map).length} 科紀錄）`;
+        renderAuthModalState();
       } else {
         accStatus.style.color = '#dc2626';
         accStatus.textContent = '同步失敗，請檢查網路後再試';
@@ -948,8 +1107,11 @@
       document.getElementById('hyj-user-name-display').textContent = state.session.user.nickname || '使用者';
       document.getElementById('hyj-user-email-display').textContent = state.session.user.email || '';
       const count = Object.keys(state.progressMap || {}).length;
-      document.getElementById('hyj-user-sync-summary').textContent = `目前已儲存 ${count} 個科目的錯題與作答紀錄`;
-      document.getElementById('hyj-account-status').textContent = '';
+      document.getElementById('hyj-user-sync-summary').textContent = `目前已儲存 ${count} 個科目的錯題與斷點進度`;
+      const pushBtn = document.getElementById('hyj-manual-push-btn');
+      if (pushBtn) {
+        pushBtn.style.display = state.attachedQuiz ? 'inline-block' : 'none';
+      }
     } else {
       loggedInEl.style.display = 'none';
       guestEl.style.display = 'block';
@@ -971,7 +1133,9 @@
   }
 
   function updateBadgeUI() {
-    if (!state.badgeEl) return;
+    if (!state.dockEl) return;
+    const syncBtn = state.dockEl.querySelector('.hyj-sync-now-btn');
+    const pillBtn = state.dockEl.querySelector('.hyj-sync-pill');
     const dotClass = !state.session
       ? 'hyj-sync-dot'
       : state.syncState === 'syncing'
@@ -981,21 +1145,39 @@
           : 'hyj-sync-dot ok';
 
     const label = state.session && state.session.user
-      ? `${escapeHtml(state.session.user.nickname)}・${state.syncState === 'syncing' ? '同步中' : state.syncState === 'error' ? '重試同步' : '已同步'}`
-      : '登入同步錯題';
+      ? `${escapeHtml(state.session.user.nickname)}`
+      : '登入帳號';
 
-    state.badgeEl.innerHTML = `<span class="${dotClass}"></span><span>${label}</span>`;
+    if (pillBtn) {
+      pillBtn.innerHTML = `<span class="${dotClass}"></span><span>${label}</span>`;
+    }
+    if (syncBtn) {
+      syncBtn.disabled = state.syncState === 'syncing';
+      syncBtn.textContent = state.syncState === 'syncing' ? '⏳ 同步中...' : '🔄 立即同步';
+    }
   }
 
-  function injectFloatingBadge() {
-    if (state.badgeEl) return;
+  function injectFloatingDock() {
+    if (state.dockEl) return;
     injectStylesAndModal();
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'hyj-sync-pill';
-    btn.onclick = openAuthModal;
-    document.body.appendChild(btn);
-    state.badgeEl = btn;
+    const dock = document.createElement('div');
+    dock.className = 'hyj-sync-dock';
+
+    const syncBtn = document.createElement('button');
+    syncBtn.type = 'button';
+    syncBtn.className = 'hyj-sync-now-btn';
+    syncBtn.textContent = '🔄 立即同步';
+    syncBtn.onclick = () => syncNow('auto');
+
+    const pillBtn = document.createElement('button');
+    pillBtn.type = 'button';
+    pillBtn.className = 'hyj-sync-pill';
+    pillBtn.onclick = openAuthModal;
+
+    dock.appendChild(syncBtn);
+    dock.appendChild(pillBtn);
+    document.body.appendChild(dock);
+    state.dockEl = dock;
     updateBadgeUI();
   }
 
@@ -1007,11 +1189,11 @@
     await resolveEndpoints(opts);
 
     if (opts.showFloatingBadge) {
-      injectFloatingBadge();
+      injectFloatingDock();
     }
 
     if (state.session && state.apiUrl) {
-      await pullAllProgress();
+      await pullAllProgress(false);
     }
     notifyListeners();
   }
@@ -1027,10 +1209,13 @@
       visitMap[quizId] = Date.now();
       safeWriteJson(KEYS.LOCAL_VISITS, visitMap);
 
-      if (state.session && state.progressMap[quizId] && typeof opts.onCloudUpdate === 'function') {
-        opts.onCloudUpdate(state.progressMap[quizId]);
+      const entry = state.progressMap[quizId];
+      if (entry && typeof opts.onCloudUpdate === 'function') {
+        opts.onCloudUpdate(entry, {
+          cursor: decodeCursor(entry.lastScope),
+          allowCursorRestore: !state.hasLocalInteraction
+        });
       } else if (typeof opts.getSnapshot === 'function') {
-        // 無論已登入或訪客模式，都將最新題數與本地錯題紀錄寫入進度快取
         const snap = opts.getSnapshot();
         pushQuizProgress(quizId, Object.assign({ lastVisitedAt: Date.now() }, snap), false);
       }
@@ -1049,6 +1234,10 @@
     KNOWN_QUIZ_KEYS,
     init,
     attachQuiz,
+    syncNow,
+    showToast,
+    encodeCursor,
+    decodeCursor,
     extractQuizIdFromUrl,
     getUser: () => (state.session ? state.session.user : null),
     isLoggedIn: () => Boolean(state.session && state.session.token),
