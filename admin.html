@@ -101,7 +101,7 @@
     .fs-step-btn { padding: 0 6px; font-weight: 700; font-size: 12.5px; }
     .fs-combo { position: relative; display: inline-flex; align-items: center; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; height: 28px; }
     .fs-combo:focus-within { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,0.12); }
-    .fs-input { width: 36px; height: 26px; border: none; outline: none; text-align: center; font-size: 13px; font-weight: 600; color: #1e293b; background: transparent; padding: 0 2px; border-radius: 4px 0 0 4px; font-family: inherit; }
+    .fs-combo input[type="text"].fs-input { width: 38px; flex: 0 0 38px; height: 26px; border: none; outline: none; text-align: center; font-size: 13px; font-weight: 600; color: #1e293b; background: transparent; padding: 0 2px; border-radius: 4px 0 0 4px; font-family: inherit; }
     .fs-drop-btn { border: none; border-left: 1px solid #e2e8f0; background: #f8fafc; height: 26px; width: 20px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: #475569; padding: 0; border-radius: 0 4px 4px 0; }
     .fs-drop-btn:hover { background: #e2e8f0; }
     .fs-menu { position: absolute; top: calc(100% + 4px); left: 0; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; box-shadow: 0 10px 26px rgba(15,23,42,0.16); padding: 6px; z-index: 60; width: 176px; display: none; grid-template-columns: repeat(4, 1fr); gap: 4px; }
@@ -113,9 +113,9 @@
     .swatch-btn:hover { transform: scale(1.15); border-color: #0f172a; }
     .color-picker-wrap { display: inline-flex; align-items: center; gap: 2px; background: #fff; border: 1px solid #cbd5e1; border-radius: 5px; padding: 1px 5px; height: 24px; font-size: 11px; color: #475569; cursor: pointer; }
     .color-picker-wrap input[type="color"] { border: none; width: 18px; height: 18px; padding: 0; background: none; cursor: pointer; }
-    .table-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px; background: #eff6ff; border-bottom: 1px solid #bfdbfe; font-size: 12px; align-items: center; }
-    .table-tools button { background: #fff; border: 1px solid #93c5fd; color: #1d4ed8; border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 12px; }
-    .table-tools button:hover { background: #dbeafe; }
+    .table-tools, .quote-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px; background: #eff6ff; border-bottom: 1px solid #bfdbfe; font-size: 12px; align-items: center; color: #1e40af; }
+    .table-tools button, .quote-tools button { background: #fff; border: 1px solid #93c5fd; color: #1d4ed8; border-radius: 4px; padding: 2px 10px; cursor: pointer; font-size: 12px; font-weight: 600; font-family: inherit; }
+    .table-tools button:hover, .quote-tools button:hover { background: #dbeafe; }
     .rich-editor-area { min-height: 260px; max-height: 560px; overflow-y: auto; padding: 14px 16px; outline: none; font-size: 15px; line-height: 1.7; border-radius: 0 0 8px 8px; }
     .rich-editor-area:empty:before { content: attr(data-placeholder); color: #94a3b8; pointer-events: none; }
     .rich-editor-area a { color: #2563eb; text-decoration: underline; }
@@ -362,7 +362,8 @@
                 <option value="P">一般內文</option>
                 <option value="H2">大標題</option>
                 <option value="H3">中標題</option>
-                <option value="BLOCKQUOTE">重點引用框</option>
+                <option value="BLOCKQUOTE">重點引用框（藍邊）</option>
+                <option value="UNWRAP_QUOTE">移除藍色引用框</option>
               </select>
               <div class="fs-control" title="字體大小 (8 ~ 64)">
                 <button type="button" id="fs-dec-btn" class="tb-btn fs-step-btn" onmousedown="event.preventDefault()" onclick="stepFontSize(-1)" title="縮小字體">A-</button>
@@ -426,6 +427,10 @@
 
           <input type="file" id="inline-image-input" accept="image/*" multiple style="display:none;" onchange="handleInlineImages(this.files); this.value='';" />
 
+          <div class="quote-tools" id="quote-tools-bar" style="display:none;">
+            <span>💬 目前位於「藍色引用框」內：</span>
+            <button type="button" onmousedown="event.preventDefault()" onclick="unwrapActiveBlockquote()">✕ 移除藍色引用框（保留文字）</button>
+          </div>
           <div class="table-tools" id="table-tools-bar" style="display:none;">
             <strong>表格調整：</strong>
             <button type="button" onmousedown="event.preventDefault()" onclick="tableAddRow()">+ 下方加一列</button>
@@ -1193,6 +1198,13 @@
     function execFormatBlock(tag) {
       if (!tag) return;
       restoreSelection();
+      if (tag === 'UNWRAP_QUOTE') {
+        unwrapActiveBlockquote();
+        return;
+      }
+      if (tag === 'P') {
+        unwrapBlockquotesInSelection();
+      }
       document.execCommand('formatBlock', false, tag);
       saveSelection();
       markEditorDirty();
@@ -1211,6 +1223,7 @@
           }
         });
       }
+      unwrapBlockquotesInSelection();
       document.execCommand('formatBlock', false, 'P');
       saveSelection();
       markEditorDirty();
@@ -1290,17 +1303,114 @@
       markEditorDirty();
     }
 
-    function getActiveTableCell() {
+    function getActiveAncestor(selector) {
       const sel = window.getSelection();
-      if (!sel.rangeCount) return null;
-      const node = sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode;
-      return node ? node.closest('td, th') : null;
+      let anchor = sel && sel.rangeCount ? sel.anchorNode : null;
+      if ((!anchor || !editorEl.contains(anchor)) && savedRange && editorEl.contains(savedRange.commonAncestorContainer)) {
+        anchor = savedRange.startContainer;
+      }
+      if (!anchor || !editorEl.contains(anchor)) return null;
+      const el = anchor.nodeType === 3 ? anchor.parentElement : anchor;
+      const match = el ? el.closest(selector) : null;
+      return match && editorEl.contains(match) ? match : null;
+    }
+
+    function getActiveTableCell() {
+      return getActiveAncestor('td, th');
+    }
+
+    function unwrapBlockquoteElement(bq) {
+      if (!bq || !bq.parentNode || !editorEl.contains(bq)) return false;
+      const sel = window.getSelection();
+      const hasRange = sel && sel.rangeCount > 0 && editorEl.contains(sel.getRangeAt(0).commonAncestorContainer);
+      const prevRange = hasRange ? sel.getRangeAt(0).cloneRange() : (savedRange ? savedRange.cloneRange() : null);
+
+      const parent = bq.parentNode;
+      if (!bq.firstChild) {
+        const p = document.createElement('p');
+        p.appendChild(document.createElement('br'));
+        parent.insertBefore(p, bq);
+        bq.remove();
+        if (sel) {
+          const r = document.createRange();
+          r.setStart(p, 0);
+          r.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(r);
+        }
+        return true;
+      }
+
+      while (bq.firstChild) {
+        parent.insertBefore(bq.firstChild, bq);
+      }
+      bq.remove();
+
+      if (sel && prevRange && editorEl.contains(prevRange.startContainer)) {
+        try {
+          sel.removeAllRanges();
+          sel.addRange(prevRange);
+        } catch (e) {}
+      }
+      return true;
+    }
+
+    function unwrapBlockquotesInSelection() {
+      const sel = window.getSelection();
+      const targets = new Set();
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        editorEl.querySelectorAll('blockquote').forEach(bq => {
+          if (range.intersectsNode(bq)) targets.add(bq);
+        });
+      }
+      const activeBq = getActiveAncestor('blockquote');
+      if (activeBq) targets.add(activeBq);
+
+      let changed = false;
+      targets.forEach(bq => {
+        if (unwrapBlockquoteElement(bq)) changed = true;
+      });
+      return changed;
+    }
+
+    function unwrapActiveBlockquote() {
+      restoreSelection();
+      const changed = unwrapBlockquotesInSelection();
+      if (changed) {
+        saveSelection();
+        markEditorDirty();
+      }
     }
 
     function updateTableToolbarVisibility() {
       const cell = getActiveTableCell();
-      document.getElementById('table-tools-bar').style.display = cell && editorEl.contains(cell) ? 'flex' : 'none';
+      document.getElementById('table-tools-bar').style.display = cell ? 'flex' : 'none';
+      const quoteBar = document.getElementById('quote-tools-bar');
+      if (quoteBar) {
+        quoteBar.style.display = getActiveAncestor('blockquote') ? 'flex' : 'none';
+      }
     }
+
+    editorEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Backspace') return;
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || !sel.getRangeAt(0).collapsed) return;
+      const bq = getActiveAncestor('blockquote');
+      if (!bq) return;
+      const range = sel.getRangeAt(0);
+      const preRange = document.createRange();
+      preRange.selectNodeContents(bq);
+      preRange.setEnd(range.startContainer, range.startOffset);
+      const textBefore = preRange.toString().replace(/\u200B/g, '');
+      const hasMediaBefore = preRange.cloneContents().querySelector('img, table, hr') !== null;
+      if (!hasMediaBefore && textBefore.length === 0) {
+        e.preventDefault();
+        unwrapBlockquoteElement(bq);
+        saveSelection();
+        markEditorDirty();
+      }
+    });
 
     function tableAddRow() {
       const cell = getActiveTableCell();
@@ -2202,6 +2312,7 @@
       document.getElementById('post-title').value = '';
       editorEl.innerHTML = '';
       document.getElementById('table-tools-bar').style.display = 'none';
+      document.getElementById('quote-tools-bar').style.display = 'none';
       document.getElementById('post-link-text').value = '';
       document.getElementById('post-link-url').value = '';
       document.getElementById('post-image').value = '';
