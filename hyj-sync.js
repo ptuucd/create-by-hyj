@@ -425,29 +425,42 @@
       state.hasLocalInteraction = true;
     }
 
+    if (Object.keys(state.progressMap).length === 0) {
+      state.progressMap = safeReadJson(KEYS.PROGRESS, {});
+    }
+
     const doneMap = safeReadJson(KEYS.LOCAL_DONE, {});
     if (doneIds !== undefined) {
       doneMap[quizId] = doneIds;
       safeWriteJson(KEYS.LOCAL_DONE, doneMap);
     }
 
+    const prev = state.progressMap[quizId] || { wrongIds: [], doneIds: [], totalQuestions: 0, attemptCount: 0 };
+    const prevCursor = prev.lastScope ? decodeCursor(prev.lastScope) : null;
+    const preservePrevCursor = Boolean(
+      !payload.userInteracted &&
+      prevCursor &&
+      (prevCursor.idx > 0 || (prevCursor.scope && prevCursor.scope !== 'all')) &&
+      payload.cursor &&
+      Number(payload.cursor.idx || 0) === 0
+    );
+
     let encodedScope = '';
-    if (payload.cursor) {
+    if (payload.cursor && !preservePrevCursor) {
       encodedScope = encodeCursor(payload.cursor);
       const cursorMap = safeReadJson(KEYS.LOCAL_CURSOR, {});
       cursorMap[quizId] = Object.assign({ updatedAt: now }, payload.cursor);
       safeWriteJson(KEYS.LOCAL_CURSOR, cursorMap);
-    } else if (payload.lastScope !== undefined) {
+    } else if (!preservePrevCursor && payload.lastScope !== undefined) {
       encodedScope = String(payload.lastScope || '').slice(0, 64);
     }
 
-    const prev = state.progressMap[quizId] || { wrongIds: [], doneIds: [], totalQuestions: 0, attemptCount: 0 };
     const nextEntry = {
       wrongIds: wrongIds !== undefined ? wrongIds : (prev.wrongIds || []),
       doneIds: doneIds !== undefined ? doneIds : (prev.doneIds || []),
       totalQuestions: payload.totalQuestions || prev.totalQuestions || 0,
       attemptCount: Math.max(Number(payload.attemptCount) || 0, prev.attemptCount || 0),
-      lastScope: encodedScope || prev.lastScope || '',
+      lastScope: preservePrevCursor ? (prev.lastScope || '') : (encodedScope || prev.lastScope || ''),
       lastVisitedAt: Math.max(Number(payload.lastVisitedAt) || 0, prev.lastVisitedAt || 0, now),
       updatedAt: now
     };
