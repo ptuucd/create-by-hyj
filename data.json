@@ -9,6 +9,18 @@
   ],
   "posts": [
     {
+      "id": "post_1796572122609",
+      "category": "📢 update",
+      "status": "published",
+      "pinned": true,
+      "title": "UPDATE 2.00.00！！",
+      "content": "<!--StartFragment--><h3 data-slug-base=\"1-跨站帳號雲端同步換手機電腦都不遺失\" dir=\"auto\"><b style=\"font-weight: bold; font-size: 15px; display: inline !important;\"><p style=\"text-align: center;\"><span style=\"background-color: rgb(254, 240, 138);\">重大更新說明！！</span>&nbsp; &nbsp;&nbsp; &nbsp;<span style=\"background-color: rgb(254, 240, 138);\">UPDATE2.00.00</span>&nbsp; <span style=\"color: rgb(37, 99, 235);\">快來註冊吧！</span></p>1. 跨站帳號雲端同步（換手機、電腦都不遺失）</b></h3>\n  <ul>\n  <li dir=\"auto\">支援 <strong>Google 帳號一鍵登入</strong>，也提供 <strong>Email 驗證碼註冊 / 密碼登入 / 忘記密碼重設</strong>。</li>\n  <li dir=\"auto\"><strong>登入一次，全站互通</strong>：題庫網站與主入口網會自動共用帳號。</li>\n  </ul>\n  <h3 data-slug-base=\"2-全站支援斷點續刷精準記住你刷到第幾題\" dir=\"auto\"><b>2. 全站支援「斷點續刷」（精準記住你刷到第幾題）</b></h3>\n  <ul>\n  <li dir=\"auto\">不只記錄錯題本與已作答題數，現在連你<strong>目前切換的單元、作答模式、停留到第幾題</strong>都會一併記錄。</li>\n  <li dir=\"auto\">重新整理網頁或從其他裝置開啟，都會自動接續上次停留的題號（未登入狀態也會保留在本機）。</li>\n  <li dir=\"auto\">在 <strong>HYJ 主入口網</strong> 的每張題庫卡片下方，現在可以直接看到：\n  \n  <ul>\n  <li dir=\"auto\"><code dir=\"ltr\">🕒 上次練習時間</code></li>\n  <li dir=\"auto\"><code dir=\"ltr\">📍 刷到第 X / Y 題</code>（含已答題數與進度條）</li>\n  <li dir=\"auto\"><code dir=\"ltr\">📕 錯題本題數</code> 與 <code dir=\"ltr\">☁️ 已同步 / 💾 本機紀錄</code> 狀態</li>\n  </ul></li>\n  </ul>\n  <h3 data-slug-base=\"3-新增-立即同步按鈕免等待隨時手動上雲更新\" dir=\"auto\"><b>3. 新增「🔄 立即同步」按鈕（免等待、隨時手動上雲/更新）</b></h3>\n  <ul>\n  <li dir=\"auto\"><strong>5 個題庫網站右下角</strong>與 <strong>主入口網頁首</strong>都新增了「<strong>🔄 立即同步</strong>」按鈕。</li>\n  <li dir=\"auto\">刷完題想立刻換手機看，按一下就會馬上同步並跳出完成提示；點開帳號視窗也可手動選擇「⬆️ 上傳目前進度」或「⬇️ 從雲端拉取」。</li>\n  </ul>\n  <h3 data-slug-base=\"4-主入口網閱讀與管理體驗優化\" dir=\"auto\"><b>4. 主入口網閱讀與管理體驗優化</b></h3>\n  <ul>\n  <li dir=\"auto\"><strong>⭐ 常用題庫收藏</strong>：可把最常刷的題庫標記為「常用」，卡片會自動置頂（登入後同樣跨裝置同步）。</li>\n  <li dir=\"auto\"><strong>📢 更新日誌時間軸</strong>：點選上方 <code dir=\"ltr\">📢 update</code> 分類，即可用時間軸模式瀏覽所有更新紀錄。</li>\n  <li dir=\"auto\"><strong>圖片放大檢視 ＆ 文章直達連結</strong>：文章內圖片點擊可放大檢視，新發布或近期更新內容也會標示 <code dir=\"ltr\">🆕 NEW</code> / <code dir=\"ltr\">✨ 已更新</code>。</li></ul><!--EndFragment-->",
+      "imageUrl": "",
+      "linkText": "",
+      "linkUrl": "",
+      "createdAt": "2026-12-06"
+    },
+    {
       "id": "post_1795881685922",
       "category": "old",
       "title": "全民國防刷題 update ~",
