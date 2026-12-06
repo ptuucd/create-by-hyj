@@ -18,9 +18,9 @@
   const KNOWN_QUIZ_KEYS = {
     'pe2-115up': { wrongKey: 'pe_qu_259_wrong_set_v1', totalQuestions: 259 },
     'ee-ma-125': { wrongKey: 'dl_115_wrong_set_v1', totalQuestions: 180 },
-    'na-q': { wrongKey: '', totalQuestions: 0 },
-    'qu2-hea-workbook-': { wrongKey: '', totalQuestions: 0 },
-    'ee115-2-C-1-2': { wrongKey: '', totalQuestions: 0 }
+    'na-q': { wrongKey: 'qu_allout_defense_115_wrong_v1', totalQuestions: 268 },
+    'qu2-hea-workbook-': { wrongKey: 'qu2_hea_workbook_wrong_v1', totalQuestions: 40 },
+    'ee115-2-C-1-2': { wrongKey: 'ind_wiring_c1c2_wrong_v1', totalQuestions: 131 }
   };
 
   const HUB_DATA_JSON_URL = 'https://ptuucd.github.io/create-by-hyj/data.json';
