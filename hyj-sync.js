@@ -1029,8 +1029,8 @@
 
       if (state.session && state.progressMap[quizId] && typeof opts.onCloudUpdate === 'function') {
         opts.onCloudUpdate(state.progressMap[quizId]);
-      } else if (state.session && state.apiUrl && typeof opts.getSnapshot === 'function') {
-        // 如果雲端還沒紀錄這科，順便把目前本地狀態建檔上去
+      } else if (typeof opts.getSnapshot === 'function') {
+        // 無論已登入或訪客模式，都將最新題數與本地錯題紀錄寫入進度快取
         const snap = opts.getSnapshot();
         pushQuizProgress(quizId, Object.assign({ lastVisitedAt: Date.now() }, snap), false);
       }
