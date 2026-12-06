@@ -179,7 +179,7 @@
       </div>
       <div class="header-actions">
         <button type="button" id="user-auth-btn" class="header-btn header-btn-user" onclick="openUserAuthModal()">👤 登入同步錯題</button>
-        <button type="button" id="portal-sync-now-btn" class="header-btn" style="display:none;" onclick="syncPortalNow()">🔄 立即同步</button>
+        <button type="button" id="portal-sync-now-btn" class="header-btn" onclick="syncPortalNow()">🔄 立即同步</button>
         <button type="button" class="header-btn header-btn-accent" onclick="openSuggestModal()">💬 給個小建議</button>
         <a href="./admin.html" class="header-btn">管理員登入</a>
       </div>
@@ -232,7 +232,7 @@
     </div>
   </div>
 
-  <script src="./hyj-sync.js?v=3"></script>
+  <script src="./hyj-sync.js?v=4"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -364,12 +364,11 @@
       const syncBtn = document.getElementById('portal-sync-now-btn');
       if (!btn || !window.HYJ_SYNC) return;
       const user = window.HYJ_SYNC.getUser();
+      if (syncBtn) syncBtn.style.display = 'inline-flex';
       if (user) {
         btn.textContent = `☁️ ${user.nickname || '已登入'}`;
-        if (syncBtn) syncBtn.style.display = 'inline-flex';
       } else {
         btn.textContent = '👤 登入同步錯題';
-        if (syncBtn) syncBtn.style.display = 'none';
       }
     }
 
