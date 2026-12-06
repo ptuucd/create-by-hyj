@@ -3,52 +3,116 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="HYJ 刷題網站導覽、段考重點整理、版本更新日誌與錯題本同步平台" />
   <title>我的網站</title>
   <style>
-    :root { --primary: #2563eb; --bg: #f8fafc; --card: #ffffff; --text: #1e293b; --muted: #64748b; }
-    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; line-height: 1.6; }
-    header { background: #0f172a; color: #fff; padding: 28px 20px; }
-    .header-inner { max-width: 960px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
-    header h1 { margin: 0; font-size: 24px; }
-    header p { margin: 4px 0 0; color: #94a3b8; font-size: 14px; }
-    .header-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .header-btn { color: #e2e8f0; background: transparent; text-decoration: none; border: 1px solid #334155; padding: 8px 15px; border-radius: 8px; font-size: 14px; cursor: pointer; transition: 0.2s; font-family: inherit; }
-    .header-btn:hover { background: #1e293b; border-color: #64748b; }
-    .header-btn-accent { background: #1e293b; border-color: #475569; color: #fff; }
-    .header-btn-accent:hover { background: #334155; }
+    :root {
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: #dbeafe;
+      --primary-text: #1d4ed8;
+      --header-bg: #0f172a;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #1e293b;
+      --muted: #64748b;
+    }
 
-    .container { max-width: 960px; margin: 24px auto; padding: 0 20px; }
-    .category-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 24px; }
-    .cat-btn { background: #fff; border: 1px solid #cbd5e1; color: var(--text); padding: 7px 16px; border-radius: 20px; cursor: pointer; font-size: 14px; font-weight: 500; transition: 0.2s; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif; background: var(--bg); color: var(--text); margin: 0; line-height: 1.6; }
+
+    header { background: var(--header-bg); color: #fff; padding: 26px 20px; transition: background 0.25s; }
+    .header-inner { max-width: 980px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
+    header h1 { margin: 0; font-size: 24px; }
+    header p { margin: 6px 0 0; color: #cbd5e1; font-size: 14px; white-space: pre-line; line-height: 1.55; }
+    .header-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .header-btn { color: #e2e8f0; background: transparent; text-decoration: none; border: 1px solid rgba(255,255,255,0.22); padding: 8px 14px; border-radius: 8px; font-size: 14px; cursor: pointer; transition: 0.2s; font-family: inherit; display: inline-flex; align-items: center; gap: 6px; }
+    .header-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.4); }
+    .header-btn-accent { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.28); color: #fff; }
+    .header-btn-accent:hover { background: rgba(255,255,255,0.22); }
+    .header-btn-user { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+    .header-btn-user:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+
+    .container { max-width: 980px; margin: 24px auto 56px; padding: 0 20px; }
+    .category-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 22px; align-items: center; }
+    .cat-btn { background: #fff; border: 1px solid #cbd5e1; color: var(--text); padding: 7px 15px; border-radius: 999px; cursor: pointer; font-size: 14px; font-weight: 500; transition: 0.2s; display: inline-flex; align-items: center; gap: 6px; font-family: inherit; }
     .cat-btn:hover { border-color: var(--primary); color: var(--primary); }
     .cat-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-    .post-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 22px; }
-    .post-card { background: var(--card); border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 2px 8px rgba(0,0,0,0.04); transition: transform 0.2s, box-shadow 0.2s; cursor: pointer; }
-    .post-card:hover { transform: translateY(-3px); box-shadow: 0 8px 20px rgba(15,23,42,0.08); }
+    .cat-count { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: #f1f5f9; color: #475569; font-weight: 600; }
+    .cat-btn.active .cat-count { background: rgba(255,255,255,0.22); color: #fff; }
+    .cat-btn.is-empty { opacity: 0.72; }
+
+    .post-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr)); gap: 22px; }
+    .post-card { background: var(--card); border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 2px 8px rgba(0,0,0,0.04); transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s; cursor: pointer; position: relative; }
+    .post-card:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(15,23,42,0.09); }
+    .post-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .post-card.is-pinned { border-color: #fcd34d; box-shadow: 0 3px 12px rgba(245,158,11,0.10); }
+    .post-card.is-bookmarked { border-color: var(--primary); }
     .post-card > img { width: 100%; height: 190px; object-fit: cover; background: #e2e8f0; }
-    .post-body { padding: 20px; flex: 1; display: flex; flex-direction: column; }
-    .post-meta { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 12px; min-height: 22px; }
-    .badge { background: #dbeafe; color: #1d4ed8; padding: 3px 10px; border-radius: 12px; font-weight: 600; }
-    .date { color: var(--muted); }
+
+    .post-body { padding: 18px 20px; flex: 1; display: flex; flex-direction: column; }
+    .post-meta { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 10px; font-size: 12px; min-height: 24px; }
+    .meta-left { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .meta-right { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+    .badge { background: var(--primary-soft); color: var(--primary-text); padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; }
+    .badge-pin { background: #fef3c7; color: #92400e; }
+    .badge-new { background: #dcfce7; color: #15803d; animation: pulseNew 2.5s infinite; }
+    @keyframes pulseNew { 0%, 100% { opacity: 1; } 50% { opacity: 0.78; } }
+
+    .bookmark-btn { border: 1px solid #e2e8f0; background: #fff; color: #64748b; border-radius: 999px; padding: 2px 8px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; font-family: inherit; transition: 0.15s; }
+    .bookmark-btn:hover { border-color: #f59e0b; color: #b45309; background: #fffbeb; }
+    .bookmark-btn.active { background: #fef3c7; border-color: #f59e0b; color: #b45309; font-weight: 600; }
+
+    .date { color: var(--muted); white-space: nowrap; }
     .post-title { margin: 0 0 10px; font-size: 18px; line-height: 1.4; color: #0f172a; }
 
-    /* 首頁卡片摘要（保留文字顏色、螢光底色、粗體、連結與內文縮圖） */
-    .post-excerpt { margin: 0 0 16px; color: #475569; font-size: 14px; line-height: 1.65; max-height: 110px; overflow: hidden; word-break: break-word; flex: 1; }
+    /* 首頁卡片摘要（底部漸層淡出避免腰斬文字） */
+    .post-excerpt {
+      margin: 0 0 14px; color: #475569; font-size: 14px; line-height: 1.65;
+      max-height: 112px; overflow: hidden; word-break: break-word; flex: 1;
+      -webkit-mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
+    }
     .post-excerpt p, .post-excerpt div { margin: 0 0 4px; }
     .post-excerpt h2, .post-excerpt h3 { font-size: 15px; margin: 0 0 4px; color: #0f172a; }
     .post-excerpt ul, .post-excerpt ol { padding-left: 18px; margin: 0 0 4px; }
-    .post-excerpt a { color: #2563eb; text-decoration: underline; }
+    .post-excerpt a { color: var(--primary); text-decoration: underline; }
     .post-excerpt img { max-height: 54px; width: auto; border-radius: 4px; margin: 4px 4px 4px 0; display: inline-block; vertical-align: middle; border: 1px solid #e2e8f0; }
     .post-excerpt table { width: 100%; border-collapse: collapse; margin: 4px 0; font-size: 12px; }
     .post-excerpt th, .post-excerpt td { border: 1px solid #cbd5e1; padding: 3px 6px; }
     .post-excerpt th { background: #f1f5f9; }
+    .post-excerpt blockquote { margin: 4px 0; padding: 4px 8px; border-left: 3px solid var(--primary); background: #f8fafc; }
+
+    /* 刷題進度條 */
+    .quiz-progress-box {
+      background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;
+      padding: 8px 10px; margin-bottom: 12px; font-size: 12px; color: #475569;
+    }
+    .quiz-progress-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .quiz-progress-track { height: 5px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-top: 6px; }
+    .quiz-progress-fill { height: 100%; background: var(--primary); border-radius: 999px; transition: width 0.3s; }
+    .quiz-wrong-pill { color: #dc2626; font-weight: 600; }
 
     .post-footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: auto; padding-top: 12px; border-top: 1px solid #f1f5f9; }
     .read-hint { color: var(--primary); font-size: 13px; font-weight: 600; }
-    .btn { display: inline-block; background: var(--primary); color: #fff; text-decoration: none; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 500; border: none; cursor: pointer; font-family: inherit; }
-    .btn:hover { background: #1d4ed8; }
+    .btn { display: inline-block; background: var(--primary); color: #fff; text-decoration: none; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 500; border: none; cursor: pointer; font-family: inherit; transition: background 0.15s; }
+    .btn:hover { background: var(--primary-hover); }
     .btn:disabled { background: #94a3b8; cursor: not-allowed; }
     .empty-msg { text-align: center; color: var(--muted); padding: 60px 0; grid-column: 1 / -1; font-size: 15px; }
+
+    /* 更新日誌時間軸 (Changelog Timeline) */
+    .timeline-wrap { position: relative; padding-left: 28px; display: flex; flex-direction: column; gap: 20px; }
+    .timeline-wrap::before { content: ''; position: absolute; left: 9px; top: 8px; bottom: 8px; width: 3px; background: var(--primary-soft); border-radius: 999px; }
+    .timeline-item { position: relative; background: var(--card); border: 1px solid #e2e8f0; border-radius: 14px; padding: 20px 22px; box-shadow: 0 2px 10px rgba(0,0,0,0.04); cursor: pointer; transition: transform 0.18s, box-shadow 0.18s; }
+    .timeline-item:hover { transform: translateX(3px); box-shadow: 0 8px 20px rgba(15,23,42,0.08); }
+    .timeline-dot { position: absolute; left: -26px; top: 24px; width: 15px; height: 15px; border-radius: 50%; background: var(--primary); border: 3px solid #fff; box-shadow: 0 0 0 2px var(--primary-soft); }
+    .timeline-item.is-pinned { border-color: #fcd34d; }
+    .timeline-item.is-pinned .timeline-dot { background: #f59e0b; box-shadow: 0 0 0 2px #fef3c7; }
+    .timeline-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+    .timeline-date { font-family: ui-monospace, monospace; font-size: 13px; color: var(--primary-text); background: var(--primary-soft); padding: 2px 10px; border-radius: 999px; font-weight: 700; }
+    .timeline-title { margin: 0 0 10px; font-size: 19px; color: #0f172a; }
+    .timeline-body { color: #334155; font-size: 15px; line-height: 1.7; word-break: break-word; }
 
     /* 彈出視窗共用樣式 */
     .modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.65); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
@@ -57,28 +121,52 @@
     .modal .post-meta { padding-right: 44px; }
     .modal-close { position: sticky; top: 0; float: right; background: #f1f5f9; border: none; border-radius: 50%; width: 34px; height: 34px; cursor: pointer; font-size: 16px; color: #334155; z-index: 10; }
     .modal-close:hover { background: #e2e8f0; }
-    .modal-cover { width: 100%; max-height: 400px; object-fit: cover; border-radius: 10px; margin: 16px 0; }
+    .modal-cover { width: 100%; max-height: 400px; object-fit: cover; border-radius: 10px; margin: 16px 0; cursor: zoom-in; }
     .modal-title { margin: 8px 0 12px; font-size: 24px; line-height: 1.35; color: #0f172a; }
+
+    /* 圖片點擊放大檢視 (Lightbox) */
+    .lightbox-backdrop { position: fixed; inset: 0; background: rgba(2,6,23,0.92); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 120; }
+    .lightbox-inner { position: relative; max-width: 96vw; max-height: 94vh; display: flex; flex-direction: column; align-items: center; }
+    .lightbox-img { max-width: 94vw; max-height: 85vh; object-fit: contain; border-radius: 8px; box-shadow: 0 16px 40px rgba(0,0,0,0.5); background: #fff; }
+    .lightbox-close { position: fixed; top: 16px; right: 18px; width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); background: rgba(15,23,42,0.8); color: #fff; font-size: 18px; cursor: pointer; }
+    .lightbox-close:hover { background: rgba(255,255,255,0.2); }
+    .lightbox-hint { margin-top: 10px; color: #cbd5e1; font-size: 12px; }
 
     /* 匿名建議表單 */
     .form-group { margin-bottom: 14px; }
     .form-group label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #475569; }
-    .form-group select, .form-group textarea { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; box-sizing: border-box; font-size: 14px; font-family: inherit; }
+    .form-group select, .form-group textarea { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; font-family: inherit; }
     .form-group textarea:focus, .form-group select:focus { outline: none; border-color: var(--primary); }
     .sug-status { margin-top: 10px; font-size: 13px; font-weight: 500; }
 
-    /* 富文本內容排版（支援多圖、表格、顏色、超連結） */
+    /* 富文本內容排版 */
     .rich-content { color: #334155; font-size: 16px; line-height: 1.75; word-break: break-word; }
     .rich-content h2 { font-size: 21px; margin: 20px 0 10px; color: #0f172a; }
     .rich-content h3 { font-size: 18px; margin: 16px 0 8px; color: #1e293b; }
     .rich-content p { margin: 0 0 12px; }
     .rich-content ul, .rich-content ol { padding-left: 24px; margin: 0 0 14px; }
-    .rich-content a { color: #2563eb; text-decoration: underline; font-weight: 500; }
-    .rich-content a:hover { color: #1d4ed8; }
-    .rich-content img { max-width: 100%; height: auto; border-radius: 10px; margin: 14px 0; display: block; border: 1px solid #e2e8f0; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+    .rich-content a { color: var(--primary); text-decoration: underline; font-weight: 500; }
+    .rich-content a:hover { color: var(--primary-hover); }
+    .rich-content img { max-width: 100%; height: auto; border-radius: 10px; margin: 14px 0; display: block; border: 1px solid #e2e8f0; box-shadow: 0 2px 8px rgba(0,0,0,0.05); cursor: zoom-in; transition: transform 0.15s; }
+    .rich-content img:hover { transform: scale(1.01); }
+    .rich-content blockquote { margin: 12px 0; padding: 10px 14px; border-left: 4px solid var(--primary); background: #f8fafc; border-radius: 0 8px 8px 0; color: #334155; }
+    .rich-content hr { border: none; border-top: 1px solid #e2e8f0; margin: 16px 0; }
+    .rich-content code { background: #f1f5f9; padding: 2px 5px; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 0.9em; }
+    .rich-content pre { background: #0f172a; color: #f8fafc; padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 14px; }
     .rich-content table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 15px; overflow-x: auto; display: block; }
     .rich-content th, .rich-content td { border: 1px solid #cbd5e1; padding: 10px 12px; text-align: left; min-width: 80px; }
     .rich-content th { background: #f1f5f9; font-weight: 600; color: #0f172a; }
+
+    @media (max-width: 600px) {
+      header { padding: 20px 16px; }
+      .container { padding: 0 14px; margin-top: 18px; }
+      .modal-backdrop { padding: 10px; }
+      .modal { padding: 20px 18px; border-radius: 14px; }
+      .modal-title { font-size: 20px; }
+      .timeline-wrap { padding-left: 22px; }
+      .timeline-item { padding: 16px; }
+      .timeline-dot { left: -20px; }
+    }
   </style>
 </head>
 <body>
@@ -90,6 +178,7 @@
         <p id="site-subtitle"></p>
       </div>
       <div class="header-actions">
+        <button type="button" id="user-auth-btn" class="header-btn header-btn-user" onclick="openUserAuthModal()">👤 登入同步錯題</button>
         <button type="button" class="header-btn header-btn-accent" onclick="openSuggestModal()">💬 給個小建議</button>
         <a href="./admin.html" class="header-btn">管理員登入</a>
       </div>
@@ -98,21 +187,30 @@
 
   <main class="container">
     <div id="category-bar" class="category-bar"></div>
-    <div id="post-grid" class="post-grid"></div>
+    <div id="post-container"></div>
   </main>
 
   <!-- 文章檢閱視窗 -->
-  <div id="read-modal" class="modal-backdrop" onclick="if(event.target===this) closeModal('read-modal')">
+  <div id="read-modal" class="modal-backdrop" role="dialog" aria-modal="true" onclick="if(event.target===this) closeModal('read-modal')">
     <div class="modal">
-      <button class="modal-close" onclick="closeModal('read-modal')" title="關閉 (Esc)">✕</button>
+      <button type="button" class="modal-close" onclick="closeModal('read-modal')" title="關閉 (Esc)">✕</button>
       <div id="modal-content"></div>
     </div>
   </div>
 
+  <!-- 圖片放大檢視 Lightbox -->
+  <div id="img-lightbox" class="lightbox-backdrop" role="dialog" aria-modal="true" onclick="if(event.target===this) closeLightbox()">
+    <button type="button" class="lightbox-close" onclick="closeLightbox()" title="關閉 (Esc)">✕</button>
+    <div class="lightbox-inner">
+      <img id="lightbox-img" class="lightbox-img" src="" alt="圖片放大預覽" />
+      <div class="lightbox-hint">點擊背景或按 Esc 關閉預覽</div>
+    </div>
+  </div>
+
   <!-- 匿名小建議視窗 -->
-  <div id="suggest-modal" class="modal-backdrop" onclick="if(event.target===this) closeModal('suggest-modal')">
+  <div id="suggest-modal" class="modal-backdrop" role="dialog" aria-modal="true" onclick="if(event.target===this) closeModal('suggest-modal')">
     <div class="modal modal-sm">
-      <button class="modal-close" onclick="closeModal('suggest-modal')" title="關閉">✕</button>
+      <button type="button" class="modal-close" onclick="closeModal('suggest-modal')" title="關閉">✕</button>
       <h3 style="margin:0 0 6px; font-size:20px; color:#0f172a;">💬 匿名小建議</h3>
       <p style="margin:0 0 16px; font-size:13px; color:#64748b;">完全匿名傳送，不會記錄你的帳號、姓名或任何個人資訊。</p>
       <div class="form-group">
@@ -128,39 +226,177 @@
         <label>想說的話或建議內容</label>
         <textarea id="sug-content" rows="4" maxlength="1000" placeholder="請輸入你的建議或想法..."></textarea>
       </div>
-      <button id="sug-submit-btn" class="btn" style="width:100%;" onclick="submitSuggestion()">匿名送出</button>
+      <button type="button" id="sug-submit-btn" class="btn" style="width:100%;" onclick="submitSuggestion()">匿名送出</button>
       <div id="sug-status" class="sug-status"></div>
     </div>
   </div>
 
+  <script src="./hyj-sync.js"></script>
   <script>
-    let siteData = { categories: [], posts: [], suggestionApiUrl: '' };
+    const THEMES = {
+      blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
+      green: { primary: '#0f766e', hover: '#0d605a', soft: '#ccfbf1', text: '#0f766e', header: '#0f2924', bg: '#f4faf7' },
+      orange: { primary: '#ea580c', hover: '#c2410c', soft: '#ffedd5', text: '#c2410c', header: '#271307', bg: '#fffaf5' },
+      morandi: { primary: '#5b6e82', hover: '#47586b', soft: '#e6ecf2', text: '#475569', header: '#222831', bg: '#f5f5f3' }
+    };
+
+    const BOOKMARKS_KEY = 'hyj_bookmarks_v1';
+    const LAST_VISIT_KEY = 'hyj_last_visit_ts_v1';
+
+    let siteData = { categories: [], posts: [], suggestionApiUrl: '', siteTheme: 'blue' };
     let currentCategory = 'ALL';
+    let bookmarkSet = loadBookmarks();
+    let previousVisitTs = 0;
+
+    function loadBookmarks() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(BOOKMARKS_KEY) || '[]');
+        return new Set(Array.isArray(arr) ? arr.map(String) : []);
+      } catch (e) {
+        return new Set();
+      }
+    }
+
+    function saveBookmarks() {
+      const arr = Array.from(bookmarkSet);
+      try { localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(arr)); } catch (e) {}
+      if (window.HYJ_SYNC) {
+        window.HYJ_SYNC.syncBookmarks(arr);
+      }
+    }
+
+    function applySiteTheme(themeKey) {
+      const t = THEMES[themeKey] || THEMES.blue;
+      const root = document.documentElement.style;
+      root.setProperty('--primary', t.primary);
+      root.setProperty('--primary-hover', t.hover);
+      root.setProperty('--primary-soft', t.soft);
+      root.setProperty('--primary-text', t.text);
+      root.setProperty('--header-bg', t.header);
+      root.setProperty('--bg', t.bg);
+    }
+
+    function initVisitTracker() {
+      try {
+        previousVisitTs = Number(localStorage.getItem(LAST_VISIT_KEY)) || 0;
+        localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
+      } catch (e) {
+        previousVisitTs = 0;
+      }
+    }
+
+    function isPostNew(post) {
+      const dateStr = post.updatedAt || post.createdAt || '';
+      if (!dateStr) return false;
+      const postTs = Date.parse(dateStr + 'T00:00:00');
+      if (Number.isNaN(postTs)) return false;
+      const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+      if (Date.now() - postTs <= threeDaysMs) return true;
+      if (previousVisitTs > 0 && postTs > previousVisitTs) return true;
+      return false;
+    }
+
+    function getPublishedPosts() {
+      return (siteData.posts || []).filter(p => (p.status || 'published') === 'published');
+    }
+
+    function sortPostsForDisplay(posts) {
+      return [...posts].sort((a, b) => {
+        const aBm = bookmarkSet.has(String(a.id)) ? 1 : 0;
+        const bBm = bookmarkSet.has(String(b.id)) ? 1 : 0;
+        if (aBm !== bBm) return bBm - aBm;
+        const aPin = a.pinned ? 1 : 0;
+        const bPin = b.pinned ? 1 : 0;
+        if (aPin !== bPin) return bPin - aPin;
+        return 0; // 保持 data.json 內的手動排序
+      });
+    }
+
+    function formatRelativeTime(ts) {
+      if (!ts) return '';
+      const diffMin = Math.floor((Date.now() - ts) / 60000);
+      if (diffMin < 1) return '剛剛';
+      if (diffMin < 60) return `${diffMin} 分鐘前`;
+      const diffHr = Math.floor(diffMin / 60);
+      if (diffHr < 24) return `${diffHr} 小時前`;
+      const diffDay = Math.floor(diffHr / 24);
+      if (diffDay < 30) return `${diffDay} 天前`;
+      return new Date(ts).toLocaleDateString('zh-TW');
+    }
 
     async function init() {
+      initVisitTracker();
       try {
-        const res = await fetch(`./data.json?t=${Date.now()}`);
+        const res = await fetch(`./data.json?t=${Date.now()}`, { cache: 'no-store' });
         siteData = await res.json();
+        applySiteTheme(siteData.siteTheme || 'blue');
         document.title = siteData.siteTitle || '我的網站';
         document.getElementById('site-title').textContent = siteData.siteTitle || '我的網站';
         const subEl = document.getElementById('site-subtitle');
         subEl.textContent = siteData.siteSubtitle || '';
         subEl.style.display = siteData.siteSubtitle ? 'block' : 'none';
+
+        if (window.HYJ_SYNC) {
+          window.HYJ_SYNC.onChange(() => {
+            bookmarkSet = loadBookmarks();
+            updateUserAuthButton();
+            renderPosts();
+          });
+          await window.HYJ_SYNC.init({
+            userSyncApiUrl: siteData.userSyncApiUrl || '',
+            googleClientId: siteData.googleClientId || '',
+            skipRemoteConfig: true
+          });
+          updateUserAuthButton();
+        }
+
         renderCategories();
         renderPosts();
+        checkUrlHashOpen();
       } catch (e) {
-        document.getElementById('post-grid').innerHTML = '<div class="empty-msg">無法載入資料，請確認 data.json 是否存在。</div>';
+        document.getElementById('post-container').innerHTML = '<div class="empty-msg">無法載入資料，請確認 data.json 是否存在。</div>';
+      }
+    }
+
+    function updateUserAuthButton() {
+      const btn = document.getElementById('user-auth-btn');
+      if (!btn || !window.HYJ_SYNC) return;
+      const user = window.HYJ_SYNC.getUser();
+      if (user) {
+        btn.textContent = `☁️ ${user.nickname || '已登入'}（已同步）`;
+      } else {
+        btn.textContent = '👤 登入同步錯題';
+      }
+    }
+
+    function openUserAuthModal() {
+      if (window.HYJ_SYNC) {
+        window.HYJ_SYNC.openAuthModal();
       }
     }
 
     function renderCategories() {
       const bar = document.getElementById('category-bar');
+      const published = getPublishedPosts();
+      const counts = { ALL: published.length };
+      (siteData.categories || []).forEach(c => { counts[c] = 0; });
+      published.forEach(p => {
+        if (p.category && counts[p.category] !== undefined) {
+          counts[p.category]++;
+        }
+      });
+
       const allCats = ['ALL', ...(siteData.categories || [])];
-      bar.innerHTML = allCats.map(cat => `
-        <button class="cat-btn ${currentCategory === cat ? 'active' : ''}" onclick="selectCategory('${escapeJs(cat)}')">
-          ${cat === 'ALL' ? '首頁' : escapeHtml(cat)}
-        </button>
-      `).join('');
+      bar.innerHTML = '';
+      allCats.forEach(cat => {
+        const count = counts[cat] || 0;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `cat-btn ${currentCategory === cat ? 'active' : ''} ${cat !== 'ALL' && count === 0 ? 'is-empty' : ''}`;
+        btn.innerHTML = `<span>${cat === 'ALL' ? '首頁' : escapeHtml(cat)}</span><span class="cat-count">${count}</span>`;
+        btn.onclick = () => selectCategory(cat);
+        bar.appendChild(btn);
+      });
     }
 
     function selectCategory(cat) {
@@ -171,17 +407,23 @@
 
     function formatRichContent(raw) {
       const str = String(raw || '');
-      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote)\b/i.test(str);
+      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str);
       if (!hasHtmlTag) {
         return escapeHtml(str).replace(/\n/g, '<br>');
       }
       const doc = new DOMParser().parseFromString(str, 'text/html');
-      doc.querySelectorAll('script, style, iframe, object, embed').forEach(el => el.remove());
+      doc.querySelectorAll('script, style, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
-          if (attr.name.startsWith('on')) el.removeAttribute(attr.name);
-          if ((attr.name === 'href' || attr.name === 'src') && /^\s*javascript:/i.test(attr.value)) {
+          const name = attr.name.toLowerCase();
+          const val = String(attr.value || '');
+          if (name.startsWith('on')) el.removeAttribute(attr.name);
+          if (name === 'href' && /^\s*(javascript|vbscript|data):/i.test(val)) {
             el.removeAttribute(attr.name);
+          }
+          if (name === 'src') {
+            if (/^\s*(javascript|vbscript):/i.test(val)) el.removeAttribute(attr.name);
+            if (/^\s*data:/i.test(val) && !/^\s*data:image\//i.test(val)) el.removeAttribute(attr.name);
           }
         });
         if (el.tagName === 'A') {
@@ -195,49 +437,238 @@
       return doc.body.innerHTML;
     }
 
+    function toggleBookmark(postId, e) {
+      if (e) e.stopPropagation();
+      const idStr = String(postId);
+      if (bookmarkSet.has(idStr)) bookmarkSet.delete(idStr);
+      else bookmarkSet.add(idStr);
+      saveBookmarks();
+      renderPosts();
+    }
+
+    function buildQuizProgressHtml(linkUrl) {
+      if (!linkUrl || !window.HYJ_SYNC) return '';
+      const quizId = window.HYJ_SYNC.extractQuizIdFromUrl(linkUrl);
+      if (!quizId) return '';
+      const stats = window.HYJ_SYNC.getQuizStats(quizId);
+      if (!stats) return '';
+
+      const hasAnyActivity = stats.doneCount > 0 || stats.wrongCount > 0 || stats.lastVisitedAt > 0;
+      const visitText = stats.lastVisitedAt ? `🕒 上次練習：${formatRelativeTime(stats.lastVisitedAt)}` : '尚未開始刷題';
+      const wrongText = stats.wrongCount > 0 ? `<span class="quiz-wrong-pill">📕 錯題本 ${stats.wrongCount} 題</span>` : '<span>錯題本 0 題</span>';
+      const pct = stats.totalQuestions > 0 && stats.doneCount > 0
+        ? Math.min(100, Math.round((stats.doneCount / stats.totalQuestions) * 100))
+        : 0;
+      const doneText = stats.totalQuestions > 0
+        ? `已刷 ${stats.doneCount} / ${stats.totalQuestions} 題 (${pct}%)`
+        : (stats.doneCount > 0 ? `已刷 ${stats.doneCount} 題` : '');
+
+      return `
+        <div class="quiz-progress-box">
+          <div class="quiz-progress-row">
+            <span>${visitText}</span>
+            <span>${hasAnyActivity ? wrongText : '<span>點前往連結開始</span>'}</span>
+          </div>
+          ${doneText ? `
+            <div class="quiz-progress-row" style="margin-top:4px;font-size:11px;color:#64748b;">
+              <span>${doneText}</span>
+              <span>${stats.isCloudSynced ? '☁️ 已同步' : '💾 本機紀錄'}</span>
+            </div>
+            ${stats.totalQuestions > 0 ? `<div class="quiz-progress-track"><div class="quiz-progress-fill" style="width:${pct}%"></div></div>` : ''}
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function isTimelineCategory(cat) {
+      return cat === '📢 update' || /update|更新日誌/i.test(String(cat || ''));
+    }
+
     function renderPosts() {
-      const grid = document.getElementById('post-grid');
-      const filtered = (siteData.posts || []).filter(p => currentCategory === 'ALL' || p.category === currentCategory);
+      const container = document.getElementById('post-container');
+      const published = getPublishedPosts();
+      const filtered = published.filter(p => currentCategory === 'ALL' || p.category === currentCategory);
 
       if (filtered.length === 0) {
-        grid.innerHTML = '<div class="empty-msg">目前尚無內容</div>';
+        container.innerHTML = '<div class="empty-msg">目前尚無內容</div>';
         return;
       }
 
-      grid.innerHTML = filtered.map(post => `
-        <article class="post-card" onclick="openPostModal('${escapeJs(post.id)}')">
-          ${post.imageUrl ? `<img src="${escapeHtml(post.imageUrl)}" alt="文章圖片" loading="lazy" />` : ''}
-          <div class="post-body">
-            <div class="post-meta">
-              ${post.category ? `<span class="badge">${escapeHtml(post.category)}</span>` : '<span></span>'}
-              <span class="date">${escapeHtml(post.createdAt || '')}</span>
+      const sorted = sortPostsForDisplay(filtered);
+
+      // 若選中「📢 update」，改用「更新日誌時間軸」檢視
+      if (currentCategory !== 'ALL' && isTimelineCategory(currentCategory)) {
+        const timelinePosts = [...filtered].sort((a, b) => {
+          const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+          if (pinDiff !== 0) return pinDiff;
+          return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+        });
+
+        container.innerHTML = `<div class="timeline-wrap">${timelinePosts.map(post => {
+          const isNew = isPostNew(post);
+          return `
+            <article class="timeline-item ${post.pinned ? 'is-pinned' : ''}" tabindex="0" data-post-id="${escapeHtml(post.id)}">
+              <span class="timeline-dot"></span>
+              <div class="timeline-head">
+                <div class="meta-left">
+                  <span class="timeline-date">${escapeHtml(post.createdAt || '')}</span>
+                  ${post.pinned ? '<span class="badge badge-pin">📌 置頂</span>' : ''}
+                  ${isNew ? '<span class="badge badge-new">🆕 NEW</span>' : ''}
+                </div>
+                <span class="read-hint">檢視詳細 →</span>
+              </div>
+              <h2 class="timeline-title">${escapeHtml(post.title)}</h2>
+              <div class="timeline-body rich-content" data-stop-card="1">${formatRichContent(post.content)}</div>
+              ${post.linkUrl ? `<div style="margin-top:14px;"><a class="btn" href="${escapeHtml(post.linkUrl)}" target="_blank" rel="noopener" data-visit-url="${escapeHtml(post.linkUrl)}">${escapeHtml(post.linkText || '前往連結')}</a></div>` : ''}
+            </article>
+          `;
+        }).join('')}</div>`;
+        wirePostContainerEvents(container);
+        return;
+      }
+
+      container.innerHTML = `<div class="post-grid">${sorted.map(post => {
+        const isBm = bookmarkSet.has(String(post.id));
+        const isNew = isPostNew(post);
+        const progressHtml = buildQuizProgressHtml(post.linkUrl);
+        return `
+          <article class="post-card ${post.pinned ? 'is-pinned' : ''} ${isBm ? 'is-bookmarked' : ''}" tabindex="0" data-post-id="${escapeHtml(post.id)}">
+            ${post.imageUrl ? `<img src="${escapeHtml(post.imageUrl)}" alt="${escapeHtml(post.title)}" loading="lazy" />` : ''}
+            <div class="post-body">
+              <div class="post-meta">
+                <div class="meta-left">
+                  ${post.pinned ? '<span class="badge badge-pin">📌 置頂</span>' : ''}
+                  ${post.category ? `<span class="badge">${escapeHtml(post.category)}</span>` : ''}
+                  ${isNew ? `<span class="badge badge-new">${post.updatedAt && post.updatedAt > (post.createdAt || '') ? '✨ 已更新' : '🆕 NEW'}</span>` : ''}
+                </div>
+                <div class="meta-right">
+                  <button type="button" class="bookmark-btn ${isBm ? 'active' : ''}" data-bookmark-id="${escapeHtml(post.id)}" title="加到我的常用題庫">
+                    ${isBm ? '⭐ 常用' : '☆ 常用'}
+                  </button>
+                  <span class="date">${escapeHtml(post.updatedAt || post.createdAt || '')}</span>
+                </div>
+              </div>
+              <h2 class="post-title">${escapeHtml(post.title)}</h2>
+              <div class="post-excerpt" data-stop-link="1">${formatRichContent(post.content)}</div>
+              ${progressHtml}
+              <div class="post-footer">
+                <span class="read-hint">點開檢閱全文 →</span>
+                ${post.linkUrl ? `<a class="btn" href="${escapeHtml(post.linkUrl)}" target="_blank" rel="noopener" data-visit-url="${escapeHtml(post.linkUrl)}">${escapeHtml(post.linkText || '前往連結')}</a>` : ''}
+              </div>
             </div>
-            <h2 class="post-title">${escapeHtml(post.title)}</h2>
-            <div class="post-excerpt" onclick="if(event.target.closest('a')) event.stopPropagation()">${formatRichContent(post.content)}</div>
-            <div class="post-footer">
-              <span class="read-hint">點開檢閱全文 →</span>
-              ${post.linkUrl ? `<a class="btn" href="${escapeHtml(post.linkUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(post.linkText || '前往連結')}</a>` : ''}
-            </div>
-          </div>
-        </article>
-      `).join('');
+          </article>
+        `;
+      }).join('')}</div>`;
+
+      wirePostContainerEvents(container);
+    }
+
+    function wirePostContainerEvents(container) {
+      container.querySelectorAll('[data-bookmark-id]').forEach(btn => {
+        btn.addEventListener('click', e => toggleBookmark(btn.dataset.bookmarkId, e));
+      });
+      container.querySelectorAll('[data-visit-url]').forEach(a => {
+        a.addEventListener('click', e => {
+          e.stopPropagation();
+          if (window.HYJ_SYNC) {
+            const qid = window.HYJ_SYNC.extractQuizIdFromUrl(a.dataset.visitUrl);
+            if (qid) window.HYJ_SYNC.recordVisit(qid);
+          }
+        });
+      });
+      container.querySelectorAll('[data-post-id]').forEach(card => {
+        card.addEventListener('click', e => {
+          if (e.target.closest('a, button')) return;
+          const imgEl = e.target.closest('.timeline-body img');
+          if (imgEl) {
+            openLightbox(imgEl.src, imgEl.alt);
+            return;
+          }
+          openPostModal(card.dataset.postId);
+        });
+        card.addEventListener('keydown', e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            if (e.target !== card) return;
+            e.preventDefault();
+            openPostModal(card.dataset.postId);
+          }
+        });
+      });
     }
 
     function openPostModal(postId) {
-      const post = siteData.posts.find(p => p.id === postId);
+      const post = getPublishedPosts().find(p => p.id === postId);
       if (!post) return;
+      const isBm = bookmarkSet.has(String(post.id));
       document.getElementById('modal-content').innerHTML = `
         <div class="post-meta">
-          ${post.category ? `<span class="badge">${escapeHtml(post.category)}</span>` : '<span></span>'}
-          <span class="date">${escapeHtml(post.createdAt || '')}</span>
+          <div class="meta-left">
+            ${post.pinned ? '<span class="badge badge-pin">📌 置頂</span>' : ''}
+            ${post.category ? `<span class="badge">${escapeHtml(post.category)}</span>` : ''}
+            ${isPostNew(post) ? '<span class="badge badge-new">🆕 NEW</span>' : ''}
+          </div>
+          <div class="meta-right">
+            <button type="button" class="bookmark-btn ${isBm ? 'active' : ''}" id="modal-bm-btn">${isBm ? '⭐ 已加入常用' : '☆ 加入常用'}</button>
+            <span class="date">${escapeHtml(post.createdAt || '')}${post.updatedAt && post.updatedAt > (post.createdAt || '') ? `（更新於 ${escapeHtml(post.updatedAt)}）` : ''}</span>
+          </div>
         </div>
         <h2 class="modal-title">${escapeHtml(post.title)}</h2>
-        ${post.imageUrl ? `<img class="modal-cover" src="${escapeHtml(post.imageUrl)}" alt="文章圖片" />` : ''}
+        ${post.imageUrl ? `<img class="modal-cover" src="${escapeHtml(post.imageUrl)}" alt="${escapeHtml(post.title)}" />` : ''}
         <div class="rich-content">${formatRichContent(post.content)}</div>
-        ${post.linkUrl ? `<div style="margin-top:24px; padding-top:16px; border-top:1px solid #e2e8f0;"><a class="btn" href="${escapeHtml(post.linkUrl)}" target="_blank" rel="noopener">${escapeHtml(post.linkText || '前往連結')}</a></div>` : ''}
+        ${post.linkUrl ? `<div style="margin-top:24px; padding-top:16px; border-top:1px solid #e2e8f0;"><a class="btn" id="modal-link-btn" href="${escapeHtml(post.linkUrl)}" target="_blank" rel="noopener">${escapeHtml(post.linkText || '前往連結')}</a></div>` : ''}
       `;
+
+      document.getElementById('modal-bm-btn').onclick = () => {
+        toggleBookmark(post.id);
+        openPostModal(post.id);
+      };
+
+      const linkBtn = document.getElementById('modal-link-btn');
+      if (linkBtn && window.HYJ_SYNC) {
+        linkBtn.onclick = () => {
+          const qid = window.HYJ_SYNC.extractQuizIdFromUrl(post.linkUrl);
+          if (qid) window.HYJ_SYNC.recordVisit(qid);
+        };
+      }
+
+      // 彈窗內圖片點擊放大檢視 (Lightbox)
+      const modalContentEl = document.getElementById('modal-content');
+      modalContentEl.querySelectorAll('.modal-cover, .rich-content img').forEach(img => {
+        img.title = '點擊放大檢視';
+        img.addEventListener('click', () => openLightbox(img.src, img.alt));
+      });
+
+      try {
+        history.replaceState(null, '', `#post=${encodeURIComponent(post.id)}`);
+      } catch (e) {}
+
       document.getElementById('read-modal').style.display = 'flex';
       document.body.style.overflow = 'hidden';
+    }
+
+    function checkUrlHashOpen() {
+      const m = String(location.hash || '').match(/^#post=(.+)$/);
+      if (m && m[1]) {
+        const id = decodeURIComponent(m[1]);
+        if (getPublishedPosts().some(p => p.id === id)) {
+          openPostModal(id);
+        }
+      }
+    }
+
+    function openLightbox(src, alt) {
+      if (!src) return;
+      const lb = document.getElementById('img-lightbox');
+      const img = document.getElementById('lightbox-img');
+      img.src = src;
+      img.alt = alt || '圖片放大預覽';
+      lb.style.display = 'flex';
+    }
+
+    function closeLightbox() {
+      const lb = document.getElementById('img-lightbox');
+      lb.style.display = 'none';
+      document.getElementById('lightbox-img').src = '';
     }
 
     // === 匿名小建議功能 ===
@@ -268,7 +699,7 @@
       }
 
       btn.disabled = true;
-      statusEl.style.color = '#2563eb';
+      statusEl.style.color = 'var(--primary)';
       statusEl.textContent = '正在匿名傳送中...';
 
       try {
@@ -294,11 +725,23 @@
 
     function closeModal(id) {
       document.getElementById(id).style.display = 'none';
-      document.body.style.overflow = '';
+      if (id === 'read-modal' && String(location.hash || '').startsWith('#post=')) {
+        try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+      }
+      const readOpen = document.getElementById('read-modal').style.display === 'flex';
+      const sugOpen = document.getElementById('suggest-modal').style.display === 'flex';
+      if (!readOpen && !sugOpen) {
+        document.body.style.overflow = '';
+      }
     }
 
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
+        const lb = document.getElementById('img-lightbox');
+        if (lb.style.display === 'flex') {
+          closeLightbox();
+          return;
+        }
         closeModal('read-modal');
         closeModal('suggest-modal');
       }
@@ -306,10 +749,6 @@
 
     function escapeHtml(str) {
       return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
-    }
-
-    function escapeJs(str) {
-      return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     }
 
     init();
