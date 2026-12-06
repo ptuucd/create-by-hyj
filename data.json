@@ -16,7 +16,8 @@
       "imageUrl": "",
       "linkText": "",
       "linkUrl": "",
-      "createdAt": "2026-11-28"
+      "createdAt": "2026-11-28",
+      "pinned": true
     },
     {
       "id": "post_1795793773079",
