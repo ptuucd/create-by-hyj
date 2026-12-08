@@ -871,7 +871,7 @@
           action: 'dismissNotice',
           token: state.session.token,
           noticeId: item.noticeId
-        }).catch(() => {});
+        }, { keepalive: true }).catch(() => {});
       } else {
         const arr = safeReadJson(KEYS.DISMISSED_NOTICES, []);
         if (!arr.includes(item.noticeId)) {
