@@ -916,7 +916,16 @@
           <button type="button" class="btn btn-sm btn-outline" onclick="setFormulaPreset('right * 2 + minutes * 0.5')">答對 + 時間加權</button>
           <button type="button" class="formula-var-chip" style="border-color:#2563eb;color:#1d4ed8;" onclick="setFormulaPreset('(right * 2 + minutes * 0.5) × (accuracy / 100)')">範例：加總後 × 正確率</button>
         </div>
-        <div id="lb-formula-preview" style="font-size:12px; color:#475569; margin-top:8px; font-weight:600;"></div>
+        <div style="margin-top:10px; padding:10px 12px; background:#fff; border:1px solid #e2e8f0; border-radius:8px;">
+          <div style="font-size:12px; font-weight:700; color:#334155; margin-bottom:6px;">🧪 即時數字試算沙盒（可直接更改下方數字測試代入結果）：</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:12px; color:#475569;">
+            <label style="display:inline-flex;align-items:center;gap:4px;">對 <input type="number" id="lb-test-right" min="0" value="20" style="width:62px;padding:4px 6px;font-size:12px;" oninput="previewLbFormulaTest()" /> 題</label>
+            <label style="display:inline-flex;align-items:center;gap:4px;">錯 <input type="number" id="lb-test-wrong" min="0" value="4" style="width:62px;padding:4px 6px;font-size:12px;" oninput="previewLbFormulaTest()" /> 題</label>
+            <label style="display:inline-flex;align-items:center;gap:4px;">有效時間 <input type="number" id="lb-test-min" min="0" step="0.5" value="15" style="width:64px;padding:4px 6px;font-size:12px;" oninput="previewLbFormulaTest()" /> 分鐘</label>
+            <span id="lb-test-derived" style="color:#64748b;"></span>
+          </div>
+          <div id="lb-formula-preview" style="font-size:12px; color:#475569; margin-top:8px; font-weight:600; line-height:1.6;"></div>
+        </div>
       </div>
 
       <div style="margin-bottom:14px;">
@@ -3214,15 +3223,57 @@
 
     function previewLbFormulaTest() {
       const out = document.getElementById('lb-formula-preview');
+      const derivedEl = document.getElementById('lb-test-derived');
       const expr = document.getElementById('lb-formula-expr').value.trim();
-      const val = parseSafeFormulaAdmin(expr, { right: 20, wrong: 4, answered: 24, accuracy: 83.3, minutes: 15 });
+
+      const rInp = document.getElementById('lb-test-right');
+      const wInp = document.getElementById('lb-test-wrong');
+      const mInp = document.getElementById('lb-test-min');
+      const right = Math.max(0, Number(rInp ? rInp.value : 20) || 0);
+      const wrong = Math.max(0, Number(wInp ? wInp.value : 4) || 0);
+      const minutes = Math.max(0, Number(mInp ? mInp.value : 15) || 0);
+      const answered = right + wrong;
+      const accuracy = answered > 0 ? Math.round((right / answered) * 1000) / 10 : 0;
+
+      if (derivedEl) {
+        derivedEl.textContent = `→ 自動換算：共 ${answered} 題（正確率 ${accuracy}%）`;
+      }
+
+      const customVars = { right, wrong, answered, accuracy, minutes };
+      const val = parseSafeFormulaAdmin(expr, customVars);
       if (isNaN(val)) {
         out.style.color = '#dc2626';
-        out.textContent = '⚠️ 公式語法尚有錯誤（可用變數：right, wrong, answered, accuracy, minutes；符號：+ - * × / ÷ ( )）';
-      } else {
-        out.style.color = '#16a34a';
-        out.textContent = `✅ 公式試算正常（範例：對 20 題 / 錯 4 題 / 83.3% / 15 分鐘 → ${Math.round(val * 100) / 100} 分）`;
+        out.innerHTML = '⚠️ 公式語法尚有錯誤（可用變數：<code>right</code>, <code>wrong</code>, <code>answered</code>, <code>accuracy</code>, <code>minutes</code>；符號：<code>+ - * × / ÷ ( )</code>）';
+        return;
       }
+
+      const round2 = (n) => Math.round(n * 100) / 100;
+      const substituted = expr.replace(/\b(right|wrong|answered|accuracy|minutes)\b/g, (m) => String(customVars[m]));
+
+      const cases = [
+        { tag: '🏅 高分學霸組', desc: '對 45 題 / 錯 5 題 (90%) / 30 分鐘', vars: { right: 45, wrong: 5, answered: 50, accuracy: 90, minutes: 30 } },
+        { tag: '⚡ 快狠準精兵', desc: '對 25 題 / 錯 2 題 (92.6%) / 10 分鐘', vars: { right: 25, wrong: 2, answered: 27, accuracy: 92.6, minutes: 10 } },
+        { tag: '🐢 亂猜硬撐組', desc: '對 20 題 / 錯 30 題 (40%) / 60 分鐘', vars: { right: 20, wrong: 30, answered: 50, accuracy: 40, minutes: 60 } }
+      ].map(c => Object.assign({}, c, { score: round2(parseSafeFormulaAdmin(expr, c.vars)) }));
+
+      cases.sort((a, b) => b.score - a.score);
+
+      out.style.color = '#1e293b';
+      out.innerHTML = `
+        <div style="color:#16a34a; margin-bottom:6px;">
+          ✅ <strong>試算結果：${round2(val)} 分</strong>
+          <div style="color:#475569; font-weight:500; margin-top:2px;">代入算式：<code>${escapeHtml(substituted)}</code> ＝ <strong>${round2(val)}</strong></div>
+        </div>
+        <div style="border-top:1px dashed #e2e8f0; padding-top:6px; font-weight:500; color:#334155;">
+          <div style="font-weight:700; margin-bottom:3px;">📊 套用此公式後，三類學生實際排名對比：</div>
+          ${cases.map((c, idx) => `
+            <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:2px 0;">
+              <span><strong>第 ${idx + 1} 名｜${escapeHtml(c.tag)}</strong>（${escapeHtml(c.desc)}）</span>
+              <strong style="color:#2563eb;">${c.score} 分</strong>
+            </div>
+          `).join('')}
+        </div>
+      `;
     }
 
     async function saveLeaderboardConfig() {
