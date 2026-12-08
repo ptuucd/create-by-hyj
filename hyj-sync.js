@@ -1,5 +1,5 @@
 /**
- * HYJ 刷題平台 — 跨站共用帳號登入、斷點續刷與錯題/進度雲端同步模組
+ * HYJ 刷題平台 — 跨站帳號、個人主頁、排行榜、彈窗通知、網站計數器、防掛網計時與斷點續刷模組 v5
  * 適用於 https://ptuucd.github.io/* 同網域下所有頁面
  */
 (function (global) {
@@ -12,7 +12,8 @@
     LOCAL_VISITS: 'hyj_local_visits_v1',
     LOCAL_CURSOR: 'hyj_local_cursor_v1',
     BOOKMARKS: 'hyj_bookmarks_v1',
-    ENDPOINT: 'hyj_sync_endpoint_v1'
+    ENDPOINT: 'hyj_sync_endpoint_v1',
+    DISMISSED_NOTICES: 'hyj_dismissed_notices_v1'
   };
 
   // 已發布題庫的 localStorage 對照表
@@ -25,6 +26,7 @@
   };
 
   const HUB_DATA_JSON_URL = 'https://ptuucd.github.io/create-by-hyj/data.json';
+  const IDLE_CUTOFF_MS = 3 * 60 * 1000; // 超過 3 分鐘未動作即捨棄該時段並暫停計時
 
   const state = {
     apiUrl: '',
@@ -44,7 +46,21 @@
     gisLoadingPromise: null,
     otpCooldownTimer: null,
     otpCooldownSec: 0,
-    syncState: 'idle' // idle | syncing | synced | error
+    syncState: 'idle',
+    totalViews: 0,
+    leaderboards: [],
+    activeLeaderboardIdx: 0,
+    noticesQueue: [],
+    shownNoticeIds: new Set(),
+    platformInitDone: false,
+    footerEl: null,
+    // 防掛網有效時間與防刷分作答批次追蹤
+    lastTouchTs: 0,
+    confirmedMs: 0,
+    pendingEvents: [],
+    pendingTimeSlices: [],
+    activityTimer: null,
+    trackerBound: false
   };
 
   function safeReadJson(key, fallback) {
@@ -83,7 +99,6 @@
     );
   }
 
-  // 把目前刷到哪裡壓縮編碼進 lastScope（<= 64 字元，完全相容既有 Google Sheets 欄位）
   function encodeCursor(cursor) {
     if (!cursor || typeof cursor !== 'object') return String(cursor || '').slice(0, 64);
     const clean = (v) => String(v === undefined || v === null ? '' : v).replace(/\|/g, '_').trim();
@@ -135,6 +150,12 @@
     return '';
   }
 
+  function detectCounterPageId() {
+    const qid = detectCurrentQuizId();
+    if (qid) return qid;
+    return 'create-by-hyj';
+  }
+
   function loadStoredSession() {
     const sess = safeReadJson(KEYS.SESSION, null);
     if (!sess || !sess.token || !sess.user) return null;
@@ -171,7 +192,9 @@
         fn({
           user: state.session ? state.session.user : null,
           progressMap: state.progressMap,
-          syncState: state.syncState
+          syncState: state.syncState,
+          totalViews: state.totalViews,
+          leaderboards: state.leaderboards
         });
       } catch (e) {}
     });
@@ -317,13 +340,16 @@
     safeWriteJson(KEYS.LOCAL_VISITS, visitMap);
     safeWriteJson(KEYS.LOCAL_CURSOR, cursorMap);
 
-    if (state.attachedQuiz && progressMap[state.attachedQuiz.quizId]) {
-      const mine = progressMap[state.attachedQuiz.quizId];
-      if (typeof state.attachedQuiz.onCloudUpdate === 'function') {
-        state.attachedQuiz.onCloudUpdate(mine, {
-          cursor: decodeCursor(mine.lastScope),
-          allowCursorRestore: allowCursorRestore && !state.hasLocalInteraction
-        });
+    if (state.attachedQuiz && state.attachedQuiz.quizId) {
+      const qid = state.attachedQuiz.quizId;
+      const entry = progressMap[qid];
+      if (entry && typeof state.attachedQuiz.onCloudUpdate === 'function') {
+        try {
+          state.attachedQuiz.onCloudUpdate(entry, {
+            cursor: decodeCursor(entry.lastScope),
+            allowCursorRestore: Boolean(allowCursorRestore && !state.hasLocalInteraction)
+          });
+        } catch (e) {}
       }
     }
     notifyListeners();
@@ -382,11 +408,10 @@
         });
         if (res.saved) {
           finalMap = Object.assign(finalMap, res.saved);
+          applyCloudToLocalStorage(finalMap, true);
         }
       } catch (e) {}
     }
-
-    applyCloudToLocalStorage(finalMap, true);
   }
 
   async function pullAllProgress(forceCursorRestore = false) {
@@ -423,6 +448,7 @@
 
     if (payload.userInteracted) {
       state.hasLocalInteraction = true;
+      recordActiveInteraction(now);
     }
 
     if (Object.keys(state.progressMap).length === 0) {
@@ -475,6 +501,7 @@
       clearTimeout(state.debounceTimers[quizId]);
     }
     if (immediate) {
+      flushActivity(false);
       return flushQuizProgress(quizId, false);
     } else {
       state.debounceTimers[quizId] = setTimeout(() => {
@@ -487,21 +514,18 @@
     const pending = state.dirtyQueue[quizId];
     if (!pending || !state.session || !state.apiUrl) return true;
     delete state.dirtyQueue[quizId];
-    if (state.debounceTimers[quizId]) {
-      clearTimeout(state.debounceTimers[quizId]);
-      delete state.debounceTimers[quizId];
-    }
-
     state.syncState = 'syncing';
     updateBadgeUI();
+
     try {
       const res = await callApi({
         action: 'syncProgress',
         token: state.session.token,
         items: [pending]
       }, { keepalive });
-      if (res.saved) {
-        state.progressMap = Object.assign({}, state.progressMap, res.saved);
+
+      if (res.saved && res.saved[quizId]) {
+        state.progressMap[quizId] = res.saved[quizId];
         safeWriteJson(KEYS.PROGRESS, state.progressMap);
       }
       state.syncState = 'synced';
@@ -516,7 +540,130 @@
     }
   }
 
+  // ================= 有效刷題時長（超過 3 分鐘未動不計入並暫停）與防洗分作答追蹤 =================
+
+  function bankTimeSlice(sec, ts) {
+    if (sec <= 0) return;
+    const quizId = (state.attachedQuiz && state.attachedQuiz.quizId) || detectCounterPageId();
+    const bucketTs = Math.floor(ts / 300000) * 300000;
+    const last = state.pendingTimeSlices[state.pendingTimeSlices.length - 1];
+    if (last && last.ts === bucketTs && last.quizId === quizId) {
+      last.sec = Math.min(300, last.sec + sec);
+    } else {
+      state.pendingTimeSlices.push({ quizId, sec, ts: bucketTs });
+    }
+  }
+
+  function recordActiveInteraction(customNow) {
+    if (!state.attachedQuiz) return; // 僅統計在題庫頁瀏覽與作答的有效時間
+    if (document.visibilityState === 'hidden') {
+      state.lastTouchTs = 0;
+      return;
+    }
+    const now = customNow || Date.now();
+    if (!state.lastTouchTs) {
+      state.lastTouchTs = now;
+      return;
+    }
+    const gap = now - state.lastTouchTs;
+    state.lastTouchTs = now;
+
+    // 核心規則 6：若超過 3 分鐘未動，連這 3 分鐘內也完全捨棄不計算，暫停後重新起算
+    if (gap > IDLE_CUTOFF_MS || gap <= 0) {
+      state.confirmedMs = 0;
+      return;
+    }
+
+    state.confirmedMs += gap;
+    if (state.confirmedMs >= 1000) {
+      const wholeSec = Math.floor(state.confirmedMs / 1000);
+      state.confirmedMs = state.confirmedMs % 1000;
+      bankTimeSlice(wholeSec, now);
+      scheduleActivityFlush();
+    }
+  }
+
+  function bindActivityTracker() {
+    if (state.trackerBound) return;
+    state.trackerBound = true;
+    let lastMouseScroll = 0;
+    const onInteract = () => recordActiveInteraction(Date.now());
+    const onThrottled = () => {
+      const now = Date.now();
+      if (now - lastMouseScroll >= 1000) {
+        lastMouseScroll = now;
+        recordActiveInteraction(now);
+      }
+    };
+    document.addEventListener('pointerdown', onInteract, true);
+    document.addEventListener('keydown', onInteract, true);
+    document.addEventListener('scroll', onThrottled, { passive: true, capture: true });
+  }
+
+  function scheduleActivityFlush() {
+    if (!state.session || !state.apiUrl) return;
+    if (state.activityTimer) return;
+    state.activityTimer = setTimeout(() => {
+      state.activityTimer = null;
+      flushActivity(false);
+    }, 6000);
+  }
+
+  function recordAnswer(payload = {}) {
+    const now = Date.now();
+    recordActiveInteraction(now);
+    const quizId = payload.quizId || (state.attachedQuiz && state.attachedQuiz.quizId) || '';
+    if (!quizId) return;
+    state.pendingEvents.push({
+      quizId,
+      qid: String(payload.qid !== undefined && payload.qid !== null ? payload.qid : ''),
+      isCorrect: Boolean(payload.isCorrect),
+      scope: String(payload.scope || 'all'),
+      mode: String(payload.mode || 'quiz'),
+      ts: now
+    });
+    if (state.session && state.apiUrl) {
+      if (state.pendingEvents.length >= 8) {
+        flushActivity(false);
+      } else {
+        scheduleActivityFlush();
+      }
+    }
+  }
+
+  async function flushActivity(keepalive = false) {
+    if (state.activityTimer) {
+      clearTimeout(state.activityTimer);
+      state.activityTimer = null;
+    }
+    if (!state.session || !state.apiUrl) return;
+    if (state.pendingEvents.length === 0 && state.pendingTimeSlices.length === 0) return;
+
+    const events = state.pendingEvents.splice(0, state.pendingEvents.length);
+    const timeSlices = state.pendingTimeSlices.splice(0, state.pendingTimeSlices.length);
+    try {
+      const res = await callApi({
+        action: 'syncActivity',
+        token: state.session.token,
+        events,
+        timeSlices
+      }, { keepalive });
+      if (res.stats && state.session && state.session.user) {
+        state.session.user.stats = res.stats;
+        safeWriteJson(KEYS.SESSION, state.session);
+      }
+    } catch (e) {
+      state.pendingEvents = events.concat(state.pendingEvents).slice(-120);
+      state.pendingTimeSlices = timeSlices.concat(state.pendingTimeSlices).slice(-60);
+    }
+  }
+
   function flushAllKeepalive() {
+    // 離開分頁時重設時間起算點，避免把離開期間誤計入有效時間
+    state.lastTouchTs = 0;
+    state.confirmedMs = 0;
+    flushActivity(true);
+
     const keys = Object.keys(state.dirtyQueue);
     if (keys.length === 0 || !state.session || !state.apiUrl) return;
     const items = keys.map(k => state.dirtyQueue[k]);
@@ -534,11 +681,9 @@
     }, { keepalive: true }).catch(() => {});
   }
 
-  // 一鍵「立即同步」核心函式
   async function syncNow(preferDirection = 'auto') {
     injectStylesAndModal();
     if (!state.session) {
-      // 未登入時先存下本地題庫進度，並跳出登入提示
       if (state.attachedQuiz && typeof state.attachedQuiz.getSnapshot === 'function') {
         const snap = state.attachedQuiz.getSnapshot();
         pushQuizProgress(state.attachedQuiz.quizId, Object.assign({ lastVisitedAt: Date.now() }, snap), false);
@@ -557,6 +702,7 @@
     updateBadgeUI();
 
     try {
+      await flushActivity(false);
       const hasQuiz = Boolean(state.attachedQuiz && state.attachedQuiz.quizId && typeof state.attachedQuiz.getSnapshot === 'function');
       const shouldPush = preferDirection === 'push' || (preferDirection === 'auto' && hasQuiz && (state.hasLocalInteraction || Object.keys(state.dirtyQueue).length > 0));
 
@@ -565,6 +711,7 @@
         const snap = state.attachedQuiz.getSnapshot();
         const ok = await pushQuizProgress(qid, Object.assign({ lastVisitedAt: Date.now() }, snap), true);
         if (!ok) throw new Error('上傳失敗');
+        fetchPlatformState(false).catch(() => {});
         const curPos = snap.cursor ? (snap.cursor.idx + 1) : 1;
         const total = snap.cursor && snap.cursor.deckLen ? snap.cursor.deckLen : snap.totalQuestions;
         showToast(total ? `✅ 已立即同步至雲端（目前第 ${curPos} / ${total} 題）` : '✅ 已立即同步至雲端！');
@@ -572,6 +719,7 @@
       } else {
         const map = await pullAllProgress(preferDirection === 'pull');
         if (!map) throw new Error('拉取失敗');
+        await fetchPlatformState(false);
         if (hasQuiz && map[state.attachedQuiz.quizId]) {
           const cur = decodeCursor(map[state.attachedQuiz.quizId].lastScope);
           showToast(cur && cur.deckLen ? `✅ 已從雲端同步最新進度（第 ${cur.idx + 1} / ${cur.deckLen} 題）` : '✅ 已從雲端拉取最新進度！');
@@ -641,23 +789,131 @@
     } catch (e) {}
   }
 
-  // ================= Auth Actions =================
+  // ================= 平台狀態：全站計數器、排行榜與站內彈窗通知 =================
+
+  async function fetchPlatformState(countHit = false, includeProgress = false) {
+    if (!state.apiUrl) return null;
+    try {
+      const res = await callApi({
+        action: 'getPlatformState',
+        token: state.session ? state.session.token : '',
+        hitPageId: countHit ? detectCounterPageId() : '',
+        includeProgress: Boolean(includeProgress && state.session)
+      });
+
+      if (typeof res.totalViews === 'number') {
+        state.totalViews = res.totalViews;
+        renderSiteCounterFooter(true);
+      }
+      if (Array.isArray(res.leaderboards)) {
+        state.leaderboards = res.leaderboards;
+        renderLeaderboardModalBody();
+      }
+      if (res.user && state.session) {
+        saveSession(state.session.token, res.user);
+      }
+      if (includeProgress && res.progress && state.session) {
+        if (Array.isArray(res.bookmarks)) {
+          const localBm = safeReadJson(KEYS.BOOKMARKS, []);
+          const mergedBm = Array.from(new Set([...res.bookmarks, ...(Array.isArray(localBm) ? localBm : [])]));
+          safeWriteJson(KEYS.BOOKMARKS, mergedBm);
+        }
+        applyCloudToLocalStorage(res.progress, true);
+        state.syncState = 'synced';
+        updateBadgeUI();
+      }
+      if (Array.isArray(res.notices) && res.notices.length > 0) {
+        queueAndShowNotices(res.notices);
+      }
+      notifyListeners();
+      return res;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function queueAndShowNotices(list) {
+    const guestDismissed = new Set(safeReadJson(KEYS.DISMISSED_NOTICES, []));
+    const isLogged = Boolean(state.session);
+    list.forEach(n => {
+      if (!n || !n.noticeId) return;
+      if (state.shownNoticeIds.has(n.noticeId)) return;
+      if (!isLogged && guestDismissed.has(n.noticeId)) return;
+      state.shownNoticeIds.add(n.noticeId);
+      state.noticesQueue.push(n);
+    });
+    showNextNoticeIfAny();
+  }
+
+  function showNextNoticeIfAny() {
+    if (state.noticesQueue.length === 0) return;
+    injectStylesAndModal();
+    const modal = document.getElementById('hyj-notice-modal');
+    if (!modal || modal.style.display === 'flex') return;
+    const item = state.noticesQueue[0];
+    const typeLabel = item.targetType === 'specific' ? '📩 專屬通知'
+      : (item.targetType === 'guest' ? '👋 訪客通知'
+        : (item.targetType === 'registered' ? '🎓 會員通知' : '📢 全站公告'));
+    document.getElementById('hyj-notice-badge').textContent = typeLabel;
+    document.getElementById('hyj-notice-title').textContent = item.title || '系統通知';
+    document.getElementById('hyj-notice-body').textContent = item.message || '';
+    modal.style.display = 'flex';
+  }
+
+  async function dismissCurrentNotice() {
+    const item = state.noticesQueue.shift();
+    const modal = document.getElementById('hyj-notice-modal');
+    if (modal) modal.style.display = 'none';
+
+    if (item && item.noticeId) {
+      if (state.session && state.apiUrl) {
+        callApi({
+          action: 'dismissNotice',
+          token: state.session.token,
+          noticeId: item.noticeId
+        }).catch(() => {});
+      } else {
+        const arr = safeReadJson(KEYS.DISMISSED_NOTICES, []);
+        if (!arr.includes(item.noticeId)) {
+          arr.push(item.noticeId);
+          safeWriteJson(KEYS.DISMISSED_NOTICES, arr.slice(-100));
+        }
+      }
+    }
+    if (state.noticesQueue.length > 0) {
+      setTimeout(showNextNoticeIfAny, 180);
+    }
+  }
+
+  // ================= 認證動作（加速登入 + 轉圈 Loading 彈窗） =================
 
   async function sendOtp(email, purpose) {
-    return callApi({ action: 'sendOtp', email, purpose });
+    return callApi({
+      action: 'sendOtp',
+      email,
+      purpose,
+      token: state.session ? state.session.token : ''
+    });
   }
 
   async function registerWithOtp({ email, otp, nickname, password }) {
     const res = await callApi({ action: 'register', email, otp, nickname, password });
     saveSession(res.token, res.user);
-    await mergeLocalAfterAuth(res.progress || {}, res.bookmarks || []);
+    applyCloudToLocalStorage(res.progress || {}, true);
+    mergeLocalAfterAuth(res.progress || {}, res.bookmarks || []).then(() => fetchPlatformState(false)).catch(() => {});
     return res;
   }
 
   async function loginWithEmail(email, password) {
     const res = await callApi({ action: 'login', email, password });
     saveSession(res.token, res.user);
-    await mergeLocalAfterAuth(res.progress || {}, res.bookmarks || []);
+    if (Array.isArray(res.bookmarks)) {
+      const localBm = safeReadJson(KEYS.BOOKMARKS, []);
+      safeWriteJson(KEYS.BOOKMARKS, Array.from(new Set([...res.bookmarks, ...(Array.isArray(localBm) ? localBm : [])])));
+    }
+    applyCloudToLocalStorage(res.progress || {}, true);
+    // 非阻塞背景合併本機資料，讓登入瞬間完成不再多等一輪
+    mergeLocalAfterAuth(res.progress || {}, res.bookmarks || []).then(() => fetchPlatformState(false)).catch(() => {});
     return res;
   }
 
@@ -668,11 +924,31 @@
   async function loginWithGoogleCredential(credential) {
     const res = await callApi({ action: 'googleLogin', credential });
     saveSession(res.token, res.user);
-    await mergeLocalAfterAuth(res.progress || {}, res.bookmarks || []);
+    if (Array.isArray(res.bookmarks)) {
+      const localBm = safeReadJson(KEYS.BOOKMARKS, []);
+      safeWriteJson(KEYS.BOOKMARKS, Array.from(new Set([...res.bookmarks, ...(Array.isArray(localBm) ? localBm : [])])));
+    }
+    applyCloudToLocalStorage(res.progress || {}, true);
+    mergeLocalAfterAuth(res.progress || {}, res.bookmarks || []).then(() => fetchPlatformState(false)).catch(() => {});
     return res;
   }
 
-  // ================= Auth Modal & Floating Dock UI =================
+  async function updateProfileNickname(nickname) {
+    if (!state.session) throw new Error('請先登入');
+    const res = await callApi({ action: 'updateProfile', token: state.session.token, nickname });
+    saveSession(res.token, res.user);
+    fetchPlatformState(false).catch(() => {});
+    return res.user;
+  }
+
+  async function verifyProfileEmailOtp(email, otp) {
+    if (!state.session) throw new Error('請先登入');
+    const res = await callApi({ action: 'verifyProfileEmail', token: state.session.token, email, otp });
+    saveSession(res.token, res.user);
+    return res.user;
+  }
+
+  // ================= Auth Modal、個人主頁、排行榜、頁尾計數器 UI =================
 
   function injectStylesAndModal() {
     if (state.modalInjected) return;
@@ -682,25 +958,23 @@
     style.textContent = `
       .hyj-sync-dock {
         position: fixed; right: 14px; bottom: 14px; z-index: 9990;
-        display: inline-flex; align-items: center; gap: 6px;
+        display: inline-flex; align-items: center; gap: 5px;
         background: rgba(15, 23, 42, 0.94); backdrop-filter: blur(8px);
         padding: 5px; border-radius: 999px; border: 1px solid #334155;
         box-shadow: 0 8px 22px rgba(15,23,42,0.28);
         font-family: system-ui, -apple-system, sans-serif;
       }
-      .hyj-sync-pill, .hyj-sync-now-btn {
-        border: none; border-radius: 999px; padding: 7px 12px; font-size: 12.5px; font-weight: 600;
-        display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
-        font-family: inherit; transition: background 0.15s, transform 0.12s;
+      .hyj-sync-pill, .hyj-sync-now-btn, .hyj-sync-lb-btn {
+        border: none; border-radius: 999px; padding: 7px 11px; font-size: 12.5px; font-weight: 600;
+        display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+        font-family: inherit; transition: background 0.15s, transform 0.12s; white-space: nowrap;
       }
-      .hyj-sync-now-btn {
-        background: #2563eb; color: #fff;
-      }
+      .hyj-sync-now-btn { background: #2563eb; color: #fff; }
       .hyj-sync-now-btn:hover { background: #1d4ed8; }
       .hyj-sync-now-btn:disabled { opacity: 0.7; cursor: wait; }
-      .hyj-sync-pill {
-        background: transparent; color: #f8fafc;
-      }
+      .hyj-sync-lb-btn { background: rgba(245,158,11,0.18); color: #fcd34d; }
+      .hyj-sync-lb-btn:hover { background: rgba(245,158,11,0.3); }
+      .hyj-sync-pill { background: transparent; color: #f8fafc; }
       .hyj-sync-pill:hover { background: rgba(255,255,255,0.12); }
       .hyj-sync-dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; display: inline-block; }
       .hyj-sync-dot.ok { background: #22c55e; }
@@ -719,13 +993,24 @@
         font-family: system-ui, -apple-system, sans-serif;
       }
       .hyj-auth-card {
-        background: #fff; color: #1e293b; width: 100%; max-width: 430px; max-height: 92vh;
+        background: #fff; color: #1e293b; width: 100%; max-width: 450px; max-height: 92vh;
         overflow-y: auto; border-radius: 16px; padding: 24px; position: relative;
         box-shadow: 0 24px 48px rgba(0,0,0,0.25); box-sizing: border-box;
       }
+      .hyj-auth-loading {
+        position: absolute; inset: 0; background: rgba(255,255,255,0.92); backdrop-filter: blur(2px);
+        z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center;
+        border-radius: 16px; gap: 14px; padding: 24px; text-align: center;
+      }
+      .hyj-spinner {
+        width: 42px; height: 42px; border: 4px solid #e2e8f0; border-top-color: #2563eb;
+        border-radius: 50%; animation: hyjSpin 0.75s linear infinite;
+      }
+      @keyframes hyjSpin { to { transform: rotate(360deg); } }
+      .hyj-loading-text { font-size: 14px; font-weight: 700; color: #1e293b; line-height: 1.5; }
       .hyj-auth-close {
         position: absolute; top: 14px; right: 14px; width: 32px; height: 32px; border-radius: 50%;
-        border: none; background: #f1f5f9; color: #334155; cursor: pointer; font-size: 16px;
+        border: none; background: #f1f5f9; color: #334155; cursor: pointer; font-size: 16px; z-index: 5;
       }
       .hyj-auth-close:hover { background: #e2e8f0; }
       .hyj-auth-tabs { display: flex; gap: 6px; margin: 12px 0 16px; background: #f1f5f9; padding: 4px; border-radius: 10px; }
@@ -743,8 +1028,9 @@
       .hyj-fg input:focus { outline: none; border-color: #2563eb; }
       .hyj-row { display: flex; gap: 8px; align-items: stretch; }
       .hyj-btn {
-        background: #2563eb; color: #fff; border: none; border-radius: 8px; padding: 10px 14px;
-        font-size: 14px; font-weight: 600; cursor: pointer; font-family: inherit;
+        background: #2563eb; color: #fff; border: none; border-radius: 8px; padding: 9px 14px;
+        font-size: 13.5px; font-weight: 600; cursor: pointer; font-family: inherit; transition: 0.15s;
+        text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
       }
       .hyj-btn:hover { background: #1d4ed8; }
       .hyj-btn:disabled { background: #94a3b8; cursor: not-allowed; }
@@ -752,10 +1038,40 @@
       .hyj-btn-outline:hover { background: #f8fafc; }
       .hyj-btn-danger { background: #dc2626; }
       .hyj-btn-danger:hover { background: #b91c1c; }
+      .hyj-btn-admin { background: #0f766e; }
+      .hyj-btn-admin:hover { background: #115e59; }
       .hyj-divider { display: flex; align-items: center; gap: 10px; margin: 14px 0; font-size: 12px; color: #94a3b8; }
       .hyj-divider::before, .hyj-divider::after { content: ''; flex: 1; height: 1px; background: #e2e8f0; }
       .hyj-status { font-size: 13px; margin-top: 10px; font-weight: 500; min-height: 18px; }
       .hyj-google-slot { display: flex; justify-content: center; min-height: 44px; align-items: center; }
+      .hyj-prof-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+      .hyj-avatar { width: 46px; height: 46px; border-radius: 50%; background: #2563eb; color: #fff; font-size: 20px; font-weight: 800; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+      .hyj-badge-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+      .hyj-badge-ok { background: #dcfce7; color: #166534; }
+      .hyj-badge-warn { background: #fef3c7; color: #92400e; }
+      .hyj-badge-admin { background: #ccfbf1; color: #0f766e; }
+      .hyj-stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 12px; }
+      .hyj-stat-cell { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px; text-align: center; }
+      .hyj-stat-val { font-size: 15px; font-weight: 800; color: #0f172a; }
+      .hyj-stat-lbl { font-size: 11px; color: #64748b; }
+      .hyj-verify-card { background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 12px; margin: 12px 0; }
+      .hyj-lb-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+      .hyj-lb-tab { border: 1px solid #cbd5e1; background: #fff; color: #475569; padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit; }
+      .hyj-lb-tab.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+      .hyj-lb-top3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+      .hyj-lb-podium { border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 8px; text-align: center; background: #f8fafc; }
+      .hyj-lb-podium.r1 { background: #fefce8; border-color: #fde047; }
+      .hyj-lb-podium.r2 { background: #f8fafc; border-color: #cbd5e1; }
+      .hyj-lb-podium.r3 { background: #fff7ed; border-color: #fdba74; }
+      .hyj-lb-myrank { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-top: 8px; line-height: 1.5; }
+      .hyj-site-footer {
+        max-width: 980px; margin: 28px auto 72px; padding: 14px 16px; text-align: center;
+        font-size: 13px; color: #64748b; border-top: 1px dashed #cbd5e1;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      @media (max-width: 560px) {
+        .hyj-lb-top3 { grid-template-columns: 1fr; }
+      }
     `;
     document.head.appendChild(style);
 
@@ -764,6 +1080,7 @@
     document.body.appendChild(toastEl);
     state.toastEl = toastEl;
 
+    // 1. 帳號登入與個人主頁 Modal
     const modal = document.createElement('div');
     modal.id = 'hyj-auth-modal';
     modal.className = 'hyj-auth-backdrop';
@@ -771,15 +1088,64 @@
     modal.setAttribute('aria-modal', 'true');
     modal.innerHTML = `
       <div class="hyj-auth-card">
+        <div id="hyj-auth-loading" class="hyj-auth-loading">
+          <div class="hyj-spinner"></div>
+          <div id="hyj-auth-loading-text" class="hyj-loading-text">正在處理，請稍候...</div>
+        </div>
         <button type="button" class="hyj-auth-close" id="hyj-auth-close-btn" title="關閉">✕</button>
+
         <div id="hyj-auth-logged-in" style="display:none;">
-          <h3 style="margin:0 0 6px;font-size:19px;">☁️ 跨站同步帳號</h3>
-          <p style="margin:0 0 14px;font-size:13px;color:#64748b;">你在所有 <code>ptuucd.github.io</code> 刷題網站的錯題本、已刷進度與看到第幾題都會同步到雲端。</p>
-          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-bottom:14px;">
-            <div style="font-weight:700;font-size:15px;" id="hyj-user-name-display"></div>
-            <div style="font-size:13px;color:#64748b;margin-top:2px;" id="hyj-user-email-display"></div>
-            <div style="font-size:12px;color:#16a34a;margin-top:6px;" id="hyj-user-sync-summary"></div>
+          <div class="hyj-prof-head">
+            <div class="hyj-avatar" id="hyj-prof-avatar">U</div>
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:800;font-size:17px;word-break:break-word;" id="hyj-user-name-display"></div>
+              <div style="font-size:12.5px;color:#64748b;word-break:break-all;" id="hyj-user-email-display"></div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px;" id="hyj-prof-badges"></div>
+            </div>
           </div>
+
+          <div class="hyj-stats-grid">
+            <div class="hyj-stat-cell">
+              <div class="hyj-stat-val" id="hyj-stat-time">0m</div>
+              <div class="hyj-stat-lbl">有效刷題時間</div>
+            </div>
+            <div class="hyj-stat-cell">
+              <div class="hyj-stat-val" id="hyj-stat-ans">0</div>
+              <div class="hyj-stat-lbl">累計作答題數</div>
+            </div>
+            <div class="hyj-stat-cell">
+              <div class="hyj-stat-val" id="hyj-stat-subj">0</div>
+              <div class="hyj-stat-lbl">已同步科目</div>
+            </div>
+          </div>
+
+          <div class="hyj-fg">
+            <label>修改個人顯示暱稱（排行榜將只顯示此暱稱）</label>
+            <div class="hyj-row">
+              <input type="text" id="hyj-prof-nick-input" maxlength="30" placeholder="輸入新暱稱..." style="flex:1;" />
+              <button type="button" class="hyj-btn" id="hyj-prof-nick-save">儲存暱稱</button>
+            </div>
+          </div>
+
+          <div id="hyj-prof-verify-box" class="hyj-verify-card" style="display:none;">
+            <div style="font-weight:700;font-size:13px;color:#92400e;margin-bottom:6px;">📧 站內信箱驗證（驗證後將標記為已認證信箱）</div>
+            <div class="hyj-fg" style="margin-bottom:8px;">
+              <div class="hyj-row">
+                <input type="email" id="hyj-prof-verify-email" placeholder="your@gmail.com" style="flex:1;background:#fff;" />
+                <button type="button" class="hyj-btn hyj-btn-outline" id="hyj-prof-send-otp" style="font-size:12px;">寄送驗證碼</button>
+              </div>
+            </div>
+            <div class="hyj-row">
+              <input type="text" id="hyj-prof-verify-otp" maxlength="6" placeholder="輸入 6 位數驗證碼" style="flex:1;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;" />
+              <button type="button" class="hyj-btn" id="hyj-prof-verify-submit">驗證信箱</button>
+            </div>
+          </div>
+
+          <div id="hyj-prof-admin-wrap" style="display:none;margin-bottom:10px;">
+            <a href="/create-by-hyj/admin.html" class="hyj-btn hyj-btn-admin" style="width:100%;">🛠️ 進入管理員介面</a>
+          </div>
+
+          <div style="font-size:12px;color:#16a34a;margin-bottom:8px;" id="hyj-user-sync-summary"></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="hyj-btn" style="flex:1;" id="hyj-manual-push-btn">⬆️ 上傳目前進度</button>
             <button type="button" class="hyj-btn hyj-btn-outline" style="flex:1;" id="hyj-manual-pull-btn">⬇️ 從雲端拉取</button>
@@ -792,7 +1158,7 @@
 
         <div id="hyj-auth-guest">
           <h3 style="margin:0 0 4px;font-size:19px;">👤 學生帳號登入 / 註冊</h3>
-          <p style="margin:0 0 12px;font-size:13px;color:#64748b;">登入後在所有刷題網站都能自動儲存錯題本與目前刷到第幾題，換手機、電腦都不遺失。</p>
+          <p style="margin:0 0 12px;font-size:13px;color:#64748b;">登入後跨站自動儲存錯題本、刷題第幾題與參與排行榜競爭。</p>
 
           <div id="hyj-google-wrap">
             <div id="hyj-google-btn-slot" class="hyj-google-slot"></div>
@@ -820,14 +1186,14 @@
 
           <div id="hyj-panel-register" style="display:none;">
             <div class="hyj-fg">
-              <label>Email 信箱（將透過 Gmail 寄送 6 位數驗證碼）</label>
+              <label>Email 信箱（將寄送 6 位數驗證碼）</label>
               <div class="hyj-row">
                 <input type="email" id="hyj-reg-email" placeholder="name@gmail.com" style="flex:1;" />
                 <button type="button" class="hyj-btn hyj-btn-outline" style="flex-shrink:0;font-size:12px;" id="hyj-reg-send-otp">寄送驗證碼</button>
               </div>
             </div>
             <div class="hyj-fg">
-              <label>6 位數驗證碼（請於 10 分鐘內輸入，沒收到請查垃圾信）</label>
+              <label>6 位數驗證碼（10 分鐘內有效）</label>
               <input type="text" id="hyj-reg-otp" maxlength="6" placeholder="例如：123456" />
             </div>
             <div class="hyj-fg">
@@ -862,19 +1228,55 @@
 
           <div class="hyj-status" id="hyj-auth-status"></div>
           <p style="margin:12px 0 0;font-size:11px;color:#94a3b8;line-height:1.5;">
-            隱私說明：僅會讀取你的 Email 與顯示暱稱用於跨裝置識別與儲存錯題本，不會存取其他 Google 資料。
+            隱私說明：僅讀取 Email 與顯示暱稱用於跨裝置識別與排行榜匿名顯示。
           </p>
         </div>
       </div>
     `;
     document.body.appendChild(modal);
 
+    // 2. 管理員彈窗通知 Modal
+    const noticeModal = document.createElement('div');
+    noticeModal.id = 'hyj-notice-modal';
+    noticeModal.className = 'hyj-auth-backdrop';
+    noticeModal.setAttribute('role', 'dialog');
+    noticeModal.innerHTML = `
+      <div class="hyj-auth-card" style="max-width:420px;">
+        <div style="margin-bottom:8px;">
+          <span id="hyj-notice-badge" class="hyj-badge-pill hyj-badge-ok">📢 系統通知</span>
+        </div>
+        <h3 id="hyj-notice-title" style="margin:0 0 10px;font-size:18px;color:#0f172a;">通知標題</h3>
+        <div id="hyj-notice-body" style="font-size:14px;color:#334155;line-height:1.7;white-space:pre-line;background:#f8fafc;padding:12px 14px;border-radius:10px;border:1px solid #e2e8f0;margin-bottom:16px;"></div>
+        <button type="button" id="hyj-notice-confirm-btn" class="hyj-btn" style="width:100%;">我知道了</button>
+      </div>
+    `;
+    document.body.appendChild(noticeModal);
+    document.getElementById('hyj-notice-confirm-btn').onclick = dismissCurrentNotice;
+
+    // 3. 排行榜彈窗 Modal（供各題庫頁隨時查看）
+    const lbModal = document.createElement('div');
+    lbModal.id = 'hyj-lb-modal';
+    lbModal.className = 'hyj-auth-backdrop';
+    lbModal.setAttribute('role', 'dialog');
+    lbModal.innerHTML = `
+      <div class="hyj-auth-card" style="max-width:540px;">
+        <button type="button" class="hyj-auth-close" id="hyj-lb-close-btn" title="關閉">✕</button>
+        <h3 style="margin:0 0 10px;font-size:19px;display:flex;align-items:center;gap:6px;">🏆 學習排行榜</h3>
+        <div id="hyj-lb-modal-body"></div>
+      </div>
+    `;
+    document.body.appendChild(lbModal);
+    lbModal.addEventListener('click', e => { if (e.target === lbModal) lbModal.style.display = 'none'; });
+    document.getElementById('hyj-lb-close-btn').onclick = () => { lbModal.style.display = 'none'; };
+
+    // 綁定認證與個人主頁事件
     modal.addEventListener('click', e => {
       if (e.target === modal) closeAuthModal();
     });
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && modal.style.display === 'flex') {
-        closeAuthModal();
+      if (e.key === 'Escape') {
+        if (modal.style.display === 'flex') closeAuthModal();
+        if (lbModal.style.display === 'flex') lbModal.style.display = 'none';
       }
     });
     document.getElementById('hyj-auth-close-btn').onclick = closeAuthModal;
@@ -896,31 +1298,42 @@
       const pwd = document.getElementById('hyj-login-pwd').value;
       if (!email || !pwd) return setAuthStatus('請輸入 Email 與密碼', '#dc2626');
       btn.disabled = true;
-      setAuthStatus('正在登入並同步資料...', '#2563eb');
+      setAuthLoading(true, '正在驗證帳號與密碼，請稍候...');
       try {
         await loginWithEmail(email, pwd);
-        setAuthStatus('登入成功！已同步你的刷題紀錄。', '#16a34a');
-        setTimeout(() => closeAuthModal(), 800);
+        setAuthStatus('登入成功！', '#16a34a');
+        renderAuthModalState();
+        setTimeout(() => closeAuthModal(), 500);
       } catch (err) {
         setAuthStatus(err.message, '#dc2626');
       } finally {
         btn.disabled = false;
+        setAuthLoading(false);
       }
     };
 
-    const handleSendOtpClick = async (emailInputId, purpose, btnEl) => {
+    const handleSendOtpClick = async (emailInputId, purpose, btnEl, statusTargetId) => {
       if (state.otpCooldownSec > 0) return;
       const email = document.getElementById(emailInputId).value.trim();
-      if (!email) return setAuthStatus('請先輸入 Email 信箱', '#dc2626');
+      if (!email) {
+        if (statusTargetId) setProfileStatus('請先輸入 Email 信箱', '#dc2626');
+        else setAuthStatus('請先輸入 Email 信箱', '#dc2626');
+        return;
+      }
       btnEl.disabled = true;
-      setAuthStatus('正在透過 Gmail 寄送驗證碼...', '#2563eb');
+      setAuthLoading(true, '正在透過 Gmail 寄送驗證碼，請稍候...');
       try {
         const res = await sendOtp(email, purpose);
-        setAuthStatus('驗證碼已寄出，請至信箱收信（若沒看到請檢查垃圾信件匣）！', '#16a34a');
+        const msg = '驗證碼已寄出，請至信箱收信（若沒看到請檢查垃圾信）！';
+        if (statusTargetId) setProfileStatus(msg, '#16a34a');
+        else setAuthStatus(msg, '#16a34a');
         startOtpCooldown(res.cooldownSec || 60);
       } catch (err) {
         btnEl.disabled = false;
-        setAuthStatus(err.message, '#dc2626');
+        if (statusTargetId) setProfileStatus(err.message, '#dc2626');
+        else setAuthStatus(err.message, '#dc2626');
+      } finally {
+        setAuthLoading(false);
       }
     };
 
@@ -930,6 +1343,9 @@
     document.getElementById('hyj-rst-send-otp').onclick = function () {
       handleSendOtpClick('hyj-rst-email', 'reset', this);
     };
+    document.getElementById('hyj-prof-send-otp').onclick = function () {
+      handleSendOtpClick('hyj-prof-verify-email', 'verifyEmail', this, 'hyj-account-status');
+    };
 
     document.getElementById('hyj-reg-submit').onclick = async () => {
       const btn = document.getElementById('hyj-reg-submit');
@@ -938,15 +1354,17 @@
       const nickname = document.getElementById('hyj-reg-nick').value.trim();
       const password = document.getElementById('hyj-reg-pwd').value;
       btn.disabled = true;
-      setAuthStatus('正在驗證並建立帳號...', '#2563eb');
+      setAuthLoading(true, '正在驗證註冊資料與建立帳號，請稍候...');
       try {
         await registerWithOtp({ email, otp, nickname, password });
-        setAuthStatus('註冊成功！已自動登入並同步進度。', '#16a34a');
-        setTimeout(() => closeAuthModal(), 800);
+        setAuthStatus('註冊成功！已自動登入。', '#16a34a');
+        renderAuthModalState();
+        setTimeout(() => closeAuthModal(), 500);
       } catch (err) {
         setAuthStatus(err.message, '#dc2626');
       } finally {
         btn.disabled = false;
+        setAuthLoading(false);
       }
     };
 
@@ -956,7 +1374,7 @@
       const otp = document.getElementById('hyj-rst-otp').value.trim();
       const newPassword = document.getElementById('hyj-rst-pwd').value;
       btn.disabled = true;
-      setAuthStatus('正在重設密碼...', '#2563eb');
+      setAuthLoading(true, '正在驗證並重設密碼，請稍候...');
       try {
         await resetPasswordWithOtp({ email, otp, newPassword });
         setAuthStatus('密碼已重設成功！請使用新密碼登入。', '#16a34a');
@@ -966,31 +1384,58 @@
         setAuthStatus(err.message, '#dc2626');
       } finally {
         btn.disabled = false;
+        setAuthLoading(false);
+      }
+    };
+
+    document.getElementById('hyj-prof-nick-save').onclick = async () => {
+      const nick = document.getElementById('hyj-prof-nick-input').value.trim();
+      if (!nick) return setProfileStatus('請輸入新暱稱', '#dc2626');
+      setAuthLoading(true, '正在儲存新暱稱，請稍候...');
+      try {
+        await updateProfileNickname(nick);
+        setProfileStatus('暱稱已更新完成！', '#16a34a');
+        renderAuthModalState();
+      } catch (err) {
+        setProfileStatus(err.message, '#dc2626');
+      } finally {
+        setAuthLoading(false);
+      }
+    };
+
+    document.getElementById('hyj-prof-verify-submit').onclick = async () => {
+      const email = document.getElementById('hyj-prof-verify-email').value.trim();
+      const otp = document.getElementById('hyj-prof-verify-otp').value.trim();
+      if (!email || !otp) return setProfileStatus('請輸入信箱與 6 位數驗證碼', '#dc2626');
+      setAuthLoading(true, '正在驗證信箱，請稍候...');
+      try {
+        await verifyProfileEmailOtp(email, otp);
+        document.getElementById('hyj-prof-verify-otp').value = '';
+        setProfileStatus('信箱已成功驗證！', '#16a34a');
+        renderAuthModalState();
+      } catch (err) {
+        setProfileStatus(err.message, '#dc2626');
+      } finally {
+        setAuthLoading(false);
       }
     };
 
     document.getElementById('hyj-manual-push-btn').onclick = async () => {
-      const accStatus = document.getElementById('hyj-account-status');
-      accStatus.style.color = '#2563eb';
-      accStatus.textContent = '正在上傳至雲端...';
+      setProfileStatus('正在上傳至雲端...', '#2563eb');
       const ok = await syncNow('push');
-      accStatus.style.color = ok ? '#16a34a' : '#dc2626';
-      accStatus.textContent = ok ? '已立即上傳目前題庫進度到 Google 雲端！' : '上傳失敗（若在首頁請用下方「從雲端拉取」）';
+      setProfileStatus(ok ? '已立即上傳目前題庫進度到 Google 雲端！' : '上傳失敗', ok ? '#16a34a' : '#dc2626');
       renderAuthModalState();
     };
 
     document.getElementById('hyj-manual-pull-btn').onclick = async () => {
-      const accStatus = document.getElementById('hyj-account-status');
-      accStatus.style.color = '#2563eb';
-      accStatus.textContent = '正在從雲端拉取...';
+      setProfileStatus('正在從雲端拉取...', '#2563eb');
       const map = await pullAllProgress(true);
+      await fetchPlatformState(false);
       if (map) {
-        accStatus.style.color = '#16a34a';
-        accStatus.textContent = `已完成雲端拉取同步（共 ${Object.keys(map).length} 科紀錄）`;
+        setProfileStatus(`已完成雲端拉取同步（共 ${Object.keys(map).length} 科紀錄）`, '#16a34a');
         renderAuthModalState();
       } else {
-        accStatus.style.color = '#dc2626';
-        accStatus.textContent = '同步失敗，請檢查網路後再試';
+        setProfileStatus('同步失敗，請檢查網路後再試', '#dc2626');
       }
     };
 
@@ -1000,8 +1445,23 @@
     };
   }
 
+  function setAuthLoading(active, msg) {
+    const el = document.getElementById('hyj-auth-loading');
+    const txt = document.getElementById('hyj-auth-loading-text');
+    if (el) el.style.display = active ? 'flex' : 'none';
+    if (txt && msg) txt.textContent = msg;
+  }
+
   function setAuthStatus(msg, color) {
     const el = document.getElementById('hyj-auth-status');
+    if (el) {
+      el.style.color = color || '#475569';
+      el.textContent = msg || '';
+    }
+  }
+
+  function setProfileStatus(msg, color) {
+    const el = document.getElementById('hyj-account-status');
     if (el) {
       el.style.color = color || '#475569';
       el.textContent = msg || '';
@@ -1013,7 +1473,8 @@
     state.otpCooldownSec = sec;
     const btns = [
       document.getElementById('hyj-reg-send-otp'),
-      document.getElementById('hyj-rst-send-otp')
+      document.getElementById('hyj-rst-send-otp'),
+      document.getElementById('hyj-prof-send-otp')
     ];
     const render = () => {
       btns.forEach(b => {
@@ -1085,13 +1546,16 @@
         client_id: state.googleClientId,
         callback: async (resp) => {
           if (!resp || !resp.credential) return;
-          setAuthStatus('正在驗證 Google 帳號並同步紀錄...', '#2563eb');
+          setAuthLoading(true, '正在驗證 Google 帳號與載入進度，請稍候...');
           try {
             await loginWithGoogleCredential(resp.credential);
-            setAuthStatus('Google 登入成功！已同步刷題紀錄。', '#16a34a');
-            setTimeout(() => closeAuthModal(), 800);
+            setAuthStatus('Google 登入成功！', '#16a34a');
+            renderAuthModalState();
+            setTimeout(() => closeAuthModal(), 500);
           } catch (err) {
             setAuthStatus(err.message, '#dc2626');
+          } finally {
+            setAuthLoading(false);
           }
         }
       });
@@ -1109,21 +1573,68 @@
     }
   }
 
+  function formatDuration(totalSec) {
+    const sec = Math.max(0, Number(totalSec) || 0);
+    if (sec < 60) return `${sec}秒`;
+    const mins = Math.floor(sec / 60);
+    const hrs = Math.floor(mins / 60);
+    if (hrs > 0) return `${hrs}小時${mins % 60}分`;
+    return `${mins}分`;
+  }
+
   function renderAuthModalState() {
     const loggedInEl = document.getElementById('hyj-auth-logged-in');
     const guestEl = document.getElementById('hyj-auth-guest');
     if (!loggedInEl || !guestEl) return;
 
     if (state.session && state.session.user) {
+      const u = state.session.user;
       loggedInEl.style.display = 'block';
       guestEl.style.display = 'none';
-      document.getElementById('hyj-user-name-display').textContent = state.session.user.nickname || '使用者';
-      document.getElementById('hyj-user-email-display').textContent = state.session.user.email || '';
+      const nick = u.nickname || '使用者';
+      document.getElementById('hyj-prof-avatar').textContent = nick.slice(0, 1).toUpperCase();
+      document.getElementById('hyj-user-name-display').textContent = nick;
+      document.getElementById('hyj-user-email-display').textContent = u.email || '';
+      document.getElementById('hyj-prof-nick-input').value = nick;
+
+      const badges = [];
+      badges.push(u.authProvider === 'google'
+        ? '<span class="hyj-badge-pill" style="background:#e0e7ff;color:#1e40af;">Google 帳號</span>'
+        : (u.authProvider === 'both'
+          ? '<span class="hyj-badge-pill" style="background:#e0e7ff;color:#1e40af;">Google + 密碼</span>'
+          : '<span class="hyj-badge-pill" style="background:#f1f5f9;color:#334155;">Email 帳號</span>'));
+      if (u.siteEmailVerified) {
+        badges.push('<span class="hyj-badge-pill hyj-badge-ok">✅ 站內信箱已驗證</span>');
+      } else {
+        badges.push('<span class="hyj-badge-pill hyj-badge-warn">⚠️ 尚未站內驗證信箱</span>');
+      }
+      if (u.role === 'admin') {
+        badges.push('<span class="hyj-badge-pill hyj-badge-admin">🛡️ 管理員權限</span>');
+      }
+      document.getElementById('hyj-prof-badges').innerHTML = badges.join('');
+
+      const verifyBox = document.getElementById('hyj-prof-verify-box');
+      if (verifyBox) {
+        verifyBox.style.display = u.siteEmailVerified ? 'none' : 'block';
+        const emailField = document.getElementById('hyj-prof-verify-email');
+        if (emailField && !emailField.value) emailField.value = u.email || '';
+      }
+
+      const adminWrap = document.getElementById('hyj-prof-admin-wrap');
+      if (adminWrap) {
+        adminWrap.style.display = u.role === 'admin' ? 'block' : 'none';
+      }
+
+      const st = u.stats || {};
       const count = Object.keys(state.progressMap || {}).length;
-      document.getElementById('hyj-user-sync-summary').textContent = `目前已儲存 ${count} 個科目的錯題與斷點進度`;
+      document.getElementById('hyj-stat-time').textContent = formatDuration(st.activeSeconds || 0);
+      document.getElementById('hyj-stat-ans').textContent = String(st.totalAnswered || 0);
+      document.getElementById('hyj-stat-subj').textContent = String(count);
+
+      document.getElementById('hyj-user-sync-summary').textContent = `目前已同步 ${count} 個科目的錯題與斷點進度`;
       const pushBtn = document.getElementById('hyj-manual-push-btn');
       if (pushBtn) {
-        pushBtn.style.display = state.attachedQuiz ? 'inline-block' : 'none';
+        pushBtn.style.display = state.attachedQuiz ? 'inline-flex' : 'none';
       }
     } else {
       loggedInEl.style.display = 'none';
@@ -1145,25 +1656,140 @@
     if (modal) modal.style.display = 'none';
   }
 
+  // ================= 排行榜渲染（僅前三名 + 第 4 名起顯示距離前一名差幾分） =================
+
+  function buildLeaderboardInnerHtml(list) {
+    if (!Array.isArray(list) || list.length === 0) {
+      return '<div style="font-size:13px;color:#64748b;padding:8px 0;">目前尚無開放中的排行榜活動。</div>';
+    }
+    if (state.activeLeaderboardIdx >= list.length) state.activeLeaderboardIdx = 0;
+    const lb = list[state.activeLeaderboardIdx];
+
+    const tabsHtml = list.length > 1
+      ? `<div class="hyj-lb-tabs">${list.map((item, idx) =>
+        `<button type="button" class="hyj-lb-tab ${idx === state.activeLeaderboardIdx ? 'active' : ''}" data-hyj-lb-idx="${idx}">${escapeHtml(item.name)}</button>`
+      ).join('')}</div>`
+      : `<div style="font-weight:700;font-size:15px;color:#0f172a;margin-bottom:6px;">${escapeHtml(lb.name)}</div>`;
+
+    const periodText = lb.startAt || lb.endAt
+      ? `${lb.startAt ? new Date(lb.startAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '不限起日'} ~ ${lb.endAt ? new Date(lb.endAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '不限止日'}`
+      : '常態開放';
+
+    const medals = ['🥇 第 1 名', '🥈 第 2 名', '🥉 第 3 名'];
+    let top3Html = '';
+    if (!lb.top3 || lb.top3.length === 0) {
+      top3Html = '<div style="font-size:13px;color:#64748b;padding:12px;background:#f8fafc;border-radius:10px;text-align:center;">目前尚無符合條件的排名紀錄，快去刷題衝上榜首！</div>';
+    } else {
+      top3Html = `<div class="hyj-lb-top3">${[0, 1, 2].map(i => {
+        const row = lb.top3[i];
+        if (!row) {
+          return `<div class="hyj-lb-podium r${i + 1}"><div style="font-size:12px;font-weight:700;color:#94a3b8;">${medals[i]}</div><div style="font-size:13px;color:#94a3b8;margin-top:6px;">從缺</div></div>`;
+        }
+        return `
+          <div class="hyj-lb-podium r${i + 1}">
+            <div style="font-size:12px;font-weight:800;color:#475569;">${medals[i]}</div>
+            <div style="font-size:15px;font-weight:800;color:#0f172a;margin:4px 0 2px;word-break:break-word;">${escapeHtml(row.nickname)}</div>
+            <div style="font-size:14px;font-weight:700;color:#2563eb;">${row.score} ${escapeHtml(lb.unitLabel)}</div>
+          </div>
+        `;
+      }).join('')}</div>`;
+    }
+
+    let myRankHtml = '';
+    if (state.session && state.session.user) {
+      if (lb.myRank) {
+        if (lb.myRank.rank <= 3) {
+          myRankHtml = `<div class="hyj-lb-myrank">🎉 你目前排名 <strong>第 ${lb.myRank.rank} 名</strong>（共 ${lb.myRank.totalParticipants} 人參與），目前成績 <strong>${lb.myRank.score} ${escapeHtml(lb.unitLabel)}</strong>！</div>`;
+        } else {
+          myRankHtml = `<div class="hyj-lb-myrank">📍 你目前排名 <strong>第 ${lb.myRank.rank} 名</strong>（共 ${lb.myRank.totalParticipants} 人參與，目前 <strong>${lb.myRank.score} ${escapeHtml(lb.unitLabel)}</strong>），距離前一名（第 ${lb.myRank.rank - 1} 名）還差 <strong>${lb.myRank.diffToPrev} ${escapeHtml(lb.unitLabel)}</strong>！</div>`;
+        }
+      } else {
+        myRankHtml = `<div class="hyj-lb-myrank" style="background:#f8fafc;border-color:#e2e8f0;color:#475569;">💡 你在此榜單尚無有效計分紀錄（共 ${lb.totalParticipants} 人在榜；錯題重作與重複刷同一題不會重複加分）。</div>`;
+      }
+    } else {
+      myRankHtml = `<div class="hyj-lb-myrank" style="background:#f8fafc;border-color:#e2e8f0;color:#475569;">👤 登入帳號後可查看你的即時名次與距離前一名差距（目前僅顯示前三名暱稱）。</div>`;
+    }
+
+    return `
+      ${tabsHtml}
+      <div style="font-size:12px;color:#64748b;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+        <span>📌 狀態：<strong>${escapeHtml(lb.statusText || '進行中')}</strong>｜期間：${escapeHtml(periodText)}</span>
+        <span>參與人數：${lb.totalParticipants} 人</span>
+      </div>
+      ${top3Html}
+      ${myRankHtml}
+    `;
+  }
+
+  function wireLeaderboardTabEvents(containerEl, rerenderFn) {
+    if (!containerEl) return;
+    containerEl.querySelectorAll('[data-hyj-lb-idx]').forEach(btn => {
+      btn.onclick = () => {
+        state.activeLeaderboardIdx = Number(btn.dataset.hyjLbIdx) || 0;
+        rerenderFn();
+      };
+    });
+  }
+
+  function renderLeaderboardSection(containerEl) {
+    if (!containerEl) return;
+    containerEl.innerHTML = buildLeaderboardInnerHtml(state.leaderboards);
+    wireLeaderboardTabEvents(containerEl, () => renderLeaderboardSection(containerEl));
+  }
+
+  function renderLeaderboardModalBody() {
+    const el = document.getElementById('hyj-lb-modal-body');
+    if (!el) return;
+    el.innerHTML = buildLeaderboardInnerHtml(state.leaderboards);
+    wireLeaderboardTabEvents(el, renderLeaderboardModalBody);
+  }
+
+  function openLeaderboardModal() {
+    injectStylesAndModal();
+    renderLeaderboardModalBody();
+    const m = document.getElementById('hyj-lb-modal');
+    if (m) m.style.display = 'flex';
+    fetchPlatformState(false).catch(() => {});
+  }
+
+  function renderSiteCounterFooter(loaded = false) {
+    const text = state.totalViews > 0 || loaded
+      ? `👀 網站總累積點閱次數：${Number(state.totalViews || 0).toLocaleString()} 次`
+      : '👀 網站總累積點閱次數：計算中...';
+    if (state.footerEl && document.body.contains(state.footerEl)) {
+      state.footerEl.textContent = text;
+      return;
+    }
+    let existing = document.getElementById('hyj-site-counter-footer');
+    if (!existing) {
+      existing = document.createElement('footer');
+      existing.id = 'hyj-site-counter-footer';
+      existing.className = 'hyj-site-footer';
+      document.body.appendChild(existing);
+    }
+    existing.textContent = text;
+    state.footerEl = existing;
+  }
+
   function updateBadgeUI() {
     if (!state.dockEl) return;
-    const syncBtn = state.dockEl.querySelector('.hyj-sync-now-btn');
     const pillBtn = state.dockEl.querySelector('.hyj-sync-pill');
-    const dotClass = !state.session
-      ? 'hyj-sync-dot'
-      : state.syncState === 'syncing'
-        ? 'hyj-sync-dot busy'
-        : state.syncState === 'error'
-          ? 'hyj-sync-dot err'
-          : 'hyj-sync-dot ok';
-
-    const label = state.session && state.session.user
-      ? `${escapeHtml(state.session.user.nickname)}`
-      : '登入帳號';
+    const syncBtn = state.dockEl.querySelector('.hyj-sync-now-btn');
 
     if (pillBtn) {
-      pillBtn.innerHTML = `<span class="${dotClass}"></span><span>${label}</span>`;
+      const dotCls = state.syncState === 'syncing'
+        ? 'busy'
+        : (state.syncState === 'error' ? 'err' : (state.session ? 'ok' : ''));
+      if (state.session && state.session.user) {
+        const name = escapeHtml(state.session.user.nickname || '已登入');
+        pillBtn.innerHTML = `<span class="hyj-sync-dot ${dotCls}"></span><span>👤 ${name}</span>`;
+        pillBtn.title = '開啟個人主頁與雲端帳號設定';
+      } else {
+        pillBtn.innerHTML = `<span class="hyj-sync-dot"></span><span>登入帳號</span>`;
+        pillBtn.title = '登入 Google 或 Email 帳號跨站同步';
+      }
     }
+
     if (syncBtn) {
       syncBtn.disabled = state.syncState === 'syncing';
       syncBtn.textContent = state.syncState === 'syncing' ? '⏳ 同步中...' : '🔄 立即同步';
@@ -1182,12 +1808,20 @@
     syncBtn.textContent = '🔄 立即同步';
     syncBtn.onclick = () => syncNow('auto');
 
+    const lbBtn = document.createElement('button');
+    lbBtn.type = 'button';
+    lbBtn.className = 'hyj-sync-lb-btn';
+    lbBtn.textContent = '🏆 排行';
+    lbBtn.title = '查看網站學習排行榜';
+    lbBtn.onclick = openLeaderboardModal;
+
     const pillBtn = document.createElement('button');
     pillBtn.type = 'button';
     pillBtn.className = 'hyj-sync-pill';
     pillBtn.onclick = openAuthModal;
 
     dock.appendChild(syncBtn);
+    dock.appendChild(lbBtn);
     dock.appendChild(pillBtn);
     document.body.appendChild(dock);
     state.dockEl = dock;
@@ -1203,10 +1837,15 @@
 
     if (opts.showFloatingBadge) {
       injectFloatingDock();
+    } else {
+      injectStylesAndModal();
     }
+    renderSiteCounterFooter();
 
-    if (state.session && state.apiUrl) {
-      await pullAllProgress(false);
+    if (state.apiUrl && !opts.skipPlatformFetch) {
+      const shouldHit = opts.countHit !== false && !state.platformInitDone;
+      state.platformInitDone = true;
+      await fetchPlatformState(shouldHit, Boolean(state.session && state.attachedQuiz));
     }
     notifyListeners();
   }
@@ -1214,8 +1853,10 @@
   async function attachQuiz(opts = {}) {
     const quizId = opts.quizId || detectCurrentQuizId();
     state.attachedQuiz = Object.assign({}, opts, { quizId });
+    bindActivityTracker();
+    recordActiveInteraction(Date.now());
 
-    await init(Object.assign({ showFloatingBadge: true }, opts));
+    await init(Object.assign({ showFloatingBadge: true, countHit: true }, opts));
 
     if (quizId) {
       const visitMap = safeReadJson(KEYS.LOCAL_VISITS, {});
@@ -1253,16 +1894,25 @@
     decodeCursor,
     extractQuizIdFromUrl,
     getUser: () => (state.session ? state.session.user : null),
+    getToken: () => (state.session ? state.session.token : ''),
     isLoggedIn: () => Boolean(state.session && state.session.token),
     logout: clearSession,
     openAuthModal,
     closeAuthModal,
+    openLeaderboardModal,
+    renderLeaderboardSection,
+    getLeaderboards: () => state.leaderboards,
+    getTotalViews: () => state.totalViews,
+    fetchPlatformState,
     pullAllProgress,
     pushQuizProgress,
+    recordAnswer,
+    recordActiveInteraction,
     recordVisit,
     getQuizStats,
     syncBookmarks,
     logPractice,
+    updateProfileNickname,
     getLocalBookmarks: () => safeReadJson(KEYS.BOOKMARKS, []),
     onChange: (fn) => {
       if (typeof fn === 'function') state.listeners.push(fn);
