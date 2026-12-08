@@ -1841,13 +1841,16 @@
       injectStylesAndModal();
     }
     renderSiteCounterFooter();
+    notifyListeners();
 
     if (state.apiUrl && !opts.skipPlatformFetch) {
       const shouldHit = opts.countHit !== false && !state.platformInitDone;
       state.platformInitDone = true;
-      await fetchPlatformState(shouldHit, Boolean(state.session && state.attachedQuiz));
+      const pfPromise = fetchPlatformState(shouldHit, Boolean(state.session && state.attachedQuiz));
+      if (opts.waitForPlatform) {
+        await pfPromise;
+      }
     }
-    notifyListeners();
   }
 
   async function attachQuiz(opts = {}) {
