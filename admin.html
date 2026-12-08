@@ -153,12 +153,59 @@
       .preview-split { grid-template-columns: 1fr; }
       .tb-group { border-right: none; padding-right: 0; }
     }
+
+    /* === HYJ Admin v2：雙重登入、權限分頁、用戶/通知/排行榜/計數器 === */
+    #hyj-site-counter-footer, .hyj-sync-dock { display: none !important; }
+    .login-tabs { display: flex; gap: 6px; background: #f1f5f9; padding: 4px; border-radius: 10px; margin-bottom: 16px; }
+    .login-tab-btn { flex: 1; padding: 8px 10px; border: none; border-radius: 8px; background: transparent; color: #64748b; font-size: 13px; font-weight: 700; cursor: pointer; font-family: inherit; transition: 0.15s; }
+    .login-tab-btn.active { background: #fff; color: #0f172a; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .coadmin-status-box { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.6; color: #334155; margin-bottom: 12px; }
+    .role-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .role-owner { background: #fef3c7; color: #b45309; border: 1px solid #fde68a; }
+    .role-admin { background: #dbeafe; color: #1d4ed8; border: 1px solid #bfdbfe; }
+    .role-user { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+    .admin-role-bar { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+    .admin-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .admin-tab-btn { padding: 6px 12px; border-radius: 999px; border: 1px solid #cbd5e1; background: #fff; color: #475569; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; transition: 0.15s; }
+    .admin-tab-btn:hover { background: #f8fafc; border-color: #94a3b8; }
+    .admin-tab-btn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+    .counter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .counter-stat-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; }
+    .counter-stat-card .cs-label { font-size: 12px; color: #64748b; font-weight: 600; margin-bottom: 4px; }
+    .counter-stat-card .cs-val { font-size: 24px; font-weight: 800; color: #0f172a; }
+    .admin-table-wrap { width: 100%; overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px; }
+    .admin-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 720px; }
+    .admin-table th, .admin-table td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; text-align: left; vertical-align: middle; }
+    .admin-table th { background: #f8fafc; color: #475569; font-weight: 700; white-space: nowrap; }
+    .admin-table tr:last-child td { border-bottom: none; }
+    .admin-table tr:hover td { background: #f8fafc; }
+    .perm-badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; margin: 2px 3px 2px 0; }
+    .perm-grid { display: grid; grid-template-columns: 1fr; gap: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; }
+    .perm-chip { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: #1e293b; cursor: pointer; font-weight: 600; }
+    .perm-chip input { width: auto; margin-top: 3px; cursor: pointer; }
+    .notice-target-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .notice-target-pill { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer; background: #fff; color: #334155; }
+    .notice-target-pill.selected { background: #eff6ff; border-color: #2563eb; color: #1d4ed8; }
+    .notice-target-pill input { width: auto; margin: 0; }
+    .user-picker-box { border: 1px solid #cbd5e1; border-radius: 10px; max-height: 200px; overflow-y: auto; padding: 8px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
+    .user-picker-row { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+    .user-picker-row:hover { background: #f1f5f9; }
+    .user-picker-row input { width: auto; margin: 0; }
+    .lb-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; background: #fcfdff; margin-bottom: 12px; }
+    .lb-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+    .formula-helper-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+    .formula-var-chip { padding: 4px 10px; border: 1px solid #cbd5e1; background: #fff; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; color: #1e293b; font-family: inherit; }
+    .formula-var-chip:hover { border-color: #2563eb; color: #2563eb; background: #eff6ff; }
+    .mini-modal.wide-modal { max-width: 720px; max-height: 88vh; overflow-y: auto; }
   </style>
 </head>
 <body>
 
   <div class="topbar">
-    <strong>網站管理後台</strong>
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+      <strong>網站管理後台</strong>
+      <span id="admin-role-pill" class="role-badge" style="display:none;"></span>
+    </div>
     <div class="topbar-actions">
       <a href="./index.html" target="_blank" rel="noopener">前往首頁 ↗</a>
       <button id="logout-btn" style="display:none;" onclick="logout()">登出</button>
@@ -186,28 +233,184 @@
     <span id="back-to-login-link" class="link-switch" style="display:none;" onclick="showView('login-view')">返回密碼登入</span>
   </div>
 
-  <!-- 2. 管理員密碼登入畫面 -->
+  <!-- 2. 管理員登入畫面（支援總管理員密碼 / 已授權帳號登入） -->
   <div id="login-view" class="auth-box" style="display:none;">
     <h2>管理員登入</h2>
-    <div class="form-group">
-      <label>請輸入管理員密碼</label>
-      <input type="password" id="login-pwd" placeholder="輸入你設定的密碼" onkeydown="if(event.key==='Enter') loginWithPassword()" />
+    <div class="login-tabs">
+      <button type="button" id="login-tab-owner" class="login-tab-btn active" onclick="switchLoginTab('owner')">🔐 總管理員密碼</button>
+      <button type="button" id="login-tab-coadmin" class="login-tab-btn" onclick="switchLoginTab('coadmin')">🛡️ 授權帳號登入</button>
     </div>
-    <button id="login-btn" class="btn" style="width:100%;" onclick="loginWithPassword()">登入</button>
-    <div id="login-status" class="status"></div>
-    <span class="link-switch" onclick="switchToReset()">忘記密碼或要更換 Token？重新設定</span>
+
+    <div id="owner-login-pane">
+      <div class="form-group">
+        <label>請輸入總管理員密碼</label>
+        <input type="password" id="login-pwd" placeholder="輸入你設定的密碼" onkeydown="if(event.key==='Enter') loginWithPassword()" />
+      </div>
+      <button id="login-btn" class="btn" style="width:100%;" onclick="loginWithPassword()">總管理員登入</button>
+      <div id="login-status" class="status"></div>
+      <span class="link-switch" onclick="switchToReset()">忘記密碼或要更換 Token？重新設定</span>
+    </div>
+
+    <div id="coadmin-login-pane" style="display:none;">
+      <div id="coadmin-auth-status" class="coadmin-status-box">正在檢查目前登入帳號...</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" id="coadmin-account-btn" class="btn btn-outline" style="flex:1;" onclick="openCoAdminAccountModal()">登入 / 切換 Google 或 Email 帳號</button>
+        <button type="button" id="coadmin-enter-btn" class="btn" style="flex:1;" onclick="loginAsCoAdmin()">進入管理後台</button>
+      </div>
+      <div id="coadmin-login-status" class="status"></div>
+    </div>
   </div>
 
   <!-- 3. 管理後台主介面 -->
   <div id="dashboard-view" class="dashboard">
+
+    <div class="admin-role-bar" id="admin-nav-bar">
+      <div>
+        <div id="admin-identity-summary" style="font-size:13px; color:#334155; font-weight:700;">身分檢查中...</div>
+        <div id="admin-perm-pills" style="margin-top:4px;"></div>
+      </div>
+      <div class="admin-tabs" id="admin-section-tabs">
+        <button type="button" class="admin-tab-btn active" data-tab="all" onclick="switchAdminTab('all')">🌟 全部</button>
+        <button type="button" class="admin-tab-btn" data-tab="counters" data-perm="viewCounter" onclick="switchAdminTab('counters')">📊 計數器</button>
+        <button type="button" class="admin-tab-btn" data-tab="users" data-perm="viewUsers" onclick="switchAdminTab('users')">👥 用戶管理</button>
+        <button type="button" class="admin-tab-btn" data-tab="notices" data-perm="manageNotices" onclick="switchAdminTab('notices')">📣 彈窗通知</button>
+        <button type="button" class="admin-tab-btn" data-tab="leaderboards" data-perm="manageLeaderboards" onclick="switchAdminTab('leaderboards')">🏆 排行榜</button>
+        <button type="button" class="admin-tab-btn" data-tab="suggestions" data-owner-only="1" onclick="switchAdminTab('suggestions')">💬 建議箱</button>
+        <button type="button" class="admin-tab-btn" data-tab="posts" data-perm="managePosts" onclick="switchAdminTab('posts')">📝 公告文章</button>
+        <button type="button" class="admin-tab-btn" data-tab="site" data-perm="manageSite" onclick="switchAdminTab('site')">⚙️ 網站設定</button>
+      </div>
+    </div>
 
     <div id="deploy-banner" class="deploy-banner">
       <span>✅ 最新更改已寫入 GitHub！GitHub Pages 約需 30 秒～1 分鐘完成部署。</span>
       <a href="./index.html" target="_blank" rel="noopener" style="color:#15803d;font-weight:700;">開新分頁查看首頁 ↗</a>
     </div>
 
-    <!-- 匿名小建議信箱與 Google 雲端橋接設定 -->
-    <div class="panel">
+    <!-- 📊 全站點閱計數器統計 -->
+    <div class="panel" id="panel-counters" data-section="counters" data-perm="viewCounter" style="display:none;">
+      <h3>
+        <span>📊 全站點閱次數統計（進站即 +1 累計）</span>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="loadCounterStats()">重新整理</button>
+      </h3>
+      <div class="counter-grid" id="counter-summary-grid">
+        <div class="counter-stat-card">
+          <div class="cs-label">全站累積總點閱數（已顯示於全站頁尾）</div>
+          <div class="cs-val" id="counter-total-val">-</div>
+        </div>
+        <div class="counter-stat-card">
+          <div class="cs-label">已追蹤頁面數</div>
+          <div class="cs-val" id="counter-page-count">-</div>
+        </div>
+      </div>
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>頁面 / 題庫名稱</th>
+              <th>pageId</th>
+              <th>累積點閱數</th>
+              <th>佔全站比例</th>
+              <th>最後點閱時間</th>
+            </tr>
+          </thead>
+          <tbody id="counter-pages-tbody">
+            <tr><td colspan="5" style="color:#64748b;">載入中...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 👥 用戶管理與權限指派 -->
+    <div class="panel" id="panel-users" data-section="users" data-perm="viewUsers" style="display:none;">
+      <h3>
+        <span>👥 用戶資料、學習統計與權限管理</span>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="loadAdminUsers()">重新整理</button>
+      </h3>
+      <div class="counter-grid" id="users-summary-grid"></div>
+      <div class="row" style="margin-bottom:12px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <input type="text" id="admin-user-search" placeholder="🔎 搜尋暱稱、Email 或 userId..." oninput="renderAdminUsersTable()" />
+        </div>
+        <div class="form-group" style="margin-bottom:0; max-width:260px;">
+          <select id="admin-user-filter" onchange="renderAdminUsersTable()">
+            <option value="all">全部用戶</option>
+            <option value="admin">僅看已授權管理員</option>
+            <option value="user">僅看一般學生</option>
+            <option value="unverified">Google 尚未驗證站內信箱</option>
+          </select>
+        </div>
+      </div>
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>暱稱與身分</th>
+              <th>信箱 / 站內驗證</th>
+              <th>有效刷題時長</th>
+              <th>不重覆 / 總作答（對/錯）</th>
+              <th>最近登入</th>
+              <th>管理操作</th>
+            </tr>
+          </thead>
+          <tbody id="admin-users-tbody">
+            <tr><td colspan="6" style="color:#64748b;">載入中...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 📣 彈窗訊息通知管理 -->
+    <div class="panel" id="panel-notices" data-section="notices" data-perm="manageNotices" style="display:none;">
+      <h3>
+        <span>📣 全站彈窗訊息通知管理（開啟網頁立即彈出）</span>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="loadAdminNotices()">重新整理</button>
+      </h3>
+      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:16px; margin-bottom:18px;">
+        <div style="font-size:13px; font-weight:700; color:#334155; margin-bottom:8px;">1. 選擇發送對象（細分指定 / 匿名訪客 / 已註冊會員 / 全體）</div>
+        <div class="notice-target-pills" id="notice-target-pills">
+          <label class="notice-target-pill selected"><input type="radio" name="notice-target-type" value="specific" checked onchange="onNoticeTargetTypeChange()" /> 🎯 指定用戶（可複選）</label>
+          <label class="notice-target-pill"><input type="radio" name="notice-target-type" value="guest" onchange="onNoticeTargetTypeChange()" /> 👤 僅未登入匿名訪客</label>
+          <label class="notice-target-pill"><input type="radio" name="notice-target-type" value="registered" onchange="onNoticeTargetTypeChange()" /> 🎓 僅已登入註冊用戶</label>
+          <label class="notice-target-pill"><input type="radio" name="notice-target-type" value="all" onchange="onNoticeTargetTypeChange()" /> 🌐 全體用戶（all：含匿名＋註冊）</label>
+        </div>
+        <div id="notice-specific-wrap" style="margin-bottom:12px;">
+          <input type="text" id="notice-user-search" placeholder="🔎 搜尋要通知的用戶暱稱或 Email..." oninput="renderNoticeUserPicker()" style="margin-bottom:8px;" />
+          <div id="notice-user-picker" class="user-picker-box">載入用戶名單中...</div>
+          <div id="notice-fallback-uid-wrap" style="display:none; margin-top:8px;">
+            <input type="text" id="notice-fallback-uids" placeholder="若未開通查閱用戶清單權限，可直接貼上 userId（多個請用半形逗號分隔）" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>2. 彈窗標題</label>
+          <input type="text" id="notice-title-input" value="系統公告通知" placeholder="例如：重要維護通知 / 暱稱規範提醒" />
+        </div>
+        <div class="form-group">
+          <label>3. 彈窗內容（用戶按確認前會在每次打開任一站點時提醒）</label>
+          <textarea id="notice-msg-input" rows="3" placeholder="輸入要跳出的彈窗通知訊息內容..."></textarea>
+        </div>
+        <button type="button" id="send-notice-btn" class="btn" onclick="submitAdminNotice()">📣 立即發布彈窗通知</button>
+      </div>
+      <h4 style="margin:0 0 10px; font-size:15px;">歷史發送紀錄與已讀狀態</h4>
+      <div id="admin-notices-list"><p style="color:#64748b; font-size:13px;">載入中...</p></div>
+    </div>
+
+    <!-- 🏆 排行榜管理系統 -->
+    <div class="panel" id="panel-leaderboards" data-section="leaderboards" data-perm="manageLeaderboards" style="display:none;">
+      <h3>
+        <span>🏆 排行榜與積分規則管理（防錯題重作/同題刷分；僅公開前三名暱稱）</span>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn btn-sm btn-secondary" onclick="loadAdminLeaderboards()">重新整理</button>
+          <button type="button" class="btn btn-sm" onclick="openLeaderboardEditor('')">＋ 新增排行榜</button>
+        </div>
+      </h3>
+      <p style="font-size:13px; color:#64748b; margin:0 0 14px;">
+        ✅ 系統已強制排除「錯題本練習」與「重複刷同一題」的重複給分；前台首頁置頂與各科排行視窗只會顯示<strong>前三名暱稱</strong>，第 4 名以後僅能看見自己距離前一名的分數差與目前名次。
+      </p>
+      <div id="admin-leaderboards-list"><p style="color:#64748b; font-size:13px;">載入中...</p></div>
+    </div>
+
+    <!-- 匿名小建議信箱與 Google 雲端橋接設定（總管理員專用） -->
+    <div class="panel" id="panel-suggestions" data-section="suggestions" data-owner-only="1">
       <h3>
         <span>💬 匿名小建議信箱 <span id="sug-count-badge" class="sug-badge" style="font-size:12px; margin-left:4px;">0</span></span>
         <button type="button" class="btn btn-sm btn-secondary" onclick="loadSuggestions()">重新整理</button>
@@ -217,7 +420,7 @@
       </div>
 
       <details id="sug-settings-details" style="margin-top:16px;">
-        <summary style="cursor:pointer; font-size:13px; font-weight:600; color:#2563eb;">⚙️ Google 雲端橋接與會員同步設定（建議箱 / 圖床 / 學生帳號同步）</summary>
+        <summary style="cursor:pointer; font-size:13px; font-weight:600; color:#2563eb;">⚙️ Google 雲端橋接與會員同步設定（建議箱 / 圖床 / 學生帳號同步 / 協管員權限橋接）</summary>
         <div class="sug-config-box">
           <div style="margin-bottom:10px;">
             <strong>1. 建議箱專屬金鑰：</strong>
@@ -247,12 +450,24 @@
             <button type="button" id="test-user-sync-btn" class="btn btn-sm btn-secondary" onclick="testUserSyncPing()">測試同步連線</button>
             <span id="user-sync-test-status" style="font-size:12px;color:#475569;"></span>
           </div>
+
+          <hr style="border:none;border-top:1px dashed #cbd5e1;margin:14px 0;" />
+
+          <div style="margin-bottom:6px; font-weight:700; color:#1e293b;">5. 協管員代發／編輯公告雲端橋接（保護總管理員密碼與 Token 不外洩）</div>
+          <p style="font-size:12px; color:#64748b; margin:4px 0 8px;">
+            若您希望讓「擁有發布文章 / 網站設定權限的協管員」免輸入總管理員密碼就能直接修改首頁公告與設定，可開啟雲端橋接將 GitHub 寫入憑證安全存放在 Google Apps Script 伺服器端。
+          </p>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span id="coadmin-bridge-status" style="font-size:12px; font-weight:700; color:#475569;">狀態：檢查中...</span>
+            <button type="button" class="btn btn-sm" onclick="toggleCoAdminGithubBridge(true)">授權啟用協管員代發橋接</button>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="toggleCoAdminGithubBridge(false)">停用橋接</button>
+          </div>
         </div>
       </details>
     </div>
 
     <!-- 網站標題、主題配色與分類管理 -->
-    <div class="panel">
+    <div class="panel" id="panel-site" data-section="site" data-perm="manageSite">
       <h3>網站標題、主題配色與分類管理</h3>
       <div class="row">
         <div class="form-group">
@@ -296,7 +511,7 @@
     </div>
 
     <!-- 發布 / 編輯文章 -->
-    <div class="panel" id="editor-panel">
+    <div class="panel" id="editor-panel" data-section="posts" data-perm="managePosts">
       <h3>
         <span id="editor-heading">發布新文章</span>
         <span id="img-storage-badge" class="storage-pill storage-github">圖片儲存：偵測中...</span>
@@ -464,7 +679,7 @@
     </div>
 
     <!-- 文章管理列表 -->
-    <div class="panel">
+    <div class="panel" id="panel-post-list" data-section="posts" data-perm="managePosts">
       <h3>
         <span>文章管理（置頂、排序與狀態篩選）</span>
       </h3>
@@ -563,8 +778,163 @@
     </div>
   </div>
 
+  <!-- 用戶詳細學習統計與作答紀錄彈窗 -->
+  <div id="user-detail-modal" class="mini-modal-bg" onclick="if(event.target===this) closeMiniModal('user-detail-modal')">
+    <div class="mini-modal wide-modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h4 style="margin:0;" id="ud-modal-title">👤 用戶詳細統計</h4>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeMiniModal('user-detail-modal')">關閉</button>
+      </div>
+      <div id="ud-modal-body" style="font-size:13px; color:#334155;">載入中...</div>
+    </div>
+  </div>
+
+  <!-- 編輯用戶暱稱 / 重製 / 升級管理權限彈窗 -->
+  <div id="user-edit-modal" class="mini-modal-bg" onclick="if(event.target===this) closeMiniModal('user-edit-modal')">
+    <div class="mini-modal wide-modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h4 style="margin:0;" id="ue-modal-title">🛠️ 編輯用戶與權限設定</h4>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeMiniModal('user-edit-modal')">關閉</button>
+      </div>
+      <input type="hidden" id="ue-target-uid" />
+      <div id="ue-user-info" class="coadmin-status-box"></div>
+
+      <div id="ue-nickname-section">
+        <div class="form-group">
+          <label>修改用戶暱稱（留白則不變更，或點下方一鍵重製）</label>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input type="text" id="ue-nickname-input" placeholder="輸入新暱稱..." style="flex:1; min-width:200px;" />
+            <button type="button" class="btn btn-sm btn-warn" onclick="fillResetNickname()">🔄 一鍵填入「暱稱已重製」</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="ue-role-section" style="margin-top:14px; padding-top:12px; border-top:1px solid #e2e8f0; display:none;">
+        <div class="form-group">
+          <label>帳號身分權限（僅總管理員可調整）</label>
+          <select id="ue-role-select" onchange="toggleUePermGridVisibility()">
+            <option value="user">一般學生用戶</option>
+            <option value="admin">已授權管理員（協管員，保留一般身分與入口鈕）</option>
+          </select>
+        </div>
+        <div id="ue-perm-grid-wrap" style="display:none; margin-bottom:12px;">
+          <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px; color:#475569;">勾選此管理員可使用的後台功能：</label>
+          <div class="perm-grid" id="ue-perm-checkboxes"></div>
+        </div>
+      </div>
+
+      <div style="margin-top:12px; padding:10px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px;">
+        <label class="perm-chip">
+          <input type="checkbox" id="ue-send-notice-chk" onchange="document.getElementById('ue-notice-custom-box').style.display=this.checked?'block':'none';" />
+          <span>下次該用戶打開網頁時，同時跳出彈窗訊息告知異動</span>
+        </label>
+        <div id="ue-notice-custom-box" style="display:none; margin-top:8px;">
+          <input type="text" id="ue-notice-title" placeholder="通知標題（例：暱稱重製 / 管理員權限異動）" style="margin-bottom:6px;" />
+          <textarea id="ue-notice-msg" rows="2" placeholder="可選填通知內容（留白將自動帶入系統說明）"></textarea>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="closeMiniModal('user-edit-modal')">取消</button>
+        <button type="button" id="ue-save-btn" class="btn btn-sm" onclick="submitUserUpdate()">儲存變更</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 排行榜新增/編輯視窗 -->
+  <div id="lb-editor-modal" class="mini-modal-bg" onclick="if(event.target===this) closeMiniModal('lb-editor-modal')">
+    <div class="mini-modal wide-modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h4 style="margin:0;" id="lb-modal-title">🏆 新增 / 編輯排行榜</h4>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeMiniModal('lb-editor-modal')">關閉</button>
+      </div>
+      <input type="hidden" id="lb-edit-id" />
+      <div class="row">
+        <div class="form-group">
+          <label>排行榜顯示名稱</label>
+          <input type="text" id="lb-name" placeholder="例如：115 週賽衝刺積分榜" />
+        </div>
+        <div class="form-group" style="max-width:160px; display:flex; align-items:flex-end;">
+          <label class="perm-chip" style="margin-bottom:8px;">
+            <input type="checkbox" id="lb-enabled" checked /> 啟用並公開顯示
+          </label>
+        </div>
+      </div>
+      <div class="row">
+        <div class="form-group">
+          <label>開始統計時間（留空代表不限起點）</label>
+          <input type="datetime-local" id="lb-start-at" />
+        </div>
+        <div class="form-group">
+          <label>結束結算時間（留空代表長期進行）</label>
+          <input type="datetime-local" id="lb-end-at" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>納入統計的題庫範圍</label>
+        <div id="lb-scopes-box" class="perm-grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));"></div>
+      </div>
+
+      <div class="row">
+        <div class="form-group">
+          <label>排名計分方式</label>
+          <select id="lb-metric-mode" onchange="onLbMetricModeChange()">
+            <option value="weighted">自訂加權公式（支援 +、-、×、÷、括號）</option>
+            <option value="right">不重複答對總題數</option>
+            <option value="answered">不重複總作答題數</option>
+            <option value="time">有效刷題時間（分鐘）</option>
+            <option value="accuracy">答題正確率 %</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>最低作答題數門檻（0 = 不限）</label>
+          <input type="number" id="lb-min-answered" min="0" value="0" />
+        </div>
+      </div>
+
+      <div id="lb-formula-panel" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:12px; margin-bottom:14px;">
+        <label style="display:block; font-size:13px; font-weight:700; color:#1e293b; margin-bottom:6px;">
+          自訂加權公式（可直接點選下方變數與「×」「+」插入）：
+        </label>
+        <div class="formula-helper-row">
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken('right')">right (對題)</button>
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken('wrong')">wrong (錯題)</button>
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken('minutes')">minutes (分鐘)</button>
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken('accuracy')">accuracy (正確率%)</button>
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken('answered')">answered (作答)</button>
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken(' + ')">+</button>
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken(' - ')">-</button>
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken(' × ')">×</button>
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken(' / ')">÷</button>
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken('(')">(</button>
+          <button type="button" class="formula-var-chip" onclick="insertFormulaToken(')')">)</button>
+        </div>
+        <input type="text" id="lb-formula-expr" value="right * 2 + minutes * 0.5" placeholder="例如：(right * 2 + minutes * 0.5) × (accuracy / 100)" oninput="previewLbFormulaTest()" />
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+          <button type="button" class="btn btn-sm btn-outline" onclick="setFormulaPreset('right * 2 + wrong * 0')">純答對加分</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="setFormulaPreset('right * 2 + minutes * 0.5')">答對 + 時間加權</button>
+          <button type="button" class="formula-var-chip" style="border-color:#2563eb;color:#1d4ed8;" onclick="setFormulaPreset('(right * 2 + minutes * 0.5) × (accuracy / 100)')">範例：加總後 × 正確率</button>
+        </div>
+        <div id="lb-formula-preview" style="font-size:12px; color:#475569; margin-top:8px; font-weight:600;"></div>
+      </div>
+
+      <div style="margin-bottom:14px;">
+        <label class="perm-chip">
+          <input type="checkbox" id="lb-include-admins" /> 計入管理員（總管／協管員）成績進入排行
+        </label>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="closeMiniModal('lb-editor-modal')">取消</button>
+        <button type="button" id="lb-save-btn" class="btn btn-sm" onclick="saveLeaderboardConfig()">儲存排行榜</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
+  <script src="./hyj-sync.js?v=5"></script>
   <script>
     const CONFIG = {
       owner: 'ptuucd',
@@ -585,6 +955,29 @@
     let activeToken = '';
     let currentEncryptedToken = '';
     let suggestionReadKey = '';
+    let adminSession = { mode: 'owner', isOwner: false, ownerJwt: '', permissions: {}, nickname: '管理員', activeTab: 'all' };
+    let adminUsersCache = [];
+    let adminCounterCache = null;
+    let adminNoticesCache = [];
+    let adminLeaderboardsCache = [];
+    let noticeSelectedUids = new Set();
+    const PERM_LABELS = {
+      viewUsers: '👥 查閱用戶資料、學習時長與各科進度',
+      editUsers: '✏️ 編輯與一鍵重製用戶暱稱（暱稱已重製）',
+      manageNotices: '📣 發送與管理指定／匿名／註冊／全體彈窗通知',
+      manageLeaderboards: '🏆 新增、編輯加減乘公式與管理排行榜',
+      viewCounter: '📊 查看全站累積與各頁點閱計數器統計',
+      managePosts: '📝 發布、編輯、置頂、排序與刪除文章公告（需總管開啟橋接）',
+      manageSite: '⚙️ 修改網站標題、副標題、主題與分類（需總管開啟橋接）'
+    };
+    const QUIZ_LABEL_MAP = {
+      'create-by-hyj': '🏠 主入口網站',
+      'pe2-115up': '🏃 體育 115 上學期',
+      'ee-ma-125': '📐 工程數學 (電機)',
+      'na-q': '🛡️ 全民國防題庫',
+      'qu2-hea-workbook-': '🩺 健康與護理題庫',
+      'ee115-2-C-1-2': '⚡ 工業配線 C1~C2'
+    };
     let siteData = {
       siteTitle: '我的網站',
       siteSubtitle: '',
@@ -952,6 +1345,9 @@
         return result.url;
       }
 
+      if (!activeToken) {
+        throw new Error('協管員直接貼圖需由總管理員先在「雲端橋接設定」設定圖床 Apps Script，或請改用「插入圖片網址 / Google 雲端圖床」');
+      }
       const ym = new Date().toISOString().slice(0, 7);
       const uniqueId = Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       const imgPath = `images/${ym}/img_${uniqueId}.${ext}`;
@@ -1643,6 +2039,84 @@
       document.getElementById('logout-btn').style.display = viewId === 'dashboard-view' ? 'inline-block' : 'none';
     }
 
+    function getUserSyncApiUrl() {
+      const fromSite = (siteData && siteData.userSyncApiUrl || '').trim();
+      if (fromSite) return fromSite;
+      try {
+        const ep = JSON.parse(localStorage.getItem('hyj_sync_endpoints_v1') || 'null');
+        if (ep && ep.userSyncApiUrl) return String(ep.userSyncApiUrl).trim();
+      } catch (e) {}
+      return '';
+    }
+
+    function getAdminAuthToken() {
+      if (adminSession.isOwner) return adminSession.ownerJwt || '';
+      return window.HYJ_SYNC ? window.HYJ_SYNC.getToken() : '';
+    }
+
+    function hasAdminPerm(perm) {
+      if (adminSession.isOwner) return true;
+      return Boolean(adminSession.permissions && adminSession.permissions[perm]);
+    }
+
+    async function userSyncCall(action, payload = {}, overrideToken = '') {
+      const apiUrl = getUserSyncApiUrl();
+      if (!apiUrl) throw new Error('尚未設定會員與全站系統 Apps Script 網址（userSyncApiUrl）');
+      const token = overrideToken !== '' ? overrideToken : getAdminAuthToken();
+      const res = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(Object.assign({ action, token }, payload))
+      });
+      const data = await res.json();
+      if (!data || !data.ok) {
+        throw new Error((data && data.error) || '雲端後端執行失敗');
+      }
+      return data;
+    }
+
+    function switchLoginTab(tab) {
+      const isCoAdmin = tab === 'coadmin';
+      document.getElementById('login-tab-owner').classList.toggle('active', !isCoAdmin);
+      document.getElementById('login-tab-coadmin').classList.toggle('active', isCoAdmin);
+      document.getElementById('owner-login-pane').style.display = isCoAdmin ? 'none' : 'block';
+      document.getElementById('coadmin-login-pane').style.display = isCoAdmin ? 'block' : 'none';
+      if (isCoAdmin) refreshCoAdminLoginPane();
+    }
+
+    function openCoAdminAccountModal() {
+      if (!window.HYJ_SYNC) {
+        alert('同步模組載入失敗，請重新整理頁面');
+        return;
+      }
+      window.HYJ_SYNC.openAuthModal();
+    }
+
+    function refreshCoAdminLoginPane() {
+      const box = document.getElementById('coadmin-auth-status');
+      const enterBtn = document.getElementById('coadmin-enter-btn');
+      if (!box || !window.HYJ_SYNC) return;
+      const user = window.HYJ_SYNC.getUser();
+      if (!user) {
+        box.innerHTML = '目前尚未登入 HYJ 帳號。<br><span style="color:#64748b;">請先點下方按鈕登入您已被總管理員授權的 Google 或 Email 帳號。</span>';
+        enterBtn.disabled = true;
+        return;
+      }
+      const isAdm = user.role === 'admin';
+      const perms = isAdm && user.permissions
+        ? Object.keys(PERM_LABELS).filter(k => user.permissions[k])
+        : [];
+      box.innerHTML = `
+        <div><strong>目前登入帳號：</strong>${escapeHtml(user.nickname || '')} <span style="color:#64748b;">(${escapeHtml(user.email || '')})</span></div>
+        <div style="margin-top:4px;"><strong>帳號身分：</strong>${isAdm
+          ? '<span class="role-badge role-admin">🛡️ 已授權管理員</span>'
+          : '<span class="role-badge role-user">一般學生用戶</span>（可點「進入管理後台」向雲端重新驗證最新權限）'
+        }</div>
+        ${perms.length ? `<div style="margin-top:6px;">${perms.map(k => `<span class="perm-badge">${escapeHtml(k)}</span>`).join('')}</div>` : ''}
+      `;
+      enterBtn.disabled = false;
+    }
+
     async function initAuth() {
       let localAuth = null;
       try {
@@ -1654,6 +2128,23 @@
         const res = await fetch(`./data.json?t=${Date.now()}`, { cache: 'no-store' });
         if (res.ok) remoteData = await res.json();
       } catch (e) {}
+
+      if (remoteData && typeof remoteData === 'object') {
+        siteData = Object.assign(siteData, remoteData);
+      }
+
+      if (window.HYJ_SYNC) {
+        await window.HYJ_SYNC.init({
+          userSyncApiUrl: (remoteData && remoteData.userSyncApiUrl) || '',
+          googleClientId: (remoteData && remoteData.googleClientId) || '',
+          showFloatingBadge: false,
+          skipPlatformFetch: true,
+          countHit: false
+        });
+        window.HYJ_SYNC.onChange(() => {
+          refreshCoAdminLoginPane();
+        });
+      }
 
       const remoteValid = remoteData && isValidBase64(remoteData.encryptedToken);
       const localValid = localAuth && isValidBase64(localAuth.encryptedToken);
@@ -1681,14 +2172,85 @@
       const sessionToken = sessionStorage.getItem('gh_unlocked_token');
       if (sessionToken) {
         activeToken = sessionToken;
+        adminSession = {
+          mode: 'owner',
+          isOwner: true,
+          ownerJwt: sessionStorage.getItem('hyj_owner_jwt') || '',
+          permissions: {},
+          nickname: '總管理員',
+          activeTab: 'all'
+        };
         enterDashboard();
         return;
       }
 
+      const cachedUser = window.HYJ_SYNC && window.HYJ_SYNC.getUser();
+      const loggedOutFlag = sessionStorage.getItem('hyj_admin_logged_out') === '1';
+      if (!loggedOutFlag && cachedUser && cachedUser.role === 'admin' && getUserSyncApiUrl()) {
+        const entered = await loginAsCoAdmin(true);
+        if (entered) return;
+      }
+
       if (isValidBase64(currentEncryptedToken)) {
         showView('login-view');
+        if (cachedUser && cachedUser.role === 'admin') {
+          switchLoginTab('coadmin');
+        } else {
+          refreshCoAdminLoginPane();
+        }
       } else {
         showView('setup-view');
+      }
+    }
+
+    async function loginAsCoAdmin(silentAuto = false) {
+      const statusEl = document.getElementById('coadmin-login-status');
+      const btn = document.getElementById('coadmin-enter-btn');
+      const token = window.HYJ_SYNC ? window.HYJ_SYNC.getToken() : '';
+      if (!token) {
+        if (!silentAuto && statusEl) {
+          statusEl.style.color = '#dc2626';
+          statusEl.textContent = '請先登入已授權的 Google 或 Email 帳號';
+        }
+        return false;
+      }
+      if (!silentAuto && btn) btn.disabled = true;
+      if (!silentAuto && statusEl) {
+        statusEl.style.color = '#2563eb';
+        statusEl.textContent = '正在向雲端查核管理員權限...';
+      }
+      try {
+        const stateRes = await userSyncCall('getPlatformState', { hitPageId: '' }, token);
+        const freshUser = stateRes.user;
+        if (!freshUser || freshUser.role !== 'admin') {
+          throw new Error('目前此帳號尚未被總管理員設定為管理員身分');
+        }
+        const perms = freshUser.permissions || {};
+        const enabledPerms = Object.keys(PERM_LABELS).filter(k => perms[k]);
+        if (enabledPerms.length === 0) {
+          throw new Error('此帳號雖列為管理員，但總管理員尚未勾選任何後台功能權限');
+        }
+        sessionStorage.removeItem('hyj_admin_logged_out');
+        activeToken = '';
+        adminSession = {
+          mode: 'coadmin',
+          isOwner: false,
+          ownerJwt: '',
+          permissions: perms,
+          nickname: freshUser.nickname || freshUser.email || '協管員',
+          activeTab: 'all'
+        };
+        if (statusEl) statusEl.textContent = '';
+        await enterDashboard();
+        return true;
+      } catch (err) {
+        if (!silentAuto && statusEl) {
+          statusEl.style.color = '#dc2626';
+          statusEl.textContent = err.message;
+        }
+        return false;
+      } finally {
+        if (!silentAuto && btn) btn.disabled = false;
       }
     }
 
@@ -1752,9 +2314,11 @@
         });
         if (!putRes.ok) throw new Error('寫入 data.json 失敗');
 
+        sessionStorage.removeItem('hyj_admin_logged_out');
         activeToken = token;
         siteData = existingData;
         sessionStorage.setItem('gh_unlocked_token', token);
+        adminSession = { mode: 'owner', isOwner: true, ownerJwt: '', permissions: {}, nickname: '總管理員', activeTab: 'all' };
         statusEl.textContent = '';
         showToast('密碼設定成功！之後直接輸入自訂密碼即可登入。');
         enterDashboard(true);
@@ -1781,10 +2345,19 @@
         const res = await fetch(API_BASE, { headers: { 'Authorization': `Bearer ${token}` } });
         if (!res.ok) throw new Error('Token 已失效，請點下方「重新設定」');
 
+        sessionStorage.removeItem('hyj_admin_logged_out');
         activeToken = token;
         sessionStorage.setItem('gh_unlocked_token', token);
+        adminSession = {
+          mode: 'owner',
+          isOwner: true,
+          ownerJwt: '',
+          permissions: {},
+          nickname: '總管理員',
+          activeTab: 'all'
+        };
         statusEl.textContent = '';
-        enterDashboard();
+        await enterDashboard();
       } catch (err) {
         statusEl.style.color = '#dc2626';
         statusEl.textContent = err.name === 'OperationError' ? '管理員密碼錯誤！' : err.message;
@@ -1795,36 +2368,172 @@
 
     function logout() {
       sessionStorage.removeItem('gh_unlocked_token');
+      sessionStorage.removeItem('hyj_owner_jwt');
+      sessionStorage.setItem('hyj_admin_logged_out', '1');
       activeToken = '';
+      adminSession = { mode: 'owner', isOwner: false, ownerJwt: '', permissions: {}, nickname: '', activeTab: 'all' };
+      const pill = document.getElementById('admin-role-pill');
+      if (pill) pill.style.display = 'none';
       document.getElementById('login-pwd').value = '';
       showView('login-view');
+      switchLoginTab('owner');
+    }
+
+    async function ensureOwnerExchangeJwt() {
+      if (!adminSession.isOwner || !activeToken || !getUserSyncApiUrl()) return false;
+      try {
+        const res = await userSyncCall('ownerExchangeToken', { githubToken: activeToken }, '');
+        adminSession.ownerJwt = res.ownerJwt || '';
+        if (adminSession.ownerJwt) sessionStorage.setItem('hyj_owner_jwt', adminSession.ownerJwt);
+        updateCoAdminBridgeUI(Boolean(res.githubBridgeEnabled));
+        return true;
+      } catch (err) {
+        updateCoAdminBridgeUI(false, err.message);
+        return false;
+      }
+    }
+
+    function updateCoAdminBridgeUI(enabled, errMsg = '') {
+      const el = document.getElementById('coadmin-bridge-status');
+      if (!el) return;
+      if (errMsg) {
+        el.style.color = '#dc2626';
+        el.textContent = '橋接檢查失敗：' + errMsg;
+      } else if (enabled) {
+        el.style.color = '#16a34a';
+        el.textContent = '狀態：✅ 已授權啟用（協管員可直接依權限修改公告／設定）';
+      } else {
+        el.style.color = '#64748b';
+        el.textContent = '狀態：未啟用（僅總管理員可發布／修改網站內容）';
+      }
+    }
+
+    async function toggleCoAdminGithubBridge(enable) {
+      if (!adminSession.isOwner) return;
+      try {
+        if (!adminSession.ownerJwt) await ensureOwnerExchangeJwt();
+        const res = await userSyncCall('adminSetGithubBridge', {
+          enable: Boolean(enable),
+          githubToken: enable ? activeToken : ''
+        });
+        updateCoAdminBridgeUI(Boolean(res.githubBridgeEnabled));
+        showToast(enable ? '已授權啟用協管員雲端橋接！' : '已停用協管員雲端橋接');
+      } catch (err) {
+        alert('設定協管員橋接失敗：' + err.message);
+      }
+    }
+
+    function switchAdminTab(tab) {
+      adminSession.activeTab = tab || 'all';
+      document.querySelectorAll('#admin-section-tabs .admin-tab-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === adminSession.activeTab);
+      });
+      applyAdminPermissionsUI();
+    }
+
+    function applyAdminPermissionsUI() {
+      const pill = document.getElementById('admin-role-pill');
+      const sumEl = document.getElementById('admin-identity-summary');
+      const permsEl = document.getElementById('admin-perm-pills');
+      if (pill) {
+        pill.style.display = 'inline-flex';
+        pill.className = 'role-badge ' + (adminSession.isOwner ? 'role-owner' : 'role-admin');
+        pill.textContent = adminSession.isOwner ? '👑 總管理員' : `🛡️ 管理員：${adminSession.nickname}`;
+      }
+      if (sumEl) {
+        sumEl.textContent = adminSession.isOwner
+          ? '目前登入：總管理員（具備最高權限與授權資格）'
+          : `目前登入：已授權管理員 ${adminSession.nickname}（僅顯示被授權的操作介面）`;
+      }
+      if (permsEl) {
+        if (adminSession.isOwner) {
+          permsEl.innerHTML = '<span class="perm-badge">全部權限（總管）</span>';
+        } else {
+          const keys = Object.keys(PERM_LABELS).filter(k => adminSession.permissions[k]);
+          permsEl.innerHTML = keys.map(k => `<span class="perm-badge">${escapeHtml(PERM_LABELS[k].split('：')[0])}</span>`).join('');
+        }
+      }
+
+      document.querySelectorAll('#admin-section-tabs .admin-tab-btn').forEach(btn => {
+        const perm = btn.dataset.perm;
+        const ownerOnly = btn.dataset.ownerOnly === '1';
+        let allowed = true;
+        if (ownerOnly && !adminSession.isOwner) allowed = false;
+        if (perm && !hasAdminPerm(perm)) allowed = false;
+        btn.style.display = allowed ? 'inline-block' : 'none';
+      });
+
+      document.querySelectorAll('#dashboard-view .panel[data-section]').forEach(panel => {
+        const sec = panel.dataset.section;
+        const perm = panel.dataset.perm;
+        const ownerOnly = panel.dataset.ownerOnly === '1';
+        let allowed = true;
+        if (ownerOnly && !adminSession.isOwner) allowed = false;
+        if (perm && !hasAdminPerm(perm)) allowed = false;
+        const tabMatch = adminSession.activeTab === 'all' || adminSession.activeTab === sec;
+        panel.style.display = (allowed && tabMatch) ? 'block' : 'none';
+      });
     }
 
     // === 後台資料讀寫 ===
     async function enterDashboard(skipFetch = false) {
       showView('dashboard-view');
-      suggestionReadKey = await computeSuggestionKey(activeToken);
-      document.getElementById('admin-sug-key').textContent = suggestionReadKey;
+      if (adminSession.isOwner && activeToken) {
+        suggestionReadKey = await computeSuggestionKey(activeToken);
+        document.getElementById('admin-sug-key').textContent = suggestionReadKey;
+      } else {
+        adminSession.isOwner = false;
+        suggestionReadKey = '';
+      }
 
       if (skipFetch) {
         syncFormFromData();
       } else {
         await loadSiteData();
       }
-      checkLocalAutosave();
+
+      applyAdminPermissionsUI();
+
+      if (adminSession.isOwner && activeToken && getUserSyncApiUrl()) {
+        await ensureOwnerExchangeJwt();
+      }
+      refreshPermittedAdminPanels();
+      if (hasAdminPerm('managePosts')) checkLocalAutosave();
+    }
+
+    function refreshPermittedAdminPanels() {
+      if (!getUserSyncApiUrl()) return;
+      if (hasAdminPerm('viewCounter')) loadCounterStats();
+      if (hasAdminPerm('viewUsers')) loadAdminUsers();
+      if (hasAdminPerm('manageNotices')) loadAdminNotices();
+      if (hasAdminPerm('manageLeaderboards')) loadAdminLeaderboards();
     }
 
     async function loadSiteData() {
-      try {
-        const res = await fetch(`${API_BASE}/contents/data.json?ref=${CONFIG.branch}&t=${Date.now()}`, {
-          headers: { 'Authorization': `Bearer ${activeToken}` }
-        });
-        if (!res.ok) throw new Error('GitHub API read failed');
-        const meta = await res.json();
-        siteData = JSON.parse(b64ToUtf8(meta.content));
-      } catch (e) {
-        const res = await fetch(`./data.json?t=${Date.now()}`, { cache: 'no-store' });
-        siteData = await res.json();
+      if (adminSession.isOwner && activeToken) {
+        try {
+          const res = await fetch(`${API_BASE}/contents/data.json?ref=${CONFIG.branch}&t=${Date.now()}`, {
+            headers: { 'Authorization': `Bearer ${activeToken}` }
+          });
+          if (!res.ok) throw new Error('GitHub API read failed');
+          const meta = await res.json();
+          siteData = JSON.parse(b64ToUtf8(meta.content));
+        } catch (e) {
+          const res = await fetch(`./data.json?t=${Date.now()}`, { cache: 'no-store' });
+          siteData = await res.json();
+        }
+      } else {
+        try {
+          if (hasAdminPerm('managePosts') || hasAdminPerm('manageSite')) {
+            const res = await userSyncCall('adminLoadDataJson');
+            if (res.siteData) siteData = res.siteData;
+          } else {
+            throw new Error('fallback');
+          }
+        } catch (e) {
+          const res = await fetch(`./data.json?t=${Date.now()}`, { cache: 'no-store' });
+          siteData = await res.json();
+        }
       }
       syncFormFromData();
     }
@@ -1837,16 +2546,44 @@
       document.getElementById('cfg-google-client-id').value = siteData.googleClientId || '';
       selectSiteTheme(siteData.siteTheme || 'blue');
 
-      if (!siteData.suggestionApiUrl || !siteData.userSyncApiUrl) {
+      if (adminSession.isOwner && (!siteData.suggestionApiUrl || !siteData.userSyncApiUrl)) {
         document.getElementById('sug-settings-details').open = true;
       }
       updateStorageBadge();
-      renderAdminCategories();
-      renderAdminPosts();
-      loadSuggestions();
+      if (hasAdminPerm('manageSite')) renderAdminCategories();
+      if (hasAdminPerm('managePosts')) renderAdminPosts();
+      if (adminSession.isOwner) loadSuggestions();
     }
 
-    async function commitDataJson(commitMsg, silent = false) {
+    function inferCommitScope(commitMsg) {
+      const m = String(commitMsg || '');
+      if (/site title|category/i.test(m)) return 'site';
+      return 'posts';
+    }
+
+    async function commitDataJson(commitMsg, silent = false, scopeOverride = '') {
+      if (!adminSession.isOwner || !activeToken) {
+        const mode = scopeOverride || inferCommitScope(commitMsg);
+        const patch = mode === 'site'
+          ? {
+              siteTitle: siteData.siteTitle,
+              siteSubtitle: siteData.siteSubtitle,
+              siteTheme: siteData.siteTheme,
+              categories: siteData.categories || []
+            }
+          : { posts: siteData.posts || [] };
+        await userSyncCall('adminCommitDataJson', {
+          scope: mode,
+          patch,
+          commitMessage: commitMsg
+        });
+        document.getElementById('deploy-banner').style.display = 'flex';
+        if (!silent) {
+          showToast('已由協管員雲端橋接寫入成功！（首頁約 30 秒～1 分鐘完成更新）');
+        }
+        return;
+      }
+
       const getRes = await fetch(`${API_BASE}/contents/data.json?ref=${CONFIG.branch}&t=${Date.now()}`, {
         headers: { 'Authorization': `Bearer ${activeToken}` }
       });
@@ -1881,6 +2618,664 @@
       document.getElementById('deploy-banner').style.display = 'flex';
       if (!silent) {
         showToast('已成功儲存！（首頁約 30 秒～1 分鐘完成更新）');
+      }
+    }
+
+    // === 總管設定：setupPassword 更新 ===
+    function formatDurationAdmin(sec) {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      if (s < 60) return `${s} 秒`;
+      const m = Math.floor(s / 60);
+      if (m < 60) return `${m} 分 ${s % 60} 秒`;
+      const h = Math.floor(m / 60);
+      return `${h} 小時 ${m % 60} 分`;
+    }
+
+    function formatDateTimeAdmin(ts) {
+      if (!ts) return '—';
+      const d = new Date(Number(ts));
+      if (isNaN(d.getTime())) return '—';
+      return d.toLocaleString('zh-TW', { hour12: false });
+    }
+
+    function toDateTimeLocalValue(ts) {
+      if (!ts) return '';
+      const d = new Date(Number(ts));
+      if (isNaN(d.getTime())) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    // === 📊 全站點閱計數器統計 ===
+    async function loadCounterStats() {
+      const tbody = document.getElementById('counter-pages-tbody');
+      if (!tbody) return;
+      try {
+        const res = await userSyncCall('adminGetCounterStats');
+        adminCounterCache = res;
+        const total = Number(res.totalViews) || 0;
+        const pages = Array.isArray(res.pages) ? res.pages : [];
+        document.getElementById('counter-total-val').textContent = total.toLocaleString();
+        document.getElementById('counter-page-count').textContent = `${pages.length} 頁`;
+        if (pages.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" style="color:#64748b;">尚無各頁點閱紀錄</td></tr>';
+          return;
+        }
+        tbody.innerHTML = pages.map(p => {
+          const pct = total > 0 ? ((p.count / total) * 100).toFixed(1) : '0.0';
+          return `
+            <tr>
+              <td><strong>${escapeHtml(QUIZ_LABEL_MAP[p.pageId] || p.pageId)}</strong></td>
+              <td><code>${escapeHtml(p.pageId)}</code></td>
+              <td><strong>${Number(p.count || 0).toLocaleString()}</strong></td>
+              <td>${pct}%</td>
+              <td style="color:#64748b;">${escapeHtml(formatDateTimeAdmin(p.updatedAt))}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" style="color:#dc2626;">載入失敗：${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    // === 👥 用戶管理與權限指派 ===
+    async function loadAdminUsers() {
+      const tbody = document.getElementById('admin-users-tbody');
+      if (!tbody) return;
+      try {
+        const res = await userSyncCall('adminListUsers');
+        adminUsersCache = Array.isArray(res.users) ? res.users : [];
+        renderAdminUsersSummary();
+        renderAdminUsersTable();
+        if (hasAdminPerm('manageNotices')) renderNoticeUserPicker();
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" style="color:#dc2626;">載入失敗：${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    function renderAdminUsersSummary() {
+      const el = document.getElementById('users-summary-grid');
+      if (!el) return;
+      const totalUsers = adminUsersCache.length;
+      const adminsCount = adminUsersCache.filter(u => u.role === 'admin').length;
+      const totalAns = adminUsersCache.reduce((s, u) => s + ((u.stats && u.stats.totalAnswered) || 0), 0);
+      const totalSec = adminUsersCache.reduce((s, u) => s + ((u.stats && u.stats.activeSeconds) || 0), 0);
+      el.innerHTML = `
+        <div class="counter-stat-card"><div class="cs-label">註冊總人數</div><div class="cs-val">${totalUsers}</div></div>
+        <div class="counter-stat-card"><div class="cs-label">協管員帳號數</div><div class="cs-val">${adminsCount}</div></div>
+        <div class="counter-stat-card"><div class="cs-label">全站累積作答題次</div><div class="cs-val">${totalAns.toLocaleString()}</div></div>
+        <div class="counter-stat-card"><div class="cs-label">全體有效刷題時長</div><div class="cs-val" style="font-size:18px;">${escapeHtml(formatDurationAdmin(totalSec))}</div></div>
+      `;
+    }
+
+    function renderAdminUsersTable() {
+      const tbody = document.getElementById('admin-users-tbody');
+      if (!tbody) return;
+      const kw = (document.getElementById('admin-user-search').value || '').trim().toLowerCase();
+      const filter = document.getElementById('admin-user-filter').value;
+      const rows = adminUsersCache.filter(u => {
+        if (filter === 'admin' && u.role !== 'admin') return false;
+        if (filter === 'user' && u.role === 'admin') return false;
+        if (filter === 'unverified' && u.siteEmailVerified) return false;
+        if (!kw) return true;
+        return String(u.nickname || '').toLowerCase().includes(kw) ||
+          String(u.email || '').toLowerCase().includes(kw) ||
+          String(u.userId || '').toLowerCase().includes(kw);
+      });
+      if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color:#64748b;">沒有符合條件的用戶</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map(u => {
+        const st = u.stats || {};
+        const isAdm = u.role === 'admin';
+        const permList = isAdm && u.permissions ? Object.keys(PERM_LABELS).filter(k => u.permissions[k]) : [];
+        const verifyHtml = u.siteEmailVerified
+          ? '<span style="color:#16a34a;font-weight:700;">✅ 已驗證</span>'
+          : '<span style="color:#d97706;font-weight:700;">⚠️ 未站內驗證</span>';
+        return `
+          <tr>
+            <td>
+              <div style="font-weight:700;color:#0f172a;">${escapeHtml(u.nickname || '未設定')}</div>
+              <div style="margin-top:3px;">
+                ${isAdm ? '<span class="role-badge role-admin">🛡️ 管理員</span>' : '<span class="role-badge role-user">學生</span>'}
+                ${permList.map(k => `<span class="perm-badge">${escapeHtml(k)}</span>`).join('')}
+              </div>
+            </td>
+            <td>
+              <div>${escapeHtml(u.email || '')}</div>
+              <div style="font-size:12px;color:#64748b;">方式：${escapeHtml(u.authProvider || 'email')} ｜ ${verifyHtml}</div>
+            </td>
+            <td><strong>${escapeHtml(formatDurationAdmin(st.activeSeconds || 0))}</strong></td>
+            <td>
+              <div>不重複 <strong>${Number(st.uniqueSolved || 0)}</strong> 題</div>
+              <div style="font-size:12px;color:#64748b;">總次 ${Number(st.totalAnswered || 0)}（✅${Number(st.totalCorrect || 0)} / ❌${Number(st.totalWrong || 0)}）</div>
+            </td>
+            <td style="font-size:12px;color:#64748b;">${escapeHtml(formatDateTimeAdmin(u.lastLoginAt))}</td>
+            <td>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-outline" onclick="openUserDetailModal('${escapeJs(u.userId)}')">詳細</button>
+                ${(adminSession.isOwner || hasAdminPerm('editUsers')) ? `<button type="button" class="btn btn-sm btn-secondary" onclick="openUserEditModal('${escapeJs(u.userId)}')">${adminSession.isOwner ? '暱稱 / 權限' : '改暱稱 / 重製'}</button>` : ''}
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function openUserDetailModal(uid) {
+      const u = adminUsersCache.find(x => x.userId === uid);
+      if (!u) return;
+      document.getElementById('ud-modal-title').textContent = `👤 用戶詳細統計：${u.nickname || u.email}`;
+      const st = u.stats || {};
+      const quizzes = u.quizzes || {};
+      const quizKeys = Object.keys(quizzes);
+      const qHtml = quizKeys.length === 0
+        ? '<p style="color:#64748b;">尚無各科雲端同步進度</p>'
+        : quizKeys.map(qid => {
+            const q = quizzes[qid] || {};
+            const pct = q.totalQuestions > 0 ? Math.min(100, Math.round((q.doneCount / q.totalQuestions) * 100)) : 0;
+            return `
+              <div style="padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:6px;background:#fff;">
+                <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <strong>${escapeHtml(QUIZ_LABEL_MAP[qid] || qid)}</strong>
+                  <span>已作答 ${Number(q.doneCount || 0)} / ${Number(q.totalQuestions || 0)} 題 (${pct}%)｜錯題本 ${Number(q.wrongCount || 0)} 題</span>
+                </div>
+                <div style="font-size:12px;color:#64748b;margin-top:2px;">最後進入：${escapeHtml(formatDateTimeAdmin(q.lastVisitedAt))}</div>
+              </div>
+            `;
+          }).join('');
+      const logs = Array.isArray(u.recentLogs) ? u.recentLogs : [];
+      const logsHtml = logs.length === 0
+        ? '<p style="color:#64748b;">尚無近期練題日誌</p>'
+        : `<div style="max-height:170px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:8px;background:#fff;">${logs.map(l => `
+            <div style="padding:4px 0;border-bottom:1px solid #f1f5f9;font-size:12px;">
+              <strong>${escapeHtml(QUIZ_LABEL_MAP[l.quizId] || l.quizId)}</strong>｜${escapeHtml(l.scope || 'all')} (${escapeHtml(l.mode || 'quiz')})｜答對 ${Number(l.correctCount || 0)} / ${Number(l.answeredCount || 0)} 題｜${escapeHtml(formatDateTimeAdmin(l.timestamp))}
+            </div>
+          `).join('')}</div>`;
+      document.getElementById('ud-modal-body').innerHTML = `
+        <div class="coadmin-status-box">
+          <div><strong>User ID：</strong><code>${escapeHtml(u.userId)}</code></div>
+          <div><strong>Email：</strong>${escapeHtml(u.email)} ｜ <strong>驗證：</strong>${u.siteEmailVerified ? '✅ 已驗證' : '⚠️ 未完成站內驗證'}</div>
+          <div><strong>註冊時間：</strong>${escapeHtml(formatDateTimeAdmin(u.createdAt))} ｜ <strong>最近登入：</strong>${escapeHtml(formatDateTimeAdmin(u.lastLoginAt))}</div>
+          <div><strong>有效刷題時間：</strong>${escapeHtml(formatDurationAdmin(st.activeSeconds || 0))} ｜ <strong>不重複答題數：</strong>${Number(st.uniqueSolved || 0)} 題 ｜ <strong>總作答：</strong>${Number(st.totalAnswered || 0)} 次（✅ ${Number(st.totalCorrect || 0)} / ❌ ${Number(st.totalWrong || 0)}）</div>
+        </div>
+        <h4 style="margin:12px 0 8px;">各科刷題與錯題進度</h4>
+        ${qHtml}
+        <h4 style="margin:12px 0 8px;">近期刷題紀錄</h4>
+        ${logsHtml}
+      `;
+      document.getElementById('user-detail-modal').style.display = 'flex';
+    }
+
+    function openUserEditModal(uid) {
+      const u = adminUsersCache.find(x => x.userId === uid);
+      if (!u) return;
+      document.getElementById('ue-target-uid').value = u.userId;
+      document.getElementById('ue-user-info').innerHTML = `
+        <strong>對象：</strong>${escapeHtml(u.nickname || '')} <span style="color:#64748b;">(${escapeHtml(u.email || '')})</span><br>
+        <strong>User ID：</strong><code>${escapeHtml(u.userId)}</code>
+      `;
+      const canEditNick = adminSession.isOwner || hasAdminPerm('editUsers');
+      document.getElementById('ue-nickname-section').style.display = canEditNick ? 'block' : 'none';
+      document.getElementById('ue-nickname-input').value = u.nickname || '';
+
+      const roleSec = document.getElementById('ue-role-section');
+      roleSec.style.display = adminSession.isOwner ? 'block' : 'none';
+      if (adminSession.isOwner) {
+        document.getElementById('ue-role-select').value = u.role === 'admin' ? 'admin' : 'user';
+        const permsBox = document.getElementById('ue-perm-checkboxes');
+        const curPerms = u.permissions || {};
+        permsBox.innerHTML = Object.keys(PERM_LABELS).map(key => `
+          <label class="perm-chip">
+            <input type="checkbox" name="ue-perm-chk" value="${escapeHtml(key)}" ${curPerms[key] ? 'checked' : ''} />
+            <span>${escapeHtml(PERM_LABELS[key])}</span>
+          </label>
+        `).join('');
+        toggleUePermGridVisibility();
+      }
+      document.getElementById('ue-send-notice-chk').checked = false;
+      document.getElementById('ue-notice-custom-box').style.display = 'none';
+      document.getElementById('ue-notice-title').value = '';
+      document.getElementById('ue-notice-msg').value = '';
+      document.getElementById('user-edit-modal').style.display = 'flex';
+    }
+
+    function fillResetNickname() {
+      document.getElementById('ue-nickname-input').value = '暱稱已重製';
+      const chk = document.getElementById('ue-send-notice-chk');
+      if (chk && !chk.checked) {
+        chk.checked = true;
+        document.getElementById('ue-notice-custom-box').style.display = 'block';
+        document.getElementById('ue-notice-title').value = '暱稱重製通知';
+      }
+    }
+
+    function toggleUePermGridVisibility() {
+      const role = document.getElementById('ue-role-select').value;
+      document.getElementById('ue-perm-grid-wrap').style.display = role === 'admin' ? 'block' : 'none';
+    }
+
+    async function submitUserUpdate() {
+      const uid = document.getElementById('ue-target-uid').value.trim();
+      const orig = adminUsersCache.find(x => x.userId === uid);
+      if (!uid || !orig) return;
+      const btn = document.getElementById('ue-save-btn');
+      const nickInput = document.getElementById('ue-nickname-input').value.trim();
+      const payload = { targetUserId: uid };
+      if (adminSession.isOwner || hasAdminPerm('editUsers')) {
+        if (nickInput === '暱稱已重製') {
+          payload.resetNickname = true;
+        } else if (nickInput && nickInput !== orig.nickname) {
+          payload.nickname = nickInput;
+        }
+      }
+      if (adminSession.isOwner) {
+        const nextRole = document.getElementById('ue-role-select').value;
+        payload.role = nextRole;
+        const perms = {};
+        document.querySelectorAll('input[name="ue-perm-chk"]').forEach(chk => {
+          perms[chk.value] = nextRole === 'admin' ? Boolean(chk.checked) : false;
+        });
+        payload.permissions = perms;
+      }
+      if (document.getElementById('ue-send-notice-chk').checked) {
+        payload.sendNotice = true;
+        const nt = document.getElementById('ue-notice-title').value.trim();
+        const nm = document.getElementById('ue-notice-msg').value.trim();
+        if (nt) payload.noticeTitle = nt;
+        if (nm) payload.noticeMessage = nm;
+      }
+
+      btn.disabled = true;
+      try {
+        await userSyncCall('adminUpdateUser', payload);
+        closeMiniModal('user-edit-modal');
+        showToast('已更新用戶資料與權限！');
+        loadAdminUsers();
+        if (hasAdminPerm('manageNotices')) loadAdminNotices();
+      } catch (err) {
+        alert('更新用戶失敗：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // === 📣 彈窗訊息通知管理 ===
+    function onNoticeTargetTypeChange() {
+      const val = (document.querySelector('input[name="notice-target-type"]:checked') || {}).value || 'specific';
+      document.querySelectorAll('#notice-target-pills .notice-target-pill').forEach(lbl => {
+        const inp = lbl.querySelector('input');
+        lbl.classList.toggle('selected', Boolean(inp && inp.checked));
+      });
+      document.getElementById('notice-specific-wrap').style.display = val === 'specific' ? 'block' : 'none';
+    }
+
+    function renderNoticeUserPicker() {
+      const box = document.getElementById('notice-user-picker');
+      const fallback = document.getElementById('notice-fallback-uid-wrap');
+      if (!box) return;
+      if (!hasAdminPerm('viewUsers')) {
+        box.style.display = 'none';
+        if (fallback) fallback.style.display = 'block';
+        return;
+      }
+      box.style.display = 'flex';
+      if (fallback) fallback.style.display = 'none';
+      const kw = (document.getElementById('notice-user-search').value || '').trim().toLowerCase();
+      const list = adminUsersCache.filter(u => !kw ||
+        String(u.nickname || '').toLowerCase().includes(kw) ||
+        String(u.email || '').toLowerCase().includes(kw));
+      if (list.length === 0) {
+        box.innerHTML = '<div style="color:#64748b;font-size:12px;">找不到符合的用戶</div>';
+        return;
+      }
+      box.innerHTML = list.map(u => `
+        <label class="user-picker-row">
+          <input type="checkbox" ${noticeSelectedUids.has(u.userId) ? 'checked' : ''} onchange="toggleNoticeTargetUid('${escapeJs(u.userId)}', this.checked)" />
+          <strong>${escapeHtml(u.nickname || '')}</strong>
+          <span style="color:#64748b;font-size:12px;">${escapeHtml(u.email || '')}</span>
+        </label>
+      `).join('');
+    }
+
+    function toggleNoticeTargetUid(uid, checked) {
+      if (checked) noticeSelectedUids.add(uid);
+      else noticeSelectedUids.delete(uid);
+    }
+
+    async function submitAdminNotice() {
+      const targetType = (document.querySelector('input[name="notice-target-type"]:checked') || {}).value || 'specific';
+      let targetUserIds = [];
+      if (targetType === 'specific') {
+        if (hasAdminPerm('viewUsers')) {
+          targetUserIds = Array.from(noticeSelectedUids);
+        } else {
+          const raw = (document.getElementById('notice-fallback-uids').value || '').trim();
+          targetUserIds = raw.split(',').map(s => s.trim()).filter(Boolean);
+        }
+        if (targetUserIds.length === 0) {
+          alert('選擇「指定用戶」時，請至少勾選一位對象');
+          return;
+        }
+      }
+      const title = document.getElementById('notice-title-input').value.trim() || '系統公告通知';
+      const message = document.getElementById('notice-msg-input').value.trim();
+      if (!message) {
+        alert('請輸入彈窗通知內容');
+        return;
+      }
+      const btn = document.getElementById('send-notice-btn');
+      btn.disabled = true;
+      try {
+        await userSyncCall('adminCreateNotice', { targetType, targetUserIds, title, message });
+        document.getElementById('notice-msg-input').value = '';
+        noticeSelectedUids.clear();
+        renderNoticeUserPicker();
+        showToast('已發布彈窗通知！對象打開網頁即會收到提示。');
+        loadAdminNotices();
+      } catch (err) {
+        alert('發送通知失敗：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function loadAdminNotices() {
+      const box = document.getElementById('admin-notices-list');
+      if (!box) return;
+      try {
+        if (hasAdminPerm('viewUsers') && adminUsersCache.length === 0) {
+          await loadAdminUsers();
+        }
+        renderNoticeUserPicker();
+        const res = await userSyncCall('adminListNotices');
+        adminNoticesCache = Array.isArray(res.notices) ? res.notices : [];
+        if (adminNoticesCache.length === 0) {
+          box.innerHTML = '<p style="color:#64748b;font-size:13px;">尚無通知發送紀錄。</p>';
+          return;
+        }
+        const targetLabel = {
+          specific: '🎯 指定用戶',
+          guest: '👤 僅匿名訪客',
+          registered: '🎓 僅註冊用戶',
+          all: '🌐 全體用戶 (all)'
+        };
+        box.innerHTML = adminNoticesCache.map(n => `
+          <div class="sug-card" style="${n.active ? '' : 'opacity:0.6;'}">
+            <div style="flex:1;">
+              <div class="sug-meta">
+                <span class="sug-badge">${escapeHtml(targetLabel[n.targetType] || n.targetType)}${n.targetType === 'specific' ? ` (${(n.targetUserIds || []).length}人)` : ''}</span>
+                <span>${n.active ? '🟢 顯示中' : '⚫ 已停用'}</span>
+                <span>建立者：${escapeHtml(n.createdBy || '')}</span>
+                <span>已確認：${(n.dismissedBy || []).length} 人</span>
+                <span>${escapeHtml(formatDateTimeAdmin(n.createdAt))}</span>
+              </div>
+              <div style="font-weight:700;margin-bottom:4px;">${escapeHtml(n.title)}</div>
+              <div class="sug-text" style="font-size:13px;">${escapeHtml(n.message)}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0;align-items:flex-start;">
+              ${n.active ? `<button type="button" class="btn btn-sm btn-secondary" onclick="deleteAdminNotice('${escapeJs(n.noticeId)}', false)">停用</button>` : ''}
+              <button type="button" class="btn btn-sm btn-danger" onclick="deleteAdminNotice('${escapeJs(n.noticeId)}', true)">刪除</button>
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        box.innerHTML = `<p style="color:#dc2626;font-size:13px;">載入失敗：${escapeHtml(err.message)}</p>`;
+      }
+    }
+
+    async function deleteAdminNotice(noticeId, hardDelete) {
+      if (hardDelete && !confirm('確定要永久刪除這筆通知嗎？')) return;
+      try {
+        await userSyncCall('adminDeleteNotice', { noticeId, hardDelete: Boolean(hardDelete) });
+        showToast(hardDelete ? '已刪除通知' : '已停用該則通知');
+        loadAdminNotices();
+      } catch (err) {
+        alert('操作失敗：' + err.message);
+      }
+    }
+
+    // === 🏆 排行榜管理系統（支援 + / × 安全運算式預覽） ===
+    function parseSafeFormulaAdmin(raw, vars) {
+      const cleaned = String(raw || '').replace(/×/g, '*').replace(/÷/g, '/').trim();
+      if (!cleaned || cleaned.length > 160) return NaN;
+      const tokens = cleaned.match(/[a-zA-Z_]+|\d+(?:\.\d+)?|[()+\-*/]/g);
+      if (!tokens) return NaN;
+      let pos = 0;
+      const peek = () => tokens[pos];
+      const consume = () => tokens[pos++];
+      function parsePrimary() {
+        const tk = peek();
+        if (tk === '(') {
+          consume();
+          const v = parseAddSub();
+          if (peek() === ')') consume();
+          return v;
+        }
+        if (tk === '-') { consume(); return -parsePrimary(); }
+        if (tk === '+') { consume(); return parsePrimary(); }
+        if (tk && /^[a-zA-Z_]+$/.test(tk)) {
+          consume();
+          return Object.prototype.hasOwnProperty.call(vars, tk) ? Number(vars[tk]) || 0 : NaN;
+        }
+        if (tk && /^\d+(?:\.\d+)?$/.test(tk)) {
+          consume();
+          return parseFloat(tk);
+        }
+        return NaN;
+      }
+      function parseMulDiv() {
+        let left = parsePrimary();
+        while (peek() === '*' || peek() === '/') {
+          const op = consume();
+          const right = parsePrimary();
+          if (op === '*') left = left * right;
+          else left = right === 0 ? 0 : left / right;
+        }
+        return left;
+      }
+      function parseAddSub() {
+        let left = parseMulDiv();
+        while (peek() === '+' || peek() === '-') {
+          const op = consume();
+          const right = parseMulDiv();
+          left = op === '+' ? left + right : left - right;
+        }
+        return left;
+      }
+      const res = parseAddSub();
+      return pos === tokens.length && isFinite(res) ? res : NaN;
+    }
+
+    async function loadAdminLeaderboards() {
+      const box = document.getElementById('admin-leaderboards-list');
+      if (!box) return;
+      try {
+        const res = await userSyncCall('adminListLeaderboards');
+        adminLeaderboardsCache = Array.isArray(res.leaderboards) ? res.leaderboards : [];
+        if (adminLeaderboardsCache.length === 0) {
+          box.innerHTML = '<p style="color:#64748b;font-size:13px;">尚未建立任何排行榜，可點右上角「＋ 新增排行榜」。</p>';
+          return;
+        }
+        const modeMap = { weighted: '自訂加權', right: '答對題數', answered: '作答數', time: '有效分鐘', accuracy: '正確率%' };
+        box.innerHTML = adminLeaderboardsCache.map(lb => {
+          const scopeNames = (lb.scopes || ['all']).map(s => s === 'all' ? '全站跨科' : (QUIZ_LABEL_MAP[s] || s)).join('、');
+          const top3 = (lb.top3 || []).map(r => `#${r.rank} ${escapeHtml(r.nickname)} (${r.score}${escapeHtml(lb.unit || '')})`).join(' ｜ ');
+          const full = Array.isArray(lb.fullRanking) ? lb.fullRanking : [];
+          return `
+            <div class="lb-card">
+              <div class="lb-card-head">
+                <div>
+                  <strong style="font-size:15px;">${escapeHtml(lb.name)}</strong>
+                  <span class="sug-badge" style="margin-left:6px;">${escapeHtml(lb.statusText || (lb.enabled ? '進行中' : '已停用'))}</span>
+                  ${!lb.enabled ? '<span class="role-badge role-user" style="margin-left:4px;">已停用</span>' : ''}
+                  ${lb.includeAdmins ? '<span class="role-badge role-admin" style="margin-left:4px;">含管理員</span>' : '<span class="role-badge role-user" style="margin-left:4px;">排除管理員</span>'}
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="openLeaderboardEditor('${escapeJs(lb.id)}')">編輯</button>
+                  <button type="button" class="btn btn-sm btn-danger" onclick="deleteLeaderboard('${escapeJs(lb.id)}')">刪除</button>
+                </div>
+              </div>
+              <div style="font-size:12px;color:#475569;line-height:1.7;">
+                <div><strong>統計範圍：</strong>${escapeHtml(scopeNames)} ｜ <strong>計分：</strong>${escapeHtml(modeMap[lb.metricMode] || lb.metricMode)}${lb.metricMode === 'weighted' && lb.formula && lb.formula.expression ? `（<code>${escapeHtml(lb.formula.expression)}</code>）` : ''} ｜ <strong>最低題數：</strong>${Number(lb.minAnswered || 0)}</div>
+                <div><strong>時間區間：</strong>${lb.startAt ? escapeHtml(formatDateTimeAdmin(lb.startAt)) : '不限'} ～ ${lb.endAt ? escapeHtml(formatDateTimeAdmin(lb.endAt)) : '長期'}</div>
+                <div><strong>目前前三名：</strong>${top3 || '尚無上榜資料'}</div>
+              </div>
+              ${full.length ? `
+                <details style="margin-top:8px;">
+                  <summary style="cursor:pointer;font-size:12px;color:#2563eb;font-weight:700;">展開管理員完整名次表（共 ${full.length} 人）</summary>
+                  <div class="admin-table-wrap" style="margin-top:8px;">
+                    <table class="admin-table" style="min-width:540px;">
+                      <thead><tr><th>名次</th><th>暱稱</th><th>分數</th><th>不重覆對/錯</th><th>正確率</th><th>有效分鐘</th></tr></thead>
+                      <tbody>${full.map((e, i) => `
+                        <tr><td>#${i + 1}</td><td>${escapeHtml(e.nickname)}</td><td><strong>${e.score}</strong></td><td>✅${e.right} / ❌${e.wrong}</td><td>${e.accuracy}%</td><td>${e.minutes}</td></tr>
+                      `).join('')}</tbody>
+                    </table>
+                  </div>
+                </details>
+              ` : ''}
+            </div>
+          `;
+        }).join('');
+      } catch (err) {
+        box.innerHTML = `<p style="color:#dc2626;font-size:13px;">載入失敗：${escapeHtml(err.message)}</p>`;
+      }
+    }
+
+    function openLeaderboardEditor(id) {
+      const lb = id ? adminLeaderboardsCache.find(x => x.id === id) : null;
+      document.getElementById('lb-edit-id').value = lb ? lb.id : '';
+      document.getElementById('lb-modal-title').textContent = lb ? `🏆 編輯排行榜：${lb.name}` : '🏆 新增排行榜';
+      document.getElementById('lb-name').value = lb ? lb.name : '';
+      document.getElementById('lb-enabled').checked = lb ? Boolean(lb.enabled) : true;
+      document.getElementById('lb-start-at').value = lb && lb.startAt ? toDateTimeLocalValue(lb.startAt) : '';
+      document.getElementById('lb-end-at').value = lb && lb.endAt ? toDateTimeLocalValue(lb.endAt) : '';
+      document.getElementById('lb-metric-mode').value = lb ? lb.metricMode : 'weighted';
+      document.getElementById('lb-min-answered').value = lb ? (lb.minAnswered || 0) : 0;
+      document.getElementById('lb-include-admins').checked = lb ? Boolean(lb.includeAdmins) : false;
+
+      const selectedScopes = new Set(lb && Array.isArray(lb.scopes) ? lb.scopes : ['all']);
+      const scopeEntries = [['all', '🌐 全站所有題庫匯總']].concat(
+        Object.keys(QUIZ_LABEL_MAP).filter(k => k !== 'create-by-hyj').map(k => [k, QUIZ_LABEL_MAP[k]])
+      );
+      document.getElementById('lb-scopes-box').innerHTML = scopeEntries.map(([val, label]) => `
+        <label class="perm-chip">
+          <input type="checkbox" name="lb-scope-chk" value="${escapeHtml(val)}" ${selectedScopes.has(val) ? 'checked' : ''} onchange="onLbScopeChkChange('${escapeJs(val)}', this.checked)" />
+          <span>${escapeHtml(label)}</span>
+        </label>
+      `).join('');
+
+      let expr = 'right * 2 + minutes * 0.5';
+      if (lb && lb.formula && typeof lb.formula === 'object') {
+        if (lb.formula.expression) expr = lb.formula.expression;
+        else {
+          const rw = lb.formula.rightWeight !== undefined ? lb.formula.rightWeight : 1;
+          const ww = lb.formula.wrongWeight || 0;
+          const mw = lb.formula.minuteWeight || 0;
+          expr = `right * ${rw} + wrong * ${ww} + minutes * ${mw}`;
+        }
+      }
+      document.getElementById('lb-formula-expr').value = expr;
+      onLbMetricModeChange();
+      previewLbFormulaTest();
+      document.getElementById('lb-editor-modal').style.display = 'flex';
+    }
+
+    function onLbScopeChkChange(val, checked) {
+      if (val === 'all' && checked) {
+        document.querySelectorAll('input[name="lb-scope-chk"]').forEach(c => {
+          if (c.value !== 'all') c.checked = false;
+        });
+      } else if (val !== 'all' && checked) {
+        const allChk = document.querySelector('input[name="lb-scope-chk"][value="all"]');
+        if (allChk) allChk.checked = false;
+      }
+    }
+
+    function onLbMetricModeChange() {
+      const m = document.getElementById('lb-metric-mode').value;
+      document.getElementById('lb-formula-panel').style.display = m === 'weighted' ? 'block' : 'none';
+    }
+
+    function insertFormulaToken(tok) {
+      const inp = document.getElementById('lb-formula-expr');
+      const start = inp.selectionStart || inp.value.length;
+      const end = inp.selectionEnd || start;
+      inp.value = inp.value.slice(0, start) + tok + inp.value.slice(end);
+      inp.focus();
+      previewLbFormulaTest();
+    }
+
+    function setFormulaPreset(expr) {
+      document.getElementById('lb-formula-expr').value = expr;
+      previewLbFormulaTest();
+    }
+
+    function previewLbFormulaTest() {
+      const out = document.getElementById('lb-formula-preview');
+      const expr = document.getElementById('lb-formula-expr').value.trim();
+      const val = parseSafeFormulaAdmin(expr, { right: 20, wrong: 4, answered: 24, accuracy: 83.3, minutes: 15 });
+      if (isNaN(val)) {
+        out.style.color = '#dc2626';
+        out.textContent = '⚠️ 公式語法尚有錯誤（可用變數：right, wrong, answered, accuracy, minutes；符號：+ - * × / ÷ ( )）';
+      } else {
+        out.style.color = '#16a34a';
+        out.textContent = `✅ 公式試算正常（範例：對 20 題 / 錯 4 題 / 83.3% / 15 分鐘 → ${Math.round(val * 100) / 100} 分）`;
+      }
+    }
+
+    async function saveLeaderboardConfig() {
+      const name = document.getElementById('lb-name').value.trim();
+      if (!name) { alert('請填寫排行榜名稱'); return; }
+      const mode = document.getElementById('lb-metric-mode').value;
+      const expr = document.getElementById('lb-formula-expr').value.trim();
+      if (mode === 'weighted') {
+        const testVal = parseSafeFormulaAdmin(expr, { right: 20, wrong: 4, answered: 24, accuracy: 83.3, minutes: 15 });
+        if (isNaN(testVal)) {
+          alert('自訂加權公式語法不正確，請先修正後再儲存');
+          return;
+        }
+      }
+      const scopes = Array.from(document.querySelectorAll('input[name="lb-scope-chk"]:checked')).map(c => c.value);
+      const startStr = document.getElementById('lb-start-at').value;
+      const endStr = document.getElementById('lb-end-at').value;
+      const payload = {
+        leaderboard: {
+          id: document.getElementById('lb-edit-id').value.trim(),
+          name,
+          enabled: document.getElementById('lb-enabled').checked,
+          startAt: startStr ? new Date(startStr).getTime() : 0,
+          endAt: endStr ? new Date(endStr).getTime() : 0,
+          scopes: scopes.length ? scopes : ['all'],
+          metricMode: mode,
+          formula: { expression: expr },
+          minAnswered: Math.max(0, Number(document.getElementById('lb-min-answered').value) || 0),
+          includeAdmins: document.getElementById('lb-include-admins').checked
+        }
+      };
+      const btn = document.getElementById('lb-save-btn');
+      btn.disabled = true;
+      try {
+        await userSyncCall('adminSaveLeaderboard', payload);
+        closeMiniModal('lb-editor-modal');
+        showToast('已儲存排行榜設定！');
+        loadAdminLeaderboards();
+      } catch (err) {
+        alert('儲存排行榜失敗：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function deleteLeaderboard(id) {
+      if (!confirm('確定要刪除這個排行榜設定嗎？')) return;
+      try {
+        await userSyncCall('adminDeleteLeaderboard', { id });
+        showToast('已刪除排行榜');
+        loadAdminLeaderboards();
+      } catch (err) {
+        alert('刪除失敗：' + err.message);
       }
     }
 
@@ -1922,6 +3317,8 @@
         siteData.userSyncApiUrl = document.getElementById('cfg-user-sync-url').value.trim();
         siteData.googleClientId = document.getElementById('cfg-google-client-id').value.trim();
         await commitDataJson('Update user sync & Google Sign-In settings');
+        await ensureOwnerExchangeJwt();
+        refreshPermittedAdminPanels();
       } catch (err) {
         siteData.userSyncApiUrl = prevUrl;
         siteData.googleClientId = prevCid;
@@ -2133,7 +3530,12 @@
         closeMiniModal('delete-cat-modal');
         renderAdminCategories();
         renderAdminPosts();
-        await commitDataJson(`Delete category ${target} and reassign posts`);
+        await commitDataJson(`Delete category ${target} and reassign posts`, true, 'site');
+        if (adminSession.isOwner || hasAdminPerm('managePosts')) {
+          await commitDataJson(`Reassign posts after deleting category ${target}`, false, 'posts');
+        } else {
+          showToast('已更新分類（注意：你無修改文章權限，舊分類標籤尚未改寫）');
+        }
       } catch (err) {
         siteData.categories = prevCats;
         (siteData.posts || []).forEach((p, i) => { p.category = prevPostCats[i]; });
