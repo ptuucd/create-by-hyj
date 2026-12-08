@@ -276,6 +276,7 @@
         <button type="button" class="admin-tab-btn" data-tab="notices" data-perm="manageNotices" onclick="switchAdminTab('notices')">📣 彈窗通知</button>
         <button type="button" class="admin-tab-btn" data-tab="leaderboards" data-perm="manageLeaderboards" onclick="switchAdminTab('leaderboards')">🏆 排行榜</button>
         <button type="button" class="admin-tab-btn" data-tab="suggestions" data-owner-only="1" onclick="switchAdminTab('suggestions')">💬 建議箱</button>
+        <button type="button" class="admin-tab-btn" data-tab="bridge" data-owner-only="1" onclick="switchAdminTab('bridge')">🔌 雲端橋接設定</button>
         <button type="button" class="admin-tab-btn" data-tab="posts" data-perm="managePosts" onclick="switchAdminTab('posts')">📝 公告文章</button>
         <button type="button" class="admin-tab-btn" data-tab="site" data-perm="manageSite" onclick="switchAdminTab('site')">⚙️ 網站設定</button>
       </div>
@@ -409,7 +410,7 @@
       <div id="admin-leaderboards-list"><p style="color:#64748b; font-size:13px;">載入中...</p></div>
     </div>
 
-    <!-- 匿名小建議信箱與 Google 雲端橋接設定（總管理員專用） -->
+    <!-- 匿名小建議信箱（總管理員專用） -->
     <div class="panel" id="panel-suggestions" data-section="suggestions" data-owner-only="1">
       <h3>
         <span>💬 匿名小建議信箱 <span id="sug-count-badge" class="sug-badge" style="font-size:12px; margin-left:4px;">0</span></span>
@@ -418,52 +419,55 @@
       <div id="suggestion-list">
         <p style="color:#64748b; font-size:14px; margin:0;">載入中...</p>
       </div>
+    </div>
 
-      <details id="sug-settings-details" style="margin-top:16px;">
-        <summary style="cursor:pointer; font-size:13px; font-weight:600; color:#2563eb;">⚙️ Google 雲端橋接與會員同步設定（建議箱 / 圖床 / 學生帳號同步 / 協管員權限橋接）</summary>
-        <div class="sug-config-box">
-          <div style="margin-bottom:10px;">
-            <strong>1. 建議箱專屬金鑰：</strong>
-            <span id="admin-sug-key" class="key-pill">計算中...</span>
-            <button type="button" class="btn btn-sm btn-secondary" style="margin-left:6px;" onclick="copySugKey()">複製密鑰</button>
-          </div>
-          <div class="form-group" style="margin-bottom:14px;">
-            <label>2. 匿名建議與存圖 Google Apps Script 網址</label>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <input type="url" id="cfg-sug-url" placeholder="https://script.google.com/macros/s/.../exec" style="flex:1; min-width:220px;" />
-              <button type="button" id="save-sug-url-btn" class="btn btn-sm" style="flex-shrink:0;" onclick="saveSuggestionUrl()">儲存網址</button>
-            </div>
-          </div>
-
-          <hr style="border:none;border-top:1px dashed #cbd5e1;margin:14px 0;" />
-
-          <div class="form-group" style="margin-bottom:10px;">
-            <label>3. 學生會員登入與錯題同步 Apps Script 網址（對應 <code>UserSyncBackend.gs</code>）</label>
-            <input type="url" id="cfg-user-sync-url" placeholder="https://script.google.com/macros/s/.../exec" />
-          </div>
-          <div class="form-group" style="margin-bottom:10px;">
-            <label>4. Google 一鍵登入 OAuth Client ID（選填，格式：xxx.apps.googleusercontent.com）</label>
-            <input type="text" id="cfg-google-client-id" placeholder="xxxx-yyyy.apps.googleusercontent.com" />
-          </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <button type="button" id="save-user-sync-btn" class="btn btn-sm" onclick="saveUserSyncSettings()">儲存會員同步設定</button>
-            <button type="button" id="test-user-sync-btn" class="btn btn-sm btn-secondary" onclick="testUserSyncPing()">測試同步連線</button>
-            <span id="user-sync-test-status" style="font-size:12px;color:#475569;"></span>
-          </div>
-
-          <hr style="border:none;border-top:1px dashed #cbd5e1;margin:14px 0;" />
-
-          <div style="margin-bottom:6px; font-weight:700; color:#1e293b;">5. 協管員代發／編輯公告雲端橋接（保護總管理員密碼與 Token 不外洩）</div>
-          <p style="font-size:12px; color:#64748b; margin:4px 0 8px;">
-            若您希望讓「擁有發布文章 / 網站設定權限的協管員」免輸入總管理員密碼就能直接修改首頁公告與設定，可開啟雲端橋接將 GitHub 寫入憑證安全存放在 Google Apps Script 伺服器端。
-          </p>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <span id="coadmin-bridge-status" style="font-size:12px; font-weight:700; color:#475569;">狀態：檢查中...</span>
-            <button type="button" class="btn btn-sm" onclick="toggleCoAdminGithubBridge(true)">授權啟用協管員代發橋接</button>
-            <button type="button" class="btn btn-sm btn-secondary" onclick="toggleCoAdminGithubBridge(false)">停用橋接</button>
+    <!-- Google 雲端橋接與會員同步設定（獨立類別，總管理員專用） -->
+    <div class="panel" id="panel-bridge" data-section="bridge" data-owner-only="1">
+      <h3>
+        <span>🔌 系統與 Google 雲端橋接設定（建議箱 / 圖床 / 會員同步 / 協管員代發）</span>
+      </h3>
+      <div class="sug-config-box" style="margin-top:0;">
+        <div style="margin-bottom:10px;">
+          <strong>1. 建議箱專屬金鑰：</strong>
+          <span id="admin-sug-key" class="key-pill">計算中...</span>
+          <button type="button" class="btn btn-sm btn-secondary" style="margin-left:6px;" onclick="copySugKey()">複製密鑰</button>
+        </div>
+        <div class="form-group" style="margin-bottom:14px;">
+          <label>2. 匿名建議與存圖 Google Apps Script 網址</label>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input type="url" id="cfg-sug-url" placeholder="https://script.google.com/macros/s/.../exec" style="flex:1; min-width:220px;" />
+            <button type="button" id="save-sug-url-btn" class="btn btn-sm" style="flex-shrink:0;" onclick="saveSuggestionUrl()">儲存網址</button>
           </div>
         </div>
-      </details>
+
+        <hr style="border:none;border-top:1px dashed #cbd5e1;margin:14px 0;" />
+
+        <div class="form-group" style="margin-bottom:10px;">
+          <label>3. 學生會員登入與錯題同步 Apps Script 網址（對應 <code>UserSyncBackend.gs</code>）</label>
+          <input type="url" id="cfg-user-sync-url" placeholder="https://script.google.com/macros/s/.../exec" />
+        </div>
+        <div class="form-group" style="margin-bottom:10px;">
+          <label>4. Google 一鍵登入 OAuth Client ID（選填，格式：xxx.apps.googleusercontent.com）</label>
+          <input type="text" id="cfg-google-client-id" placeholder="xxxx-yyyy.apps.googleusercontent.com" />
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button type="button" id="save-user-sync-btn" class="btn btn-sm" onclick="saveUserSyncSettings()">儲存會員同步設定</button>
+          <button type="button" id="test-user-sync-btn" class="btn btn-sm btn-secondary" onclick="testUserSyncPing()">測試同步連線</button>
+          <span id="user-sync-test-status" style="font-size:12px;color:#475569;"></span>
+        </div>
+
+        <hr style="border:none;border-top:1px dashed #cbd5e1;margin:14px 0;" />
+
+        <div style="margin-bottom:6px; font-weight:700; color:#1e293b;">5. 協管員代發／編輯公告雲端橋接（保護總管理員密碼與 Token 不外洩）</div>
+        <p style="font-size:12px; color:#64748b; margin:4px 0 8px;">
+          若您希望讓「擁有發布文章 / 網站設定權限的協管員」免輸入總管理員密碼就能直接修改首頁公告與設定，可開啟雲端橋接將 GitHub 寫入憑證安全存放在 Google Apps Script 伺服器端。
+        </p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <span id="coadmin-bridge-status" style="font-size:12px; font-weight:700; color:#475569;">狀態：檢查中...</span>
+          <button type="button" class="btn btn-sm" onclick="toggleCoAdminGithubBridge(true)">授權啟用協管員代發橋接</button>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="toggleCoAdminGithubBridge(false)">停用橋接</button>
+        </div>
+      </div>
     </div>
 
     <!-- 網站標題、主題配色與分類管理 -->
@@ -2556,7 +2560,7 @@
       selectSiteTheme(siteData.siteTheme || 'blue');
 
       if (adminSession.isOwner && (!siteData.suggestionApiUrl || !siteData.userSyncApiUrl)) {
-        document.getElementById('sug-settings-details').open = true;
+        switchAdminTab('bridge');
       }
       updateStorageBadge();
       if (hasAdminPerm('manageSite')) renderAdminCategories();
@@ -3443,7 +3447,7 @@
 
       if (!apiUrl) {
         badgeEl.textContent = '0';
-        listEl.innerHTML = '<p style="color:#64748b; font-size:13px; margin:0;">尚未設定網址，請展開下方「⚙️ Google 雲端橋接與會員同步設定」完成綁定。</p>';
+        listEl.innerHTML = '<p style="color:#64748b; font-size:13px; margin:0;">尚未設定網址，請切換至「🔌 雲端橋接設定」類別完成綁定。</p>';
         return;
       }
 
