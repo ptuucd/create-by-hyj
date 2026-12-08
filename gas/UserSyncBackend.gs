@@ -1,40 +1,44 @@
 /**
- * HYJ 刷題平台 — 使用者帳號（Google 登入 + Gmail 驗證碼註冊）與跨站刷題進度同步後端
+ * HYJ 刷題平台 — 全站會員系統、管理員權限、排行榜、彈窗通知、網站計數器與跨站同步後端 v2
  * 搭配 Google Sheets + Google Apps Script Web App 使用
- *
- * 【首次設定步驟】
- * 1. 新建一份 Google 試算表，點「擴充功能 -> Apps Script」，貼上本程式存檔。
- * 2. 在上方函式下拉選單選擇 `setupDatabase` 按「執行」，完成授權後會自動建立 4 個工作表。
- * 3. 若要啟用「Google 一鍵登入」，請在下方 `setupGoogleClientId` 填入你的 Client ID 並執行一次，
- *    或到「專案設定 -> 指令碼屬性」新增 `GOOGLE_CLIENT_ID`。
- * 4. 點右上角「部署 -> 新增部署作業 -> 網頁應用程式」：
- *    - 執行身分：我（Me）
- *    - 誰可以存取：所有人（Anyone）
- * 5. 複製產出的 `/exec` 網址，貼到 `create-by-hyj/admin.html` 的「會員同步橋接設定」中。
  */
 
 const SHEET_NAMES = {
   USERS: 'Users',
   OTPS: 'OtpCodes',
   PROGRESS: 'QuizProgress',
-  LOGS: 'PracticeLogs'
+  LOGS: 'PracticeLogs',
+  STATS: 'UserStats',
+  LEADERBOARDS: 'Leaderboards',
+  NOTICES: 'Notices',
+  COUNTERS: 'SiteCounters'
 };
 
+const GITHUB_OWNER_REPO = 'ptuucd/create-by-hyj';
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 天
 const OTP_TTL_MS = 10 * 60 * 1000;            // 10 分鐘
 const OTP_COOLDOWN_MS = 60 * 1000;            // 60 秒冷卻
 const OTP_DAILY_MAX_PER_EMAIL = 5;            // 同一信箱每日最多寄 5 封
 const OTP_MAX_ATTEMPTS = 5;                   // 單組驗證碼最多試錯 5 次
 
-/**
- * 【首次執行】自動建立 4 個資料表與標題列
- */
-function setupDatabase() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const schemas = {
+const DEFAULT_PERMISSIONS = {
+  viewUsers: false,
+  editUsers: false,
+  manageNotices: false,
+  manageLeaderboards: false,
+  viewCounter: false,
+  managePosts: false,
+  manageSite: false
+};
+
+const MEMO_PROPS_ = {};
+
+function getSchemaMap_() {
+  return {
     [SHEET_NAMES.USERS]: [
       'userId', 'email', 'nickname', 'authProvider', 'googleSub',
-      'salt', 'passwordHash', 'verified', 'bookmarksJson', 'createdAt', 'lastLoginAt'
+      'salt', 'passwordHash', 'verified', 'bookmarksJson', 'createdAt', 'lastLoginAt',
+      'siteEmailVerified', 'role', 'permissionsJson'
     ],
     [SHEET_NAMES.OTPS]: [
       'email', 'purpose', 'codeHash', 'expiresAt', 'attempts',
@@ -46,36 +50,82 @@ function setupDatabase() {
     ],
     [SHEET_NAMES.LOGS]: [
       'timestamp', 'userId', 'quizId', 'mode', 'scope', 'correct', 'wrong'
+    ],
+    [SHEET_NAMES.STATS]: [
+      'userId', 'scoredMapJson', 'timeBucketsJson', 'dismissedNoticesJson',
+      'activeSeconds', 'totalAnswered', 'totalCorrect', 'totalWrong', 'updatedAt'
+    ],
+    [SHEET_NAMES.LEADERBOARDS]: [
+      'id', 'name', 'enabled', 'startAt', 'endAt', 'scopesJson',
+      'metricMode', 'formulaJson', 'minAnswered', 'includeAdmins', 'createdAt', 'updatedAt'
+    ],
+    [SHEET_NAMES.NOTICES]: [
+      'noticeId', 'targetType', 'targetUserIdsJson', 'title', 'message',
+      'active', 'createdAt', 'createdBy', 'readUserIdsJson'
+    ],
+    [SHEET_NAMES.COUNTERS]: [
+      'pageId', 'count', 'updatedAt'
     ]
   };
-
-  Object.keys(schemas).forEach(name => {
-    let sheet = ss.getSheetByName(name);
-    if (!sheet) {
-      sheet = ss.insertSheet(name);
-    }
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow(schemas[name]);
-      sheet.setFrozenRows(1);
-    }
-  });
-
-  // 自動初始化伺服器密鑰（存於 PropertiesService）
-  getOrCreateSecret_('TOKEN_SECRET');
-  getOrCreateSecret_('SERVER_PEPPER');
-  Logger.log('資料庫與安全密鑰初始化完成！');
 }
 
 /**
- * 【選用輔助函式】把你的 Google OAuth Client ID 存入指令碼屬性
- * 使用前請將下面引號內容換成自己的 Client ID，再執行一次即可
+ * 【首次或升級執行】自動建立或補齊所有工作表與欄位標題
  */
+function setupDatabase() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const schemas = getSchemaMap_();
+
+  Object.keys(schemas).forEach(name => {
+    ensureSheetSchema_(ss, name, schemas[name]);
+  });
+
+  getOrCreateSecret_('TOKEN_SECRET');
+  getOrCreateSecret_('SERVER_PEPPER');
+  Logger.log('資料庫與安全密鑰初始化/升級完成！');
+}
+
+function ensureSheetSchema_(ss, name, cols) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.appendRow(cols);
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(cols);
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+  const header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  if (header.length < cols.length) {
+    for (let i = header.length; i < cols.length; i++) {
+      sheet.getRange(1, i + 1).setValue(cols[i]);
+    }
+  }
+  return sheet;
+}
+
+function getSheetSafe_(ss, name) {
+  const existing = ss.getSheetByName(name);
+  if (existing) {
+    if (name === SHEET_NAMES.USERS && existing.getLastColumn() < 14) {
+      return ensureSheetSchema_(ss, name, getSchemaMap_()[name]);
+    }
+    return existing;
+  }
+  return ensureSheetSchema_(ss, name, getSchemaMap_()[name]);
+}
+
 function setupGoogleClientId() {
   const clientId = '請在這裡貼上你的_CLIENT_ID.apps.googleusercontent.com';
   if (!clientId || clientId.includes('請在這裡貼上')) {
     throw new Error('請先填入有效的 Google Client ID');
   }
   PropertiesService.getScriptProperties().setProperty('GOOGLE_CLIENT_ID', clientId.trim());
+  MEMO_PROPS_.GOOGLE_CLIENT_ID = clientId.trim();
   Logger.log('GOOGLE_CLIENT_ID 已儲存完成');
 }
 
@@ -83,15 +133,12 @@ function doGet(e) {
   const action = (e && e.parameter && e.parameter.action) || 'ping';
   if (action === 'ping') {
     const hasClientId = Boolean(getGoogleClientId_());
-    let emailAvailable = false;
-    try {
-      emailAvailable = MailApp.getRemainingDailyQuota() > 2;
-    } catch (err) {}
     return jsonOut_({
       ok: true,
-      service: 'hyj-user-sync',
+      service: 'hyj-user-sync-v2',
       googleLoginReady: hasClientId,
-      emailOtpReady: emailAvailable
+      emailOtpReady: true,
+      ownerGithubBound: Boolean(getPropCached_('COADMIN_GITHUB_TOKEN'))
     });
   }
   return jsonOut_({ ok: false, error: 'Unsupported GET action' });
@@ -120,8 +167,46 @@ function doPost(e) {
         return jsonOut_(handleSyncProgress_(body));
       case 'syncBookmarks':
         return jsonOut_(handleSyncBookmarks_(body));
+      case 'syncActivity':
+        return jsonOut_(handleSyncActivity_(body));
       case 'logPractice':
         return jsonOut_(handleLogPractice_(body));
+      case 'updateProfile':
+        return jsonOut_(handleUpdateProfile_(body));
+      case 'verifyProfileEmail':
+        return jsonOut_(handleVerifyProfileEmail_(body));
+      case 'hitCounter':
+        return jsonOut_(handleHitCounter_(body));
+      case 'getPlatformState':
+        return jsonOut_(handleGetPlatformState_(body));
+      case 'dismissNotice':
+        return jsonOut_(handleDismissNotice_(body));
+      case 'ownerExchangeToken':
+        return jsonOut_(handleOwnerExchangeToken_(body));
+      case 'adminSetGithubBridge':
+        return jsonOut_(handleAdminSetGithubBridge_(body));
+      case 'adminListUsers':
+        return jsonOut_(handleAdminListUsers_(body));
+      case 'adminUpdateUser':
+        return jsonOut_(handleAdminUpdateUser_(body));
+      case 'adminCreateNotice':
+        return jsonOut_(handleAdminCreateNotice_(body));
+      case 'adminListNotices':
+        return jsonOut_(handleAdminListNotices_(body));
+      case 'adminDeleteNotice':
+        return jsonOut_(handleAdminDeleteNotice_(body));
+      case 'adminListLeaderboards':
+        return jsonOut_(handleAdminListLeaderboards_(body));
+      case 'adminSaveLeaderboard':
+        return jsonOut_(handleAdminSaveLeaderboard_(body));
+      case 'adminDeleteLeaderboard':
+        return jsonOut_(handleAdminDeleteLeaderboard_(body));
+      case 'adminGetCounterStats':
+        return jsonOut_(handleAdminGetCounterStats_(body));
+      case 'adminLoadDataJson':
+        return jsonOut_(handleAdminLoadDataJson_(body));
+      case 'adminCommitDataJson':
+        return jsonOut_(handleAdminCommitDataJson_(body));
       default:
         return jsonOut_({ ok: false, error: '未知的操作類型：' + action });
     }
@@ -130,26 +215,26 @@ function doPost(e) {
   }
 }
 
-// ================= 1. 帳號認證與 Gmail OTP =================
+// ================= 1. 帳號認證、高速驗證與 Gmail OTP =================
 
 function handleSendOtp_(body) {
   const email = normalizeEmail_(body.email);
-  const purpose = body.purpose === 'reset' ? 'reset' : 'register';
+  const purposeRaw = String(body.purpose || 'register');
+  const purpose = ['register', 'reset', 'verifyEmail'].includes(purposeRaw) ? purposeRaw : 'register';
   if (!isValidEmail_(email)) throw new Error('請輸入有效的 Email 格式');
 
-  let remainingQuota = 0;
-  try {
-    remainingQuota = MailApp.getRemainingDailyQuota();
-  } catch (err) {
-    remainingQuota = 0;
-  }
-  if (remainingQuota < 2) {
-    throw new Error('今日系統驗證信寄送名額已達上限，請改用「Google 帳號登入」或明天再試');
+  let authUserId = '';
+  if (purpose === 'verifyEmail') {
+    const sess = verifyToken_(body.token);
+    authUserId = sess.uid;
   }
 
-  return withLock_(() => {
+  let emailPayload = null;
+
+  withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const userRow = findRowByColumn_(ss.getSheetByName(SHEET_NAMES.USERS), 2, email);
+    const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
+    const userRow = findRowByColumn_(userSheet, 2, email);
 
     if (purpose === 'register' && userRow) {
       throw new Error('此 Email 已經註冊過，請直接登入（若忘記密碼可使用重設功能）');
@@ -157,8 +242,13 @@ function handleSendOtp_(body) {
     if (purpose === 'reset' && !userRow) {
       throw new Error('查無此 Email 的註冊紀錄');
     }
+    if (purpose === 'verifyEmail') {
+      if (userRow && String(userRow.values[0]) !== authUserId) {
+        throw new Error('此 Email 已被其他帳號使用');
+      }
+    }
 
-    const otpSheet = ss.getSheetByName(SHEET_NAMES.OTPS);
+    const otpSheet = getSheetSafe_(ss, SHEET_NAMES.OTPS);
     const now = Date.now();
     const todayStr = Utilities.formatDate(new Date(now), 'Asia/Taipei', 'yyyy-MM-dd');
     const existingOtp = findRowByTwoColumns_(otpSheet, 1, email, 2, purpose);
@@ -183,7 +273,7 @@ function handleSendOtp_(body) {
 
     const code = String(Math.floor(100000 + Math.random() * 900000));
     const pepper = getOrCreateSecret_('SERVER_PEPPER');
-    const codeHash = sha256Hex_(`${email}:${purpose}:${code}:${pepper}`);
+    const codeHash = hmacHex_(`${email}:${purpose}:${code}`, pepper);
     const expiresAt = now + OTP_TTL_MS;
 
     const rowData = [
@@ -195,63 +285,73 @@ function handleSendOtp_(body) {
       otpSheet.appendRow(rowData);
     }
 
-    const purposeLabel = purpose === 'reset' ? '重設密碼' : '帳號註冊';
-    const htmlBody = `
-      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
-        <h2 style="margin:0 0 12px;color:#0f172a;">HYJ 刷題平台 — ${purposeLabel}驗證碼</h2>
-        <p style="color:#475569;font-size:14px;line-height:1.6;">
-          你正在申請「${purposeLabel}」，請在網頁上輸入以下 6 位數驗證碼（10 分鐘內有效）：
-        </p>
-        <div style="margin:20px 0;padding:16px;background:#f1f5f9;border-radius:10px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px;color:#2563eb;">
-          ${code}
-        </div>
-        <p style="color:#64748b;font-size:12px;">
-          若非本人操作，請忽略這封信件即可。請勿將驗證碼轉交他人。
-        </p>
-      </div>
-    `;
-
-    MailApp.sendEmail({
+    const purposeLabel = purpose === 'reset' ? '重設密碼' : (purpose === 'verifyEmail' ? '信箱驗證' : '帳號註冊');
+    emailPayload = {
       to: email,
       subject: `【HYJ 刷題平台】${purposeLabel}驗證碼：${code}`,
-      htmlBody: htmlBody,
+      htmlBody: buildOtpEmailHtml_(purposeLabel, code),
       name: 'HYJ 刷題平台'
-    });
-
-    return { ok: true, cooldownSec: 60 };
+    };
   });
+
+  // 鎖釋放後再寄信，不阻塞其他同時操作者
+  try {
+    MailApp.sendEmail(emailPayload);
+  } catch (mailErr) {
+    throw new Error('驗證信寄送失敗（可能已達今日配額），請改用 Google 登入或稍後再試：' + mailErr.message);
+  }
+
+  return { ok: true, cooldownSec: 60 };
+}
+
+function buildOtpEmailHtml_(purposeLabel, code) {
+  return `
+    <div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+      <h2 style="margin:0 0 12px;color:#0f172a;">HYJ 刷題平台 — ${purposeLabel}驗證碼</h2>
+      <p style="color:#475569;font-size:14px;line-height:1.6;">
+        你正在進行「${purposeLabel}」，請輸入以下 6 位數驗證碼（10 分鐘內有效）：
+      </p>
+      <div style="margin:20px 0;padding:16px;background:#f1f5f9;border-radius:10px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px;color:#2563eb;">
+        ${code}
+      </div>
+      <p style="color:#64748b;font-size:12px;">若非本人操作，請忽略這封信件即可。</p>
+    </div>
+  `;
 }
 
 function handleRegister_(body) {
   const email = normalizeEmail_(body.email);
   const otp = String(body.otp || '').trim();
   const password = String(body.password || '');
-  const nickname = String(body.nickname || '').trim() || email.split('@')[0];
+  const nickname = sanitizeNickname_(body.nickname, email);
 
   if (!isValidEmail_(email)) throw new Error('請輸入有效的 Email');
   if (!/^\d{6}$/.test(otp)) throw new Error('請輸入 6 位數字驗證碼');
   if (password.length < 6) throw new Error('密碼長度至少需 6 個字元');
-  if (nickname.length > 30) throw new Error('暱稱不可超過 30 個字元');
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const userSheet = ss.getSheetByName(SHEET_NAMES.USERS);
+    const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
     if (findRowByColumn_(userSheet, 2, email)) {
       throw new Error('此 Email 已註冊，請直接登入');
     }
 
-    verifyAndConsumeOtp_(ss.getSheetByName(SHEET_NAMES.OTPS), email, 'register', otp);
+    verifyAndConsumeOtp_(getSheetSafe_(ss, SHEET_NAMES.OTPS), email, 'register', otp);
 
     const now = Date.now();
     const userId = 'u_' + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
     const salt = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
-    const pwdHash = hashPassword_(password, salt);
+    const pwdHash = hashPasswordFast_(password, salt);
 
     userSheet.appendRow([
-      userId, email, nickname, 'email', '', salt, pwdHash, 'TRUE', '[]', now, now
+      userId, email, nickname, 'email', '', salt, pwdHash, 'TRUE', '[]', now, now,
+      'TRUE', 'user', JSON.stringify(DEFAULT_PERMISSIONS)
     ]);
 
-    const userObj = { userId, email, nickname, authProvider: 'email' };
+    const userObj = {
+      userId, email, nickname, authProvider: 'email',
+      siteEmailVerified: true, role: 'user', permissions: Object.assign({}, DEFAULT_PERMISSIONS)
+    };
     const token = issueToken_(userObj);
     return { ok: true, token, user: userObj, progress: {}, bookmarks: [] };
   });
@@ -268,15 +368,16 @@ function handleResetPassword_(body) {
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const userSheet = ss.getSheetByName(SHEET_NAMES.USERS);
+    const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
     const userRow = findRowByColumn_(userSheet, 2, email);
     if (!userRow) throw new Error('查無此信箱帳號');
 
-    verifyAndConsumeOtp_(ss.getSheetByName(SHEET_NAMES.OTPS), email, 'reset', otp);
+    verifyAndConsumeOtp_(getSheetSafe_(ss, SHEET_NAMES.OTPS), email, 'reset', otp);
 
     const salt = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
-    const pwdHash = hashPassword_(newPassword, salt);
+    const pwdHash = hashPasswordFast_(newPassword, salt);
     userSheet.getRange(userRow.rowIndex, 6, 1, 2).setValues([[salt, pwdHash]]);
+    userSheet.getRange(userRow.rowIndex, 12).setValue('TRUE');
     if (String(userRow.values[3]) === 'google') {
       userSheet.getRange(userRow.rowIndex, 4).setValue('both');
     }
@@ -292,34 +393,34 @@ function handleLogin_(body) {
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const userSheet = ss.getSheetByName(SHEET_NAMES.USERS);
+    const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
     const userRow = findRowByColumn_(userSheet, 2, email);
     if (!userRow) throw new Error('帳號或密碼錯誤');
 
     const salt = String(userRow.values[5] || '');
     const storedHash = String(userRow.values[6] || '');
-    const authProvider = String(userRow.values[3] || 'email');
 
     if (!storedHash || !salt) {
       throw new Error('此帳號先前使用 Google 登入，請點擊「使用 Google 帳號登入」或先點忘記密碼設定密碼');
     }
 
-    const inputHash = hashPassword_(password, salt);
-    if (!safeEqual_(inputHash, storedHash)) {
+    if (!verifyPasswordSmart_(password, salt, storedHash)) {
       throw new Error('帳號或密碼錯誤');
     }
 
     const now = Date.now();
+    // 若為舊版 400 次雜湊，登入成功後無感升級成高速 v2 雜湊
+    if (!storedHash.startsWith('v2$')) {
+      const fastHash = hashPasswordFast_(password, salt);
+      userSheet.getRange(userRow.rowIndex, 7).setValue(fastHash);
+    }
     userSheet.getRange(userRow.rowIndex, 11).setValue(now);
 
-    const userObj = {
-      userId: String(userRow.values[0]),
-      email: String(userRow.values[1]),
-      nickname: String(userRow.values[2]),
-      authProvider
-    };
+    const userObj = rowToUserObj_(userRow.values);
     const bookmarks = safeParseJson_(userRow.values[8], []);
-    const progress = loadUserProgressMap_(ss.getSheetByName(SHEET_NAMES.PROGRESS), userObj.userId);
+    const progress = loadUserProgressMap_(getSheetSafe_(ss, SHEET_NAMES.PROGRESS), userObj.userId);
+    const statsRow = getUserStatsEntry_(ss, userObj.userId);
+    userObj.stats = summarizeUserStats_(statsRow);
     const token = issueToken_(userObj);
 
     return { ok: true, token, user: userObj, progress, bookmarks };
@@ -356,7 +457,7 @@ function handleGoogleLogin_(body) {
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const userSheet = ss.getSheetByName(SHEET_NAMES.USERS);
+    const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
     const now = Date.now();
 
     let userRow = findRowByColumn_(userSheet, 5, googleSub);
@@ -374,50 +475,119 @@ function handleGoogleLogin_(body) {
       userSheet.getRange(userRow.rowIndex, 8).setValue('TRUE');
       userSheet.getRange(userRow.rowIndex, 11).setValue(now);
 
-      userObj = {
-        userId: String(userRow.values[0]),
-        email: String(userRow.values[1]),
-        nickname: String(userRow.values[2]) || googleName,
-        authProvider: nextProvider
-      };
-      bookmarks = safeParseJson_(userRow.values[8], []);
+      const updatedVals = userRow.values.slice();
+      updatedVals[3] = nextProvider;
+      updatedVals[4] = googleSub;
+      if (!updatedVals[2]) updatedVals[2] = googleName;
+      // 依規則 4.1=B：若舊紀錄尚未設 siteEmailVerified，Google-only 為 FALSE，曾透過 Email OTP 註冊的維持 TRUE
+      if (!updatedVals[11]) {
+        const initSiteVer = existingProvider === 'email' || existingProvider === 'both' ? 'TRUE' : 'FALSE';
+        updatedVals[11] = initSiteVer;
+        userSheet.getRange(userRow.rowIndex, 12).setValue(initSiteVer);
+      }
+
+      userObj = rowToUserObj_(updatedVals);
+      bookmarks = safeParseJson_(updatedVals[8], []);
     } else {
       const userId = 'g_' + googleSub.slice(0, 20);
+      // 依規則 4.1=B：Google 帳號初次登入，站內驗證狀態預設 FALSE，可到個人主頁驗證信箱
       userSheet.appendRow([
-        userId, email, googleName, 'google', googleSub, '', '', 'TRUE', '[]', now, now
+        userId, email, googleName, 'google', googleSub, '', '', 'TRUE', '[]', now, now,
+        'FALSE', 'user', JSON.stringify(DEFAULT_PERMISSIONS)
       ]);
       userObj = {
         userId,
         email,
         nickname: googleName,
-        authProvider: 'google'
+        authProvider: 'google',
+        siteEmailVerified: false,
+        role: 'user',
+        permissions: Object.assign({}, DEFAULT_PERMISSIONS)
       };
     }
 
-    const progress = loadUserProgressMap_(ss.getSheetByName(SHEET_NAMES.PROGRESS), userObj.userId);
+    const progress = loadUserProgressMap_(getSheetSafe_(ss, SHEET_NAMES.PROGRESS), userObj.userId);
+    const statsRow = getUserStatsEntry_(ss, userObj.userId);
+    userObj.stats = summarizeUserStats_(statsRow);
     const token = issueToken_(userObj);
 
     return { ok: true, token, user: userObj, progress, bookmarks };
   });
 }
 
-// ================= 2. 刷題進度與書籤同步 =================
+// ================= 2. 個人主頁：修改暱稱 ＆ 站內驗證信箱 =================
+
+function handleUpdateProfile_(body) {
+  const session = verifyToken_(body.token);
+  if (session.role === 'owner') throw new Error('請使用會員帳號修改個人暱稱');
+  const nickname = sanitizeNickname_(body.nickname, session.email);
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
+    const userRow = findRowByColumn_(userSheet, 1, session.uid);
+    if (!userRow) throw new Error('帳號不存在');
+    userSheet.getRange(userRow.rowIndex, 3).setValue(nickname);
+
+    const updated = userRow.values.slice();
+    updated[2] = nickname;
+    const userObj = rowToUserObj_(updated);
+    const statsRow = getUserStatsEntry_(ss, userObj.userId);
+    userObj.stats = summarizeUserStats_(statsRow);
+    const nextToken = issueToken_(userObj);
+    return { ok: true, token: nextToken, user: userObj };
+  });
+}
+
+function handleVerifyProfileEmail_(body) {
+  const session = verifyToken_(body.token);
+  if (session.role === 'owner') throw new Error('請先登入會員帳號');
+  const email = normalizeEmail_(body.email || session.email);
+  const otp = String(body.otp || '').trim();
+  if (!isValidEmail_(email)) throw new Error('請輸入有效的 Email');
+  if (!/^\d{6}$/.test(otp)) throw new Error('請輸入 6 位數字驗證碼');
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
+    const userRow = findRowByColumn_(userSheet, 1, session.uid);
+    if (!userRow) throw new Error('帳號不存在');
+
+    const conflict = findRowByColumn_(userSheet, 2, email);
+    if (conflict && String(conflict.values[0]) !== session.uid) {
+      throw new Error('此信箱已被其他帳號綁定');
+    }
+
+    verifyAndConsumeOtp_(getSheetSafe_(ss, SHEET_NAMES.OTPS), email, 'verifyEmail', otp);
+
+    userSheet.getRange(userRow.rowIndex, 2).setValue(email);
+    userSheet.getRange(userRow.rowIndex, 12).setValue('TRUE');
+
+    const updated = userRow.values.slice();
+    updated[1] = email;
+    updated[11] = 'TRUE';
+    const userObj = rowToUserObj_(updated);
+    const statsRow = getUserStatsEntry_(ss, userObj.userId);
+    userObj.stats = summarizeUserStats_(statsRow);
+    const nextToken = issueToken_(userObj);
+    return { ok: true, token: nextToken, user: userObj };
+  });
+}
+
+// ================= 3. 刷題進度、防刷分作答事件、時數與書籤同步 =================
 
 function handleGetProgress_(body) {
   const session = verifyToken_(body.token);
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const userSheet = ss.getSheetByName(SHEET_NAMES.USERS);
+  const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
   const userRow = findRowByColumn_(userSheet, 1, session.uid);
   if (!userRow) throw new Error('帳號不存在或已被移除，請重新登入');
 
-  const userObj = {
-    userId: String(userRow.values[0]),
-    email: String(userRow.values[1]),
-    nickname: String(userRow.values[2]),
-    authProvider: String(userRow.values[3] || 'email')
-  };
+  const userObj = rowToUserObj_(userRow.values);
+  const statsRow = getUserStatsEntry_(ss, userObj.userId);
+  userObj.stats = summarizeUserStats_(statsRow);
   const bookmarks = safeParseJson_(userRow.values[8], []);
-  const progress = loadUserProgressMap_(ss.getSheetByName(SHEET_NAMES.PROGRESS), userObj.userId);
+  const progress = loadUserProgressMap_(getSheetSafe_(ss, SHEET_NAMES.PROGRESS), userObj.userId);
   return { ok: true, user: userObj, progress, bookmarks };
 }
 
@@ -428,7 +598,7 @@ function handleSyncProgress_(body) {
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const progSheet = ss.getSheetByName(SHEET_NAMES.PROGRESS);
+    const progSheet = getSheetSafe_(ss, SHEET_NAMES.PROGRESS);
     const saved = {};
     const now = Date.now();
 
@@ -465,7 +635,6 @@ function handleSyncProgress_(body) {
           lastVisitedAt = Math.max(prevVisited, lastVisitedAt);
           if (!lastScope) lastScope = prevScope;
         } else if (clientUpdatedAt < prevUpdated) {
-          // 雲端版本比這台裝置還新，保留雲端資料不倒退覆蓋
           saved[quizId] = {
             wrongIds: prevWrong,
             doneIds: prevDone,
@@ -513,6 +682,102 @@ function handleSyncProgress_(body) {
   });
 }
 
+/**
+ * 記錄有效作答事件（防重複刷同題/錯題本重作洗分）與有效停留時間（已過濾 >3 分鐘閒置）
+ */
+function handleSyncActivity_(body) {
+  const session = verifyToken_(body.token);
+  const events = Array.isArray(body.events) ? body.events.slice(0, 120) : [];
+  const timeSlices = Array.isArray(body.timeSlices) ? body.timeSlices.slice(0, 60) : [];
+  if (events.length === 0 && timeSlices.length === 0) return { ok: true };
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const statsSheet = getSheetSafe_(ss, SHEET_NAMES.STATS);
+    const existing = findRowByColumn_(statsSheet, 1, session.uid);
+
+    const scoredMap = existing ? safeParseJson_(existing.values[1], {}) : {};
+    const timeBuckets = existing ? safeParseJson_(existing.values[2], []) : [];
+    const dismissedNotices = existing ? safeParseJson_(existing.values[3], []) : [];
+    let activeSeconds = existing ? (Number(existing.values[4]) || 0) : 0;
+    let totalAnswered = existing ? (Number(existing.values[5]) || 0) : 0;
+    let totalCorrect = existing ? (Number(existing.values[6]) || 0) : 0;
+    let totalWrong = existing ? (Number(existing.values[7]) || 0) : 0;
+    const now = Date.now();
+
+    events.forEach(ev => {
+      if (!ev || !ev.quizId) return;
+      const quizId = String(ev.quizId).trim().slice(0, 48);
+      const qid = String(ev.qid || '').trim().slice(0, 32);
+      const isOk = ev.isCorrect ? 1 : 0;
+      const ts = Math.max(0, Number(ev.ts) || now);
+      const scope = String(ev.scope || 'all');
+
+      totalAnswered++;
+      if (isOk) totalCorrect++;
+      else totalWrong++;
+
+      // 規則 3.1：錯題本重作再寫、重複一直刷同一題／同幾題不予加分
+      if (!qid || scope === 'wrong') return;
+      if (!scoredMap[quizId] || typeof scoredMap[quizId] !== 'object') scoredMap[quizId] = {};
+      if (scoredMap[quizId][qid] === undefined) {
+        scoredMap[quizId][qid] = [ts, isOk];
+      }
+    });
+
+    timeSlices.forEach(sl => {
+      if (!sl) return;
+      const sec = Math.max(0, Math.min(180, Math.round(Number(sl.sec) || 0)));
+      if (sec <= 0) return;
+      const quizId = String(sl.quizId || 'portal').trim().slice(0, 48);
+      const ts = Math.max(0, Number(sl.ts) || now);
+      // 5 分鐘為一桶，兼具精準時段切分與控制試算表儲存長度
+      const bucketTs = Math.floor(ts / 300000) * 300000;
+      activeSeconds += sec;
+
+      let hit = null;
+      for (let i = timeBuckets.length - 1; i >= 0; i--) {
+        if (timeBuckets[i].t === bucketTs && timeBuckets[i].q === quizId) {
+          hit = timeBuckets[i];
+          break;
+        }
+      }
+      if (hit) {
+        hit.s = Math.min(300, (Number(hit.s) || 0) + sec);
+      } else {
+        timeBuckets.push({ t: bucketTs, q: quizId, s: sec });
+      }
+    });
+
+    // 若時間桶過多僅保留近 60 天細項（總 activeSeconds 永遠保留）
+    if (timeBuckets.length > 1500) {
+      timeBuckets.splice(0, timeBuckets.length - 1500);
+    }
+
+    const rowData = [
+      session.uid,
+      JSON.stringify(scoredMap),
+      JSON.stringify(timeBuckets),
+      JSON.stringify(dismissedNotices),
+      activeSeconds,
+      totalAnswered,
+      totalCorrect,
+      totalWrong,
+      now
+    ];
+    if (existing) {
+      statsSheet.getRange(existing.rowIndex, 1, 1, rowData.length).setValues([rowData]);
+    } else {
+      statsSheet.appendRow(rowData);
+    }
+
+    return {
+      ok: true,
+      stats: summarizeUserStats_(rowData)
+    };
+  });
+}
+
 function handleSyncBookmarks_(body) {
   const session = verifyToken_(body.token);
   const bookmarks = Array.isArray(body.bookmarks)
@@ -521,7 +786,7 @@ function handleSyncBookmarks_(body) {
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const userSheet = ss.getSheetByName(SHEET_NAMES.USERS);
+    const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
     const userRow = findRowByColumn_(userSheet, 1, session.uid);
     if (!userRow) throw new Error('帳號不存在');
     userSheet.getRange(userRow.rowIndex, 9).setValue(JSON.stringify(bookmarks));
@@ -536,7 +801,7 @@ function handleLogPractice_(body) {
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const logSheet = ss.getSheetByName(SHEET_NAMES.LOGS);
+    const logSheet = getSheetSafe_(ss, SHEET_NAMES.LOGS);
     logSheet.appendRow([
       Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss'),
       session.uid,
@@ -550,7 +815,923 @@ function handleLogPractice_(body) {
   });
 }
 
-// ================= 3. 工具與安全驗證函式 =================
+// ================= 4. 網站計數器、公開排行榜與站內彈窗 =================
+
+function incrementPageCounter_(ss, rawPageId) {
+  const pageId = String(rawPageId || 'create-by-hyj').trim().slice(0, 48) || 'create-by-hyj';
+  return withLock_(() => {
+    const sheet = getSheetSafe_(ss, SHEET_NAMES.COUNTERS);
+    const now = Date.now();
+    const data = sheet.getDataRange().getValues();
+    let totalRowIdx = -1;
+    let totalCount = 0;
+    let pageRowIdx = -1;
+    let pageCount = 0;
+
+    for (let i = 1; i < data.length; i++) {
+      const pid = String(data[i][0] || '');
+      if (pid === '_total') {
+        totalRowIdx = i + 1;
+        totalCount = Number(data[i][1]) || 0;
+      } else if (pid === pageId) {
+        pageRowIdx = i + 1;
+        pageCount = Number(data[i][1]) || 0;
+      }
+    }
+
+    totalCount++;
+    pageCount++;
+    if (totalRowIdx > 0) sheet.getRange(totalRowIdx, 2, 1, 2).setValues([[totalCount, now]]);
+    else sheet.appendRow(['_total', totalCount, now]);
+
+    if (pageRowIdx > 0) sheet.getRange(pageRowIdx, 2, 1, 2).setValues([[pageCount, now]]);
+    else sheet.appendRow([pageId, pageCount, now]);
+
+    return { totalViews: totalCount, pageViews: pageCount };
+  });
+}
+
+function handleHitCounter_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const res = incrementPageCounter_(ss, body.pageId);
+  return { ok: true, totalViews: res.totalViews, pageViews: res.pageViews };
+}
+
+function handleGetPlatformState_(body) {
+  let session = null;
+  if (body.token) {
+    try {
+      session = verifyToken_(body.token);
+    } catch (e) {}
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let totalViews = 0;
+  let pageViews = 0;
+  if (body.hitPageId) {
+    const cRes = incrementPageCounter_(ss, body.hitPageId);
+    totalViews = cRes.totalViews;
+    pageViews = cRes.pageViews;
+  } else {
+    const counterSheet = getSheetSafe_(ss, SHEET_NAMES.COUNTERS);
+    const totalRow = findRowByColumn_(counterSheet, 1, '_total');
+    totalViews = totalRow ? (Number(totalRow.values[1]) || 0) : 0;
+  }
+
+  let currentUserObj = null;
+  let progress = null;
+  let bookmarks = null;
+  let dismissedSet = new Set();
+  if (session && session.uid && session.role !== 'owner') {
+    const userRow = findRowByColumn_(getSheetSafe_(ss, SHEET_NAMES.USERS), 1, session.uid);
+    if (userRow) {
+      currentUserObj = rowToUserObj_(userRow.values);
+      const statsRow = getUserStatsEntry_(ss, session.uid);
+      currentUserObj.stats = summarizeUserStats_(statsRow);
+      const disArr = safeParseJson_(statsRow[3], []);
+      disArr.forEach(id => dismissedSet.add(String(id)));
+      if (body.includeProgress) {
+        bookmarks = safeParseJson_(userRow.values[8], []);
+        progress = loadUserProgressMap_(getSheetSafe_(ss, SHEET_NAMES.PROGRESS), session.uid);
+      }
+    }
+  }
+
+  const notices = computePendingNotices_(ss, session && session.role !== 'owner' ? session.uid : '', dismissedSet);
+  const leaderboards = computePublicLeaderboards_(ss, session && session.role !== 'owner' ? session.uid : '');
+
+  const out = {
+    ok: true,
+    totalViews,
+    pageViews,
+    user: currentUserObj,
+    notices,
+    leaderboards
+  };
+  if (progress !== null) out.progress = progress;
+  if (bookmarks !== null) out.bookmarks = bookmarks;
+  return out;
+}
+
+function computePendingNotices_(ss, uid, dismissedSet) {
+  const sheet = getSheetSafe_(ss, SHEET_NAMES.NOTICES);
+  const rows = sheet.getDataRange().getValues();
+  const out = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const active = String(r[5]).toUpperCase() === 'TRUE';
+    if (!active) continue;
+    const noticeId = String(r[0]);
+    if (uid && dismissedSet.has(noticeId)) continue;
+
+    const targetType = String(r[1] || 'all');
+    const targetIds = safeParseJson_(r[2], []);
+    let matched = false;
+    if (targetType === 'all') matched = true;
+    else if (targetType === 'guest' && !uid) matched = true;
+    else if (targetType === 'registered' && Boolean(uid)) matched = true;
+    else if (targetType === 'specific' && uid && targetIds.indexOf(uid) !== -1) matched = true;
+
+    if (matched) {
+      out.push({
+        noticeId,
+        targetType,
+        title: String(r[3] || '系統通知'),
+        message: String(r[4] || ''),
+        createdAt: Number(r[6]) || 0
+      });
+    }
+  }
+  return out;
+}
+
+function handleDismissNotice_(body) {
+  const noticeId = String(body.noticeId || '').trim();
+  if (!noticeId) throw new Error('缺少 noticeId');
+  const session = verifyToken_(body.token);
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const statsSheet = getSheetSafe_(ss, SHEET_NAMES.STATS);
+    const existing = findRowByColumn_(statsSheet, 1, session.uid);
+    let dismissed = existing ? safeParseJson_(existing.values[3], []) : [];
+    if (dismissed.indexOf(noticeId) === -1) dismissed.push(noticeId);
+    const now = Date.now();
+    if (existing) {
+      statsSheet.getRange(existing.rowIndex, 4).setValue(JSON.stringify(dismissed));
+    } else {
+      statsSheet.appendRow([session.uid, '{}', '[]', JSON.stringify(dismissed), 0, 0, 0, 0, now]);
+    }
+
+    const noticeSheet = getSheetSafe_(ss, SHEET_NAMES.NOTICES);
+    const nRow = findRowByColumn_(noticeSheet, 1, noticeId);
+    if (nRow) {
+      const readers = safeParseJson_(nRow.values[8], []);
+      if (readers.indexOf(session.uid) === -1) {
+        readers.push(session.uid);
+        noticeSheet.getRange(nRow.rowIndex, 9).setValue(JSON.stringify(readers));
+      }
+    }
+    return { ok: true };
+  });
+}
+
+// ================= 5. 排行榜計算引擎（Top 3 + 距離前一名差幾分 + 支援 +, × 與防洗分） =================
+
+function computePublicLeaderboards_(ss, currentUid, includeAllRowsForAdmin) {
+  const lbSheet = getSheetSafe_(ss, SHEET_NAMES.LEADERBOARDS);
+  const lbRows = lbSheet.getDataRange().getValues();
+  if (lbRows.length <= 1) return [];
+
+  const usersData = getSheetSafe_(ss, SHEET_NAMES.USERS).getDataRange().getValues();
+  const statsData = getSheetSafe_(ss, SHEET_NAMES.STATS).getDataRange().getValues();
+  const statsByUid = {};
+  for (let i = 1; i < statsData.length; i++) {
+    statsByUid[String(statsData[i][0])] = statsData[i];
+  }
+
+  const userProfiles = [];
+  for (let i = 1; i < usersData.length; i++) {
+    const u = rowToUserObj_(usersData[i]);
+    const st = statsByUid[u.userId];
+    userProfiles.push({
+      userId: u.userId,
+      nickname: u.nickname || '同學',
+      role: u.role,
+      scoredMap: st ? safeParseJson_(st[1], {}) : {},
+      timeBuckets: st ? safeParseJson_(st[2], []) : []
+    });
+  }
+
+  const now = Date.now();
+  const results = [];
+
+  for (let i = 1; i < lbRows.length; i++) {
+    const row = lbRows[i];
+    const cfg = rowToLeaderboardObj_(row);
+    if (!includeAllRowsForAdmin && !cfg.enabled) continue;
+
+    // 開始前暫不開放或標記狀態；已結束仍可查看最終名次
+    const statusText = cfg.startAt && now < cfg.startAt
+      ? '尚未開始'
+      : (cfg.endAt && now > cfg.endAt ? '已結算' : '進行中');
+
+    const ranked = scoreLeaderboardEntries_(cfg, userProfiles);
+    const top3 = ranked.slice(0, 3).map((item, idx) => ({
+      rank: idx + 1,
+      nickname: item.nickname,
+      score: item.score,
+      right: item.right,
+      wrong: item.wrong,
+      answered: item.answered,
+      accuracy: item.accuracy,
+      minutes: item.minutes
+    }));
+
+    let myRank = null;
+    if (currentUid) {
+      const idx = ranked.findIndex(x => x.userId === currentUid);
+      if (idx !== -1) {
+        const me = ranked[idx];
+        const prev = idx > 0 ? ranked[idx - 1] : null;
+        myRank = {
+          rank: idx + 1,
+          totalParticipants: ranked.length,
+          score: me.score,
+          prevScore: prev ? prev.score : me.score,
+          diffToPrev: prev ? Math.max(0, round2_(prev.score - me.score)) : 0,
+          right: me.right,
+          wrong: me.wrong,
+          answered: me.answered,
+          accuracy: me.accuracy,
+          minutes: me.minutes
+        };
+      }
+    }
+
+    const entryOut = {
+      id: cfg.id,
+      name: cfg.name,
+      enabled: cfg.enabled,
+      statusText,
+      startAt: cfg.startAt,
+      endAt: cfg.endAt,
+      scopes: cfg.scopes,
+      metricMode: cfg.metricMode,
+      formula: cfg.formula,
+      minAnswered: cfg.minAnswered,
+      includeAdmins: cfg.includeAdmins,
+      unitLabel: getMetricUnitLabel_(cfg),
+      totalParticipants: ranked.length,
+      top3,
+      myRank
+    };
+    if (includeAllRowsForAdmin) {
+      entryOut.fullRanking = ranked.map((x, idx) => Object.assign({ rank: idx + 1 }, x));
+    }
+    results.push(entryOut);
+  }
+  return results;
+}
+
+function scoreLeaderboardEntries_(cfg, userProfiles) {
+  const startAt = Number(cfg.startAt) || 0;
+  const endAt = Number(cfg.endAt) || 0;
+  const scopeSet = cfg.scopes && cfg.scopes.length > 0 && cfg.scopes.indexOf('all') === -1
+    ? new Set(cfg.scopes)
+    : null;
+  const minAnswered = Math.max(0, Number(cfg.minAnswered) || 0);
+  const entries = [];
+
+  userProfiles.forEach(u => {
+    if (!cfg.includeAdmins && u.role === 'admin') return;
+
+    let right = 0;
+    let wrong = 0;
+    let lastTs = 0;
+
+    Object.keys(u.scoredMap || {}).forEach(quizId => {
+      if (scopeSet && !scopeSet.has(quizId)) return;
+      const qMap = u.scoredMap[quizId] || {};
+      Object.keys(qMap).forEach(qid => {
+        const pair = qMap[qid];
+        const ts = Number(pair[0]) || 0;
+        const ok = Number(pair[1]) ? 1 : 0;
+        if (startAt && ts < startAt) return;
+        if (endAt && ts > endAt) return;
+        if (ok) right++;
+        else wrong++;
+        if (ts > lastTs) lastTs = ts;
+      });
+    });
+
+    let activeSec = 0;
+    (u.timeBuckets || []).forEach(b => {
+      if (scopeSet && !scopeSet.has(b.q)) return;
+      const t = Number(b.t) || 0;
+      if (startAt && t + 300000 < startAt) return;
+      if (endAt && t > endAt) return;
+      activeSec += Number(b.s) || 0;
+      if (t > lastTs) lastTs = t;
+    });
+
+    const answered = right + wrong;
+    const minutes = round2_(activeSec / 60);
+    const accuracy = answered > 0 ? round2_((right / answered) * 100) : 0;
+
+    if (answered === 0 && minutes === 0) return;
+    if (minAnswered > 0 && answered < minAnswered) return;
+
+    let score = 0;
+    if (cfg.metricMode === 'time') score = minutes;
+    else if (cfg.metricMode === 'answered') score = answered;
+    else if (cfg.metricMode === 'accuracy') score = accuracy;
+    else if (cfg.metricMode === 'right') score = right;
+    else {
+      score = evalLeaderboardFormula_(cfg.formula, { right, wrong, answered, accuracy, minutes });
+    }
+    score = round2_(score);
+
+    entries.push({
+      userId: u.userId,
+      nickname: u.nickname,
+      score,
+      right,
+      wrong,
+      answered,
+      accuracy,
+      minutes,
+      lastTs
+    });
+  });
+
+  entries.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.answered !== a.answered) return b.answered - a.answered;
+    return a.lastTs - b.lastTs;
+  });
+  return entries;
+}
+
+function getMetricUnitLabel_(cfg) {
+  if (cfg.metricMode === 'time') return '分鐘';
+  if (cfg.metricMode === 'answered') return '題';
+  if (cfg.metricMode === 'accuracy') return '%';
+  if (cfg.metricMode === 'right') return '題';
+  return '分';
+}
+
+/**
+ * 安全加權運算式解析器（支援 +, -, *, ×, /, (), 變數 right, wrong, answered, accuracy, minutes）
+ * 嚴格不使用 eval()
+ */
+function evalLeaderboardFormula_(formulaCfg, vars) {
+  const f = formulaCfg || {};
+  const exprStr = typeof f === 'object' && f.expression ? String(f.expression).trim() : '';
+  if (exprStr) {
+    return parseAndEvalExpr_(exprStr, vars);
+  }
+  const rw = Number(f.rightWeight !== undefined ? f.rightWeight : 1) || 0;
+  const ww = Number(f.wrongWeight !== undefined ? f.wrongWeight : 0) || 0;
+  const mw = Number(f.minuteWeight !== undefined ? f.minuteWeight : 0) || 0;
+  const aw = Number(f.accuracyMult !== undefined ? f.accuracyMult : 0) || 0;
+  let base = vars.right * rw + vars.wrong * ww + vars.minutes * mw;
+  if (aw > 0) base = base * ((vars.accuracy / 100) * aw);
+  return base;
+}
+
+function parseAndEvalExpr_(raw, vars) {
+  const cleaned = String(raw || '').replace(/×/g, '*').replace(/÷/g, '/').trim();
+  if (!cleaned || cleaned.length > 160) return 0;
+  const tokens = cleaned.match(/[a-zA-Z_]+|\d+(?:\.\d+)?|[()+\-*/]/g);
+  if (!tokens) return 0;
+  let pos = 0;
+
+  function peek() { return tokens[pos]; }
+  function consume() { return tokens[pos++]; }
+
+  function parsePrimary() {
+    const tk = peek();
+    if (tk === '(') {
+      consume();
+      const v = parseAddSub();
+      if (peek() === ')') consume();
+      return v;
+    }
+    if (tk === '-') {
+      consume();
+      return -parsePrimary();
+    }
+    if (tk === '+') {
+      consume();
+      return parsePrimary();
+    }
+    consume();
+    if (/^\d/.test(tk)) return Number(tk) || 0;
+    const key = String(tk || '').toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(vars, key)) return Number(vars[key]) || 0;
+    return 0;
+  }
+
+  function parseMulDiv() {
+    let val = parsePrimary();
+    while (peek() === '*' || peek() === '/') {
+      const op = consume();
+      const rhs = parsePrimary();
+      if (op === '*') val = val * rhs;
+      else val = rhs === 0 ? 0 : val / rhs;
+    }
+    return val;
+  }
+
+  function parseAddSub() {
+    let val = parseMulDiv();
+    while (peek() === '+' || peek() === '-') {
+      const op = consume();
+      const rhs = parseMulDiv();
+      val = op === '+' ? val + rhs : val - rhs;
+    }
+    return val;
+  }
+
+  const res = parseAddSub();
+  return Number.isFinite(res) ? res : 0;
+}
+
+// ================= 6. 管理員認證（老闆 Token 驗證 & 協管員分權） =================
+
+function handleOwnerExchangeToken_(body) {
+  const ghToken = String(body.githubToken || '').trim();
+  if (!ghToken) throw new Error('缺少 GitHub Token');
+
+  const verifyRes = UrlFetchApp.fetch(`https://api.github.com/repos/${GITHUB_OWNER_REPO}`, {
+    method: 'get',
+    headers: { 'Authorization': `Bearer ${ghToken}`, 'User-Agent': 'HYJ-Admin-Sync' },
+    muteHttpExceptions: true
+  });
+  if (verifyRes.getResponseCode() !== 200) {
+    throw new Error('GitHub Token 驗證失敗');
+  }
+  const repoInfo = JSON.parse(verifyRes.getContentText());
+  if (!repoInfo || !repoInfo.permissions || !repoInfo.permissions.push) {
+    throw new Error('此 Token 無倉庫寫入權限');
+  }
+
+  const pepper = getOrCreateSecret_('SERVER_PEPPER');
+  const tokenHash = hmacHex_(ghToken, pepper);
+  PropertiesService.getScriptProperties().setProperty('OWNER_TOKEN_HASH', tokenHash);
+  MEMO_PROPS_.OWNER_TOKEN_HASH = tokenHash;
+
+  const ownerPayload = {
+    userId: '_owner_',
+    email: 'owner@hyj-admin',
+    nickname: '總管理員',
+    role: 'owner'
+  };
+  const ownerJwt = issueToken_(ownerPayload);
+  return {
+    ok: true,
+    ownerJwt,
+    githubBridgeEnabled: Boolean(getPropCached_('COADMIN_GITHUB_TOKEN'))
+  };
+}
+
+function handleAdminSetGithubBridge_(body) {
+  verifyAdminPermission_(body.token, null, true); // strictly owner
+  const enable = Boolean(body.enable);
+  const props = PropertiesService.getScriptProperties();
+  if (enable) {
+    const ghToken = String(body.githubToken || '').trim();
+    if (!ghToken) throw new Error('請提供有效 Token');
+    props.setProperty('COADMIN_GITHUB_TOKEN', ghToken);
+    MEMO_PROPS_.COADMIN_GITHUB_TOKEN = ghToken;
+  } else {
+    props.deleteProperty('COADMIN_GITHUB_TOKEN');
+    MEMO_PROPS_.COADMIN_GITHUB_TOKEN = '';
+  }
+  return { ok: true, githubBridgeEnabled: enable };
+}
+
+function verifyAdminPermission_(token, requiredPerm, requireOwnerOnly) {
+  const sess = verifyToken_(token);
+  if (sess.role === 'owner') {
+    return { isOwner: true, uid: '_owner_', nickname: '總管理員', permissions: allPermissionsObj_() };
+  }
+  if (requireOwnerOnly) {
+    throw new Error('此操作僅限總管理員執行');
+  }
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const userRow = findRowByColumn_(getSheetSafe_(ss, SHEET_NAMES.USERS), 1, sess.uid);
+  if (!userRow) throw new Error('帳號不存在');
+  const u = rowToUserObj_(userRow.values);
+  if (u.role !== 'admin') throw new Error('目前帳號未具備管理員權限');
+  if (requiredPerm && !u.permissions[requiredPerm]) {
+    throw new Error('你的管理員權限未包含「' + requiredPerm + '」');
+  }
+  return { isOwner: false, uid: u.userId, nickname: u.nickname, permissions: u.permissions };
+}
+
+// ================= 7. 管理員 API：用戶調閱 / 權限升級 / 暱稱重製 / 彈窗 / 排行榜 / 公告代理 =================
+
+function handleAdminListUsers_(body) {
+  verifyAdminPermission_(body.token, 'viewUsers', false);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const usersData = getSheetSafe_(ss, SHEET_NAMES.USERS).getDataRange().getValues();
+  const progData = getSheetSafe_(ss, SHEET_NAMES.PROGRESS).getDataRange().getValues();
+  const statsData = getSheetSafe_(ss, SHEET_NAMES.STATS).getDataRange().getValues();
+  const logsData = getSheetSafe_(ss, SHEET_NAMES.LOGS).getDataRange().getValues();
+
+  const progByUid = {};
+  for (let i = 1; i < progData.length; i++) {
+    const r = progData[i];
+    const uid = String(r[1] || '');
+    if (!uid) continue;
+    if (!progByUid[uid]) progByUid[uid] = {};
+    progByUid[uid][String(r[2])] = {
+      wrongCount: safeParseJson_(r[3], []).length,
+      doneCount: safeParseJson_(r[4], []).length,
+      totalQuestions: Number(r[5]) || 0,
+      lastScope: String(r[7] || ''),
+      lastVisitedAt: Number(r[8]) || 0
+    };
+  }
+
+  const statsByUid = {};
+  for (let i = 1; i < statsData.length; i++) {
+    statsByUid[String(statsData[i][0])] = summarizeUserStats_(statsData[i]);
+  }
+
+  const logsByUid = {};
+  for (let i = logsData.length - 1; i >= 1; i--) {
+    const r = logsData[i];
+    const uid = String(r[1] || '');
+    if (!uid) continue;
+    if (!logsByUid[uid]) logsByUid[uid] = [];
+    if (logsByUid[uid].length < 15) {
+      logsByUid[uid].push({
+        time: String(r[0] || ''),
+        quizId: String(r[2] || ''),
+        mode: String(r[3] || ''),
+        scope: String(r[4] || ''),
+        correct: Number(r[5]) || 0,
+        wrong: Number(r[6]) || 0
+      });
+    }
+  }
+
+  const users = [];
+  for (let i = 1; i < usersData.length; i++) {
+    const u = rowToUserObj_(usersData[i]);
+    users.push({
+      userId: u.userId,
+      email: u.email,
+      nickname: u.nickname,
+      authProvider: u.authProvider,
+      verified: String(usersData[i][7]).toUpperCase() === 'TRUE',
+      siteEmailVerified: u.siteEmailVerified,
+      role: u.role,
+      permissions: u.permissions,
+      createdAt: Number(usersData[i][9]) || 0,
+      lastLoginAt: Number(usersData[i][10]) || 0,
+      stats: statsByUid[u.userId] || { activeSeconds: 0, totalAnswered: 0, totalCorrect: 0, totalWrong: 0, uniqueSolved: 0 },
+      quizzes: progByUid[u.userId] || {},
+      recentLogs: logsByUid[u.userId] || []
+    });
+  }
+  return { ok: true, users };
+}
+
+function handleAdminUpdateUser_(body) {
+  const actor = verifyAdminPermission_(body.token, null, false);
+  const targetUid = String(body.targetUserId || '').trim();
+  if (!targetUid) throw new Error('缺少 targetUserId');
+
+  const wantsRoleOrPerms = body.role !== undefined || body.permissions !== undefined;
+  const wantsNickname = body.nickname !== undefined || Boolean(body.resetNickname);
+  if (wantsRoleOrPerms && !actor.isOwner) {
+    throw new Error('只有總管理員可以升級帳號或修改管理權限');
+  }
+  if (wantsNickname && !actor.isOwner && !actor.permissions.editUsers) {
+    throw new Error('未具備編輯與重製用戶暱稱的權限');
+  }
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
+    const userRow = findRowByColumn_(userSheet, 1, targetUid);
+    if (!userRow) throw new Error('找不到該使用者帳號');
+
+    let finalNickname = String(userRow.values[2] || '');
+    if (body.resetNickname) {
+      finalNickname = '暱稱已重製';
+      userSheet.getRange(userRow.rowIndex, 3).setValue(finalNickname);
+    } else if (body.nickname !== undefined) {
+      finalNickname = sanitizeNickname_(body.nickname, userRow.values[1]);
+      userSheet.getRange(userRow.rowIndex, 3).setValue(finalNickname);
+    }
+
+    if (body.role !== undefined) {
+      const nextRole = body.role === 'admin' ? 'admin' : 'user';
+      userSheet.getRange(userRow.rowIndex, 13).setValue(nextRole);
+    }
+    if (body.permissions !== undefined && typeof body.permissions === 'object') {
+      const cleanPerms = normalizePermissions_(body.permissions);
+      userSheet.getRange(userRow.rowIndex, 14).setValue(JSON.stringify(cleanPerms));
+    }
+
+    if (body.sendNotice) {
+      const noticeTitle = String(body.noticeTitle || '帳號異動通知').trim().slice(0, 80);
+      const defaultMsg = body.resetNickname
+        ? '你的帳號暱稱已被管理員重設為「暱稱已重製」，可前往個人主頁重新設定合適暱稱。'
+        : `管理員已更新你的帳號資訊（目前暱稱：${finalNickname}）。`;
+      const noticeMsg = String(body.noticeMessage || defaultMsg).trim().slice(0, 600);
+      insertNoticeRow_(ss, 'specific', [targetUid], noticeTitle, noticeMsg, actor.nickname);
+    }
+
+    const refreshed = findRowByColumn_(userSheet, 1, targetUid);
+    return { ok: true, user: rowToUserObj_(refreshed.values) };
+  });
+}
+
+function handleAdminCreateNotice_(body) {
+  const actor = verifyAdminPermission_(body.token, 'manageNotices', false);
+  const targetType = ['specific', 'guest', 'registered', 'all'].includes(body.targetType)
+    ? body.targetType
+    : 'all';
+  const targetUserIds = Array.isArray(body.targetUserIds) ? body.targetUserIds.map(String) : [];
+  if (targetType === 'specific' && targetUserIds.length === 0) {
+    throw new Error('選擇「指定用戶」時至少須勾選一位使用者');
+  }
+  const title = String(body.title || '系統公告通知').trim().slice(0, 80);
+  const message = String(body.message || '').trim().slice(0, 1000);
+  if (!message) throw new Error('通知內容不得為空');
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const row = insertNoticeRow_(ss, targetType, targetUserIds, title, message, actor.nickname);
+    return { ok: true, notice: rowToNoticeObj_(row) };
+  });
+}
+
+function insertNoticeRow_(ss, targetType, targetUserIds, title, message, createdBy) {
+  const sheet = getSheetSafe_(ss, SHEET_NAMES.NOTICES);
+  const row = [
+    'n_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+    targetType,
+    JSON.stringify(targetUserIds || []),
+    title,
+    message,
+    'TRUE',
+    Date.now(),
+    createdBy || '管理員',
+    '[]'
+  ];
+  sheet.appendRow(row);
+  return row;
+}
+
+function handleAdminListNotices_(body) {
+  verifyAdminPermission_(body.token, 'manageNotices', false);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const rows = getSheetSafe_(ss, SHEET_NAMES.NOTICES).getDataRange().getValues();
+  const notices = [];
+  for (let i = rows.length - 1; i >= 1; i--) {
+    notices.push(rowToNoticeObj_(rows[i]));
+  }
+  return { ok: true, notices };
+}
+
+function handleAdminDeleteNotice_(body) {
+  verifyAdminPermission_(body.token, 'manageNotices', false);
+  const noticeId = String(body.noticeId || '').trim();
+  if (!noticeId) throw new Error('缺少 noticeId');
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = getSheetSafe_(ss, SHEET_NAMES.NOTICES);
+    const row = findRowByColumn_(sheet, 1, noticeId);
+    if (row) {
+      if (body.hardDelete) sheet.deleteRow(row.rowIndex);
+      else sheet.getRange(row.rowIndex, 6).setValue('FALSE');
+    }
+    return { ok: true };
+  });
+}
+
+function handleAdminListLeaderboards_(body) {
+  verifyAdminPermission_(body.token, 'manageLeaderboards', false);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const leaderboards = computePublicLeaderboards_(ss, '', true);
+  return { ok: true, leaderboards };
+}
+
+function handleAdminSaveLeaderboard_(body) {
+  verifyAdminPermission_(body.token, 'manageLeaderboards', false);
+  const cfg = body.leaderboard || {};
+  const id = String(cfg.id || '').trim() || ('lb_' + Date.now());
+  const name = String(cfg.name || '未命名排行榜').trim().slice(0, 60);
+  const enabled = cfg.enabled !== false ? 'TRUE' : 'FALSE';
+  const startAt = Math.max(0, Number(cfg.startAt) || 0);
+  const endAt = Math.max(0, Number(cfg.endAt) || 0);
+  const scopes = Array.isArray(cfg.scopes) && cfg.scopes.length > 0 ? cfg.scopes.map(String) : ['all'];
+  const metricMode = ['time', 'answered', 'accuracy', 'right', 'weighted'].includes(cfg.metricMode)
+    ? cfg.metricMode
+    : 'weighted';
+  const formula = typeof cfg.formula === 'object' && cfg.formula ? cfg.formula : { rightWeight: 2, wrongWeight: 0, minuteWeight: 0 };
+  const minAnswered = Math.max(0, Number(cfg.minAnswered) || 0);
+  const includeAdmins = cfg.includeAdmins ? 'TRUE' : 'FALSE';
+  const now = Date.now();
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = getSheetSafe_(ss, SHEET_NAMES.LEADERBOARDS);
+    const existing = findRowByColumn_(sheet, 1, id);
+    const createdAt = existing ? (Number(existing.values[10]) || now) : now;
+    const rowData = [
+      id, name, enabled, startAt, endAt, JSON.stringify(scopes),
+      metricMode, JSON.stringify(formula), minAnswered, includeAdmins, createdAt, now
+    ];
+    if (existing) {
+      sheet.getRange(existing.rowIndex, 1, 1, rowData.length).setValues([rowData]);
+    } else {
+      sheet.appendRow(rowData);
+    }
+    return { ok: true, leaderboard: rowToLeaderboardObj_(rowData) };
+  });
+}
+
+function handleAdminDeleteLeaderboard_(body) {
+  verifyAdminPermission_(body.token, 'manageLeaderboards', false);
+  const id = String(body.id || '').trim();
+  if (!id) throw new Error('缺少 leaderboard id');
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = getSheetSafe_(ss, SHEET_NAMES.LEADERBOARDS);
+    const existing = findRowByColumn_(sheet, 1, id);
+    if (existing) sheet.deleteRow(existing.rowIndex);
+    return { ok: true };
+  });
+}
+
+function handleAdminGetCounterStats_(body) {
+  verifyAdminPermission_(body.token, 'viewCounter', false);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const data = getSheetSafe_(ss, SHEET_NAMES.COUNTERS).getDataRange().getValues();
+  let totalViews = 0;
+  const pages = [];
+  for (let i = 1; i < data.length; i++) {
+    const pageId = String(data[i][0] || '');
+    const count = Number(data[i][1]) || 0;
+    const updatedAt = Number(data[i][2]) || 0;
+    if (pageId === '_total') totalViews = count;
+    else if (pageId) pages.push({ pageId, count, updatedAt });
+  }
+  pages.sort((a, b) => b.count - a.count);
+  return { ok: true, totalViews, pages };
+}
+
+function handleAdminLoadDataJson_(body) {
+  const actor = verifyAdminPermission_(body.token, null, false);
+  if (!actor.isOwner && !actor.permissions.managePosts && !actor.permissions.manageSite) {
+    throw new Error('未具備公告或網站管理權限');
+  }
+  const ghToken = getPropCached_('COADMIN_GITHUB_TOKEN');
+  if (!ghToken) throw new Error('總管理員尚未開啟「協管員代發公告」橋接授權');
+
+  const res = UrlFetchApp.fetch(`https://api.github.com/repos/${GITHUB_OWNER_REPO}/contents/data.json?t=${Date.now()}`, {
+    method: 'get',
+    headers: { 'Authorization': `Bearer ${ghToken}`, 'User-Agent': 'HYJ-Admin-Sync' },
+    muteHttpExceptions: true
+  });
+  if (res.getResponseCode() !== 200) throw new Error('無法讀取遠端 data.json');
+  const meta = JSON.parse(res.getContentText());
+  const data = JSON.parse(Utilities.newBlob(Utilities.base64Decode(meta.content)).getDataAsString('UTF-8'));
+  // 絕不外洩總管理員的加密 Token 與金鑰
+  delete data.encryptedToken;
+  delete data.encryptedUpdatedAt;
+  return { ok: true, siteData: data };
+}
+
+function handleAdminCommitDataJson_(body) {
+  const actor = verifyAdminPermission_(body.token, null, false);
+  const mode = String(body.scope || 'posts');
+  if (!actor.isOwner) {
+    if (mode === 'posts' && !actor.permissions.managePosts) throw new Error('未具備發布/編輯公告權限');
+    if (mode === 'site' && !actor.permissions.manageSite) throw new Error('未具備修改網站設定與分類權限');
+  }
+  const ghToken = getPropCached_('COADMIN_GITHUB_TOKEN');
+  if (!ghToken) throw new Error('總管理員尚未啟用協管員代發權限');
+
+  return withLock_(() => {
+    const getRes = UrlFetchApp.fetch(`https://api.github.com/repos/${GITHUB_OWNER_REPO}/contents/data.json?t=${Date.now()}`, {
+      method: 'get',
+      headers: { 'Authorization': `Bearer ${ghToken}`, 'User-Agent': 'HYJ-Admin-Sync' },
+      muteHttpExceptions: true
+    });
+    if (getRes.getResponseCode() !== 200) throw new Error('讀取遠端 data.json 失敗');
+    const meta = JSON.parse(getRes.getContentText());
+    const latest = JSON.parse(Utilities.newBlob(Utilities.base64Decode(meta.content)).getDataAsString('UTF-8'));
+
+    const patch = body.patch || {};
+    if (mode === 'posts') {
+      if (!Array.isArray(patch.posts)) throw new Error('無效的文章資料');
+      latest.posts = patch.posts;
+    } else if (mode === 'site') {
+      if (patch.siteTitle !== undefined) latest.siteTitle = String(patch.siteTitle);
+      if (patch.siteSubtitle !== undefined) latest.siteSubtitle = String(patch.siteSubtitle);
+      if (patch.siteTheme !== undefined) latest.siteTheme = String(patch.siteTheme);
+      if (Array.isArray(patch.categories)) latest.categories = patch.categories;
+    }
+
+    const contentB64 = Utilities.base64Encode(Utilities.newBlob(JSON.stringify(latest, null, 2), 'application/json', 'data.json').getBytes());
+    const putRes = UrlFetchApp.fetch(`https://api.github.com/repos/${GITHUB_OWNER_REPO}/contents/data.json`, {
+      method: 'put',
+      headers: {
+        'Authorization': `Bearer ${ghToken}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'HYJ-Admin-Sync'
+      },
+      payload: JSON.stringify({
+        message: String(body.commitMessage || `Co-admin (${actor.nickname}) update ${mode}`),
+        content: contentB64,
+        sha: meta.sha
+      }),
+      muteHttpExceptions: true
+    });
+    if (putRes.getResponseCode() >= 300) throw new Error('寫入 GitHub 失敗：' + putRes.getContentText());
+    return { ok: true };
+  });
+}
+
+// ================= 8. 安全驗證、資料轉換與工具函式 =================
+
+function allPermissionsObj_() {
+  const out = {};
+  Object.keys(DEFAULT_PERMISSIONS).forEach(k => { out[k] = true; });
+  return out;
+}
+
+function normalizePermissions_(raw) {
+  const out = Object.assign({}, DEFAULT_PERMISSIONS);
+  if (!raw || typeof raw !== 'object') return out;
+  Object.keys(out).forEach(k => {
+    out[k] = Boolean(raw[k]);
+  });
+  return out;
+}
+
+function rowToUserObj_(row) {
+  const role = String(row[12] || 'user') === 'admin' ? 'admin' : 'user';
+  const perms = role === 'admin'
+    ? normalizePermissions_(safeParseJson_(row[13], DEFAULT_PERMISSIONS))
+    : Object.assign({}, DEFAULT_PERMISSIONS);
+  const provider = String(row[3] || 'email');
+  const siteVerifiedRaw = String(row[11] || '').toUpperCase();
+  const siteEmailVerified = siteVerifiedRaw
+    ? siteVerifiedRaw === 'TRUE'
+    : (provider === 'email' || provider === 'both');
+
+  return {
+    userId: String(row[0] || ''),
+    email: String(row[1] || ''),
+    nickname: String(row[2] || '') || String(row[1] || '').split('@')[0],
+    authProvider: provider,
+    siteEmailVerified,
+    role,
+    permissions: perms
+  };
+}
+
+function rowToLeaderboardObj_(row) {
+  return {
+    id: String(row[0] || ''),
+    name: String(row[1] || ''),
+    enabled: String(row[2]).toUpperCase() === 'TRUE',
+    startAt: Number(row[3]) || 0,
+    endAt: Number(row[4]) || 0,
+    scopes: safeParseJson_(row[5], ['all']),
+    metricMode: String(row[6] || 'weighted'),
+    formula: safeParseJson_(row[7], {}),
+    minAnswered: Number(row[8]) || 0,
+    includeAdmins: String(row[9]).toUpperCase() === 'TRUE',
+    createdAt: Number(row[10]) || 0,
+    updatedAt: Number(row[11]) || 0
+  };
+}
+
+function rowToNoticeObj_(row) {
+  return {
+    noticeId: String(row[0] || ''),
+    targetType: String(row[1] || 'all'),
+    targetUserIds: safeParseJson_(row[2], []),
+    title: String(row[3] || ''),
+    message: String(row[4] || ''),
+    active: String(row[5]).toUpperCase() === 'TRUE',
+    createdAt: Number(row[6]) || 0,
+    createdBy: String(row[7] || ''),
+    readUserIds: safeParseJson_(row[8], [])
+  };
+}
+
+function getUserStatsEntry_(ss, userId) {
+  const sheet = getSheetSafe_(ss, SHEET_NAMES.STATS);
+  const existing = findRowByColumn_(sheet, 1, userId);
+  return existing ? existing.values : [userId, '{}', '[]', '[]', 0, 0, 0, 0, 0];
+}
+
+function summarizeUserStats_(row) {
+  const scoredMap = safeParseJson_(row[1], {});
+  let uniqueSolved = 0;
+  Object.keys(scoredMap).forEach(qid => {
+    uniqueSolved += Object.keys(scoredMap[qid] || {}).length;
+  });
+  return {
+    activeSeconds: Number(row[4]) || 0,
+    totalAnswered: Number(row[5]) || 0,
+    totalCorrect: Number(row[6]) || 0,
+    totalWrong: Number(row[7]) || 0,
+    uniqueSolved
+  };
+}
 
 function verifyAndConsumeOtp_(otpSheet, email, purpose, code) {
   const row = findRowByTwoColumns_(otpSheet, 1, email, 2, purpose);
@@ -566,9 +1747,10 @@ function verifyAndConsumeOtp_(otpSheet, email, purpose, code) {
   if (attempts >= OTP_MAX_ATTEMPTS) throw new Error('驗證碼錯誤次數過多已失效，請重新發送');
 
   const pepper = getOrCreateSecret_('SERVER_PEPPER');
-  const inputHash = sha256Hex_(`${email}:${purpose}:${code}:${pepper}`);
+  const fastInputHash = hmacHex_(`${email}:${purpose}:${code}`, pepper);
+  const legacyInputHash = sha256Hex_(`${email}:${purpose}:${code}:${pepper}`);
 
-  if (!safeEqual_(inputHash, storedHash)) {
+  if (!safeEqual_(fastInputHash, storedHash) && !safeEqual_(legacyInputHash, storedHash)) {
     const nextAttempts = attempts + 1;
     otpSheet.getRange(row.rowIndex, 5).setValue(nextAttempts);
     const remain = Math.max(0, OTP_MAX_ATTEMPTS - nextAttempts);
@@ -601,9 +1783,10 @@ function loadUserProgressMap_(progSheet, userId) {
 
 function issueToken_(userObj) {
   const payload = {
-    uid: userObj.userId,
+    uid: userObj.userId || userObj.uid,
     email: userObj.email,
     name: userObj.nickname,
+    role: userObj.role || 'user',
     exp: Date.now() + TOKEN_TTL_MS
   };
   const payloadB64 = b64UrlEncode_(JSON.stringify(payload));
@@ -636,13 +1819,28 @@ function verifyToken_(token) {
   return payload;
 }
 
-function hashPassword_(password, salt) {
+// 高速密碼雜湊（單次伺服器 HMAC-SHA256，比舊版 400 次迴圈快數百倍）
+function hashPasswordFast_(password, salt) {
   const pepper = getOrCreateSecret_('SERVER_PEPPER');
+  return 'v2$' + hmacHex_(`${salt}:${password}`, pepper);
+}
+
+function verifyPasswordSmart_(password, salt, storedHash) {
+  const pepper = getOrCreateSecret_('SERVER_PEPPER');
+  if (String(storedHash).startsWith('v2$')) {
+    return safeEqual_(hashPasswordFast_(password, salt), storedHash);
+  }
+  // 向下相容舊版 400 次 SHA-256 帳號
   let cur = `${salt}:${password}:${pepper}`;
   for (let i = 0; i < 400; i++) {
     cur = sha256Hex_(cur);
   }
-  return cur;
+  return safeEqual_(cur, storedHash);
+}
+
+function hmacHex_(input, secret) {
+  const raw = Utilities.computeHmacSha256Signature(input, secret);
+  return raw.map(b => ('0' + ((b + 256) % 256).toString(16)).slice(-2)).join('');
 }
 
 function sha256Hex_(input) {
@@ -663,18 +1861,25 @@ function safeEqual_(a, b) {
   return diff === 0;
 }
 
+function getPropCached_(propKey) {
+  if (MEMO_PROPS_[propKey] !== undefined) return MEMO_PROPS_[propKey];
+  const val = (PropertiesService.getScriptProperties().getProperty(propKey) || '').trim();
+  MEMO_PROPS_[propKey] = val;
+  return val;
+}
+
 function getOrCreateSecret_(propKey) {
-  const props = PropertiesService.getScriptProperties();
-  let val = props.getProperty(propKey);
+  let val = getPropCached_(propKey);
   if (!val) {
     val = Utilities.getUuid() + '_' + Utilities.getUuid();
-    props.setProperty(propKey, val);
+    PropertiesService.getScriptProperties().setProperty(propKey, val);
+    MEMO_PROPS_[propKey] = val;
   }
   return val;
 }
 
 function getGoogleClientId_() {
-  return (PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID') || '').trim();
+  return getPropCached_('GOOGLE_CLIENT_ID');
 }
 
 function withLock_(fn) {
@@ -707,12 +1912,22 @@ function findRowByTwoColumns_(sheet, col1, val1, col2, val2) {
   return null;
 }
 
+function sanitizeNickname_(nick, fallbackEmail) {
+  const clean = String(nick || '').trim().slice(0, 30);
+  if (clean) return clean;
+  return String(fallbackEmail || 'student').split('@')[0].slice(0, 30) || '同學';
+}
+
 function normalizeEmail_(email) {
   return String(email || '').trim().toLowerCase();
 }
 
 function isValidEmail_(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function round2_(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
 }
 
 function normalizeIdArray_(arr) {
