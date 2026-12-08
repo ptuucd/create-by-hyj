@@ -350,6 +350,10 @@
         subEl.textContent = siteData.siteSubtitle || '';
         subEl.style.display = siteData.siteSubtitle ? 'block' : 'none';
 
+        renderCategories();
+        renderPosts();
+        checkUrlHashOpen();
+
         if (window.HYJ_SYNC) {
           window.HYJ_SYNC.onChange(() => {
             bookmarkSet = loadBookmarks();
@@ -357,18 +361,16 @@
             renderPortalLeaderboard();
             renderPosts();
           });
-          await window.HYJ_SYNC.init({
+          // 背景非阻塞連線 Google Apps Script（計數器 / 排行榜 / 彈窗通知 / 雲端最新狀態）
+          window.HYJ_SYNC.init({
             userSyncApiUrl: siteData.userSyncApiUrl || '',
             googleClientId: siteData.googleClientId || '',
             skipRemoteConfig: true
+          }).then(() => {
+            updateUserAuthButton();
+            renderPortalLeaderboard();
           });
-          updateUserAuthButton();
-          renderPortalLeaderboard();
         }
-
-        renderCategories();
-        renderPosts();
-        checkUrlHashOpen();
       } catch (e) {
         document.getElementById('post-container').innerHTML = '<div class="empty-msg">無法載入資料，請確認 data.json 是否存在。</div>';
       }
