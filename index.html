@@ -32,6 +32,12 @@
     .header-btn-accent:hover { background: rgba(255,255,255,0.22); }
     .header-btn-user { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
     .header-btn-user:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    .header-btn-admin { background: #0f766e; border-color: #14b8a6; color: #fff; font-weight: 700; }
+    .header-btn-admin:hover { background: #115e59; border-color: #2dd4bf; }
+
+    .portal-lb-card { background: var(--card); border: 1px solid #fde047; border-radius: 14px; padding: 16px 20px; margin-bottom: 20px; box-shadow: 0 3px 12px rgba(234,179,8,0.09); }
+    .portal-lb-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+    .portal-lb-head h2 { margin: 0; font-size: 17px; color: #0f172a; display: inline-flex; align-items: center; gap: 6px; }
 
     .container { max-width: 980px; margin: 24px auto 56px; padding: 0 20px; }
     .category-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 22px; align-items: center; }
@@ -181,12 +187,19 @@
         <button type="button" id="user-auth-btn" class="header-btn header-btn-user" onclick="openUserAuthModal()">👤 登入同步錯題</button>
         <button type="button" id="portal-sync-now-btn" class="header-btn" onclick="syncPortalNow()">🔄 立即同步</button>
         <button type="button" class="header-btn header-btn-accent" onclick="openSuggestModal()">💬 給個小建議</button>
-        <a href="./admin.html" class="header-btn">管理員登入</a>
+        <a href="./admin.html" id="portal-admin-link" class="header-btn">管理員登入</a>
       </div>
     </div>
   </header>
 
   <main class="container">
+    <section id="portal-leaderboard-card" class="portal-lb-card" style="display:none;" aria-label="學習排行榜">
+      <div class="portal-lb-head">
+        <h2>🏆 學習排行榜</h2>
+        <button type="button" class="cat-btn" style="padding:4px 10px;font-size:12px;" onclick="refreshPortalLeaderboard()">🔄 更新榜單</button>
+      </div>
+      <div id="portal-leaderboard-body"></div>
+    </section>
     <div id="category-bar" class="category-bar"></div>
     <div id="post-container"></div>
   </main>
@@ -232,7 +245,7 @@
     </div>
   </div>
 
-  <script src="./hyj-sync.js?v=4"></script>
+  <script src="./hyj-sync.js?v=5"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -341,6 +354,7 @@
           window.HYJ_SYNC.onChange(() => {
             bookmarkSet = loadBookmarks();
             updateUserAuthButton();
+            renderPortalLeaderboard();
             renderPosts();
           });
           await window.HYJ_SYNC.init({
@@ -349,6 +363,7 @@
             skipRemoteConfig: true
           });
           updateUserAuthButton();
+          renderPortalLeaderboard();
         }
 
         renderCategories();
@@ -362,14 +377,47 @@
     function updateUserAuthButton() {
       const btn = document.getElementById('user-auth-btn');
       const syncBtn = document.getElementById('portal-sync-now-btn');
+      const adminLink = document.getElementById('portal-admin-link');
       if (!btn || !window.HYJ_SYNC) return;
       const user = window.HYJ_SYNC.getUser();
       if (syncBtn) syncBtn.style.display = 'inline-flex';
       if (user) {
         btn.textContent = `☁️ ${user.nickname || '已登入'}`;
+        if (adminLink) {
+          if (user.role === 'admin') {
+            adminLink.textContent = '🛠️ 管理員介面';
+            adminLink.classList.add('header-btn-admin');
+          } else {
+            adminLink.textContent = '管理員登入';
+            adminLink.classList.remove('header-btn-admin');
+          }
+        }
       } else {
         btn.textContent = '👤 登入同步錯題';
+        if (adminLink) {
+          adminLink.textContent = '管理員登入';
+          adminLink.classList.remove('header-btn-admin');
+        }
       }
+    }
+
+    function renderPortalLeaderboard() {
+      const card = document.getElementById('portal-leaderboard-card');
+      const body = document.getElementById('portal-leaderboard-body');
+      if (!card || !body || !window.HYJ_SYNC) return;
+      const list = window.HYJ_SYNC.getLeaderboards ? window.HYJ_SYNC.getLeaderboards() : [];
+      if (!list || list.length === 0) {
+        card.style.display = 'none';
+        return;
+      }
+      card.style.display = 'block';
+      window.HYJ_SYNC.renderLeaderboardSection(body);
+    }
+
+    async function refreshPortalLeaderboard() {
+      if (!window.HYJ_SYNC) return;
+      await window.HYJ_SYNC.fetchPlatformState(false);
+      renderPortalLeaderboard();
     }
 
     async function syncPortalNow() {
