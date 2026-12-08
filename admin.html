@@ -276,7 +276,7 @@
         <button type="button" class="admin-tab-btn" data-tab="notices" data-perm="manageNotices" onclick="switchAdminTab('notices')">📣 彈窗通知</button>
         <button type="button" class="admin-tab-btn" data-tab="leaderboards" data-perm="manageLeaderboards" onclick="switchAdminTab('leaderboards')">🏆 排行榜</button>
         <button type="button" class="admin-tab-btn" data-tab="suggestions" data-owner-only="1" onclick="switchAdminTab('suggestions')">💬 建議箱</button>
-        <button type="button" class="admin-tab-btn" data-tab="bridge" data-owner-only="1" onclick="switchAdminTab('bridge')">🔌 雲端橋接設定</button>
+        <button type="button" class="admin-tab-btn" data-tab="cloud" data-owner-only="1" onclick="switchAdminTab('cloud')">🔌 雲端設定</button>
         <button type="button" class="admin-tab-btn" data-tab="posts" data-perm="managePosts" onclick="switchAdminTab('posts')">📝 公告文章</button>
         <button type="button" class="admin-tab-btn" data-tab="site" data-perm="manageSite" onclick="switchAdminTab('site')">⚙️ 網站設定</button>
       </div>
@@ -421,10 +421,11 @@
       </div>
     </div>
 
-    <!-- Google 雲端橋接與會員同步設定（獨立類別，總管理員專用） -->
-    <div class="panel" id="panel-bridge" data-section="bridge" data-owner-only="1">
+    <!-- 🔌 Google 雲端橋接與會員同步設定（獨立類別，總管理員專用） -->
+    <div class="panel" id="panel-cloud-settings" data-section="cloud" data-owner-only="1">
       <h3>
-        <span>🔌 系統與 Google 雲端橋接設定（建議箱 / 圖床 / 會員同步 / 協管員代發）</span>
+        <span>🔌 Google 雲端橋接與會員同步設定（總管理員專用）</span>
+        <span style="font-size:12px; color:#64748b; font-weight:500;">建議箱 / 圖床 / 學生帳號同步 / 協管員橋接</span>
       </h3>
       <div class="sug-config-box" style="margin-top:0;">
         <div style="margin-bottom:10px;">
@@ -2559,9 +2560,6 @@
       document.getElementById('cfg-google-client-id').value = siteData.googleClientId || '';
       selectSiteTheme(siteData.siteTheme || 'blue');
 
-      if (adminSession.isOwner && (!siteData.suggestionApiUrl || !siteData.userSyncApiUrl)) {
-        switchAdminTab('bridge');
-      }
       updateStorageBadge();
       if (hasAdminPerm('manageSite')) renderAdminCategories();
       if (hasAdminPerm('managePosts')) renderAdminPosts();
@@ -3447,7 +3445,7 @@
 
       if (!apiUrl) {
         badgeEl.textContent = '0';
-        listEl.innerHTML = '<p style="color:#64748b; font-size:13px; margin:0;">尚未設定網址，請切換至「🔌 雲端橋接設定」類別完成綁定。</p>';
+        listEl.innerHTML = '<p style="color:#64748b; font-size:13px; margin:0;">尚未設定網址，請至「🔌 雲端設定」類別完成綁定。<button type="button" class="btn btn-sm btn-outline" style="margin-left:8px;" onclick="switchAdminTab(\'cloud\')">前往雲端設定</button></p>';
         return;
       }
 
