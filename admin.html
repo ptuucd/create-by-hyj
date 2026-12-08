@@ -3004,31 +3004,61 @@
           box.innerHTML = '<p style="color:#64748b;font-size:13px;">尚無通知發送紀錄。</p>';
           return;
         }
+        const userNameMap = {};
+        adminUsersCache.forEach(u => {
+          userNameMap[u.userId] = u.nickname || u.email || u.userId;
+        });
         const targetLabel = {
           specific: '🎯 指定用戶',
           guest: '👤 僅匿名訪客',
           registered: '🎓 僅註冊用戶',
           all: '🌐 全體用戶 (all)'
         };
-        box.innerHTML = adminNoticesCache.map(n => `
+        box.innerHTML = adminNoticesCache.map(n => {
+          const readIds = Array.isArray(n.readUserIds) ? n.readUserIds : (Array.isArray(n.dismissedBy) ? n.dismissedBy : []);
+          const targetIds = Array.isArray(n.targetUserIds) ? n.targetUserIds : [];
+          let readSummaryHtml = '';
+          if (n.targetType === 'guest') {
+            readSummaryHtml = '<span>已確認：僅訪客本機記錄（不統計帳號數）</span>';
+          } else if (n.targetType === 'specific' && targetIds.length > 0) {
+            const readCount = targetIds.filter(uid => readIds.includes(uid)).length;
+            readSummaryHtml = `<span style="color:${readCount >= targetIds.length ? '#16a34a' : '#d97706'};font-weight:700;">✅ 已確認已讀：${readCount} / ${targetIds.length} 人</span>`;
+          } else {
+            readSummaryHtml = `<span style="color:${readIds.length > 0 ? '#16a34a' : '#64748b'};font-weight:700;">✅ 已確認已讀：${readIds.length} 人</span>`;
+          }
+
+          let detailBadgesHtml = '';
+          if (n.targetType === 'specific' && targetIds.length > 0) {
+            detailBadgesHtml = `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;">${targetIds.map(uid => {
+              const isRead = readIds.includes(uid);
+              const uname = userNameMap[uid] || uid;
+              return `<span class="perm-badge" style="background:${isRead ? '#dcfce7' : '#fef3c7'};color:${isRead ? '#15803d' : '#b45309'};border-color:${isRead ? '#86efac' : '#fde68a'};">${isRead ? '✅ 已讀' : '⏳ 未讀'}：${escapeHtml(uname)}</span>`;
+            }).join('')}</div>`;
+          } else if (readIds.length > 0) {
+            detailBadgesHtml = `<div style="margin-top:6px;font-size:12px;color:#475569;">已讀帳號：${readIds.map(uid => escapeHtml(userNameMap[uid] || uid)).join('、')}</div>`;
+          }
+
+          return `
           <div class="sug-card" style="${n.active ? '' : 'opacity:0.6;'}">
             <div style="flex:1;">
               <div class="sug-meta">
-                <span class="sug-badge">${escapeHtml(targetLabel[n.targetType] || n.targetType)}${n.targetType === 'specific' ? ` (${(n.targetUserIds || []).length}人)` : ''}</span>
+                <span class="sug-badge">${escapeHtml(targetLabel[n.targetType] || n.targetType)}${n.targetType === 'specific' ? ` (${targetIds.length}人)` : ''}</span>
                 <span>${n.active ? '🟢 顯示中' : '⚫ 已停用'}</span>
                 <span>建立者：${escapeHtml(n.createdBy || '')}</span>
-                <span>已確認：${(n.dismissedBy || []).length} 人</span>
+                ${readSummaryHtml}
                 <span>${escapeHtml(formatDateTimeAdmin(n.createdAt))}</span>
               </div>
               <div style="font-weight:700;margin-bottom:4px;">${escapeHtml(n.title)}</div>
               <div class="sug-text" style="font-size:13px;">${escapeHtml(n.message)}</div>
+              ${detailBadgesHtml}
             </div>
             <div style="display:flex;gap:6px;flex-shrink:0;align-items:flex-start;">
               ${n.active ? `<button type="button" class="btn btn-sm btn-secondary" onclick="deleteAdminNotice('${escapeJs(n.noticeId)}', false)">停用</button>` : ''}
               <button type="button" class="btn btn-sm btn-danger" onclick="deleteAdminNotice('${escapeJs(n.noticeId)}', true)">刪除</button>
             </div>
           </div>
-        `).join('');
+          `;
+        }).join('');
       } catch (err) {
         box.innerHTML = `<p style="color:#dc2626;font-size:13px;">載入失敗：${escapeHtml(err.message)}</p>`;
       }
