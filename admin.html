@@ -1278,13 +1278,17 @@
 
     function sanitizeAdminEditorHtml(raw) {
       const doc = new DOMParser().parseFromString(String(raw || ''), 'text/html');
-      doc.querySelectorAll('script, style, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
+      doc.querySelectorAll('script, style, link, meta, template, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
           const name = attr.name.toLowerCase();
-          if (name.startsWith('on')) el.removeAttribute(attr.name);
-          if (name === 'href' && /^\s*(javascript|vbscript|data):/i.test(attr.value)) el.removeAttribute(attr.name);
-          if (name === 'src' && /^\s*(javascript|vbscript):/i.test(attr.value)) el.removeAttribute(attr.name);
+          const val = String(attr.value || '');
+          if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') el.removeAttribute(attr.name);
+          if ((name === 'href' || name === 'xlink:href') && /^\s*(javascript|vbscript|data):/i.test(val)) el.removeAttribute(attr.name);
+          if (name === 'src') {
+            if (/^\s*(javascript|vbscript):/i.test(val)) el.removeAttribute(attr.name);
+            if (/^\s*data:/i.test(val) && !/^\s*data:image\//i.test(val)) el.removeAttribute(attr.name);
+          }
         });
       });
       return doc.body.innerHTML;
@@ -1370,7 +1374,7 @@
         }
         throw new Error('協管員直接貼圖需由總管理員更新並啟用 Apps Script 雲端橋接');
       }
-      const ym = new Date().toISOString().slice(0, 7);
+      const ym = getLocalYearMonth();
       const uniqueId = Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       const imgPath = `images/${ym}/img_${uniqueId}.${ext}`;
       const imgRes = await fetch(`${API_BASE}/contents/${imgPath}`, {
@@ -1902,7 +1906,7 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         closeFontSizeMenu();
-        ['link-modal', 'table-modal', 'delete-cat-modal', 'preview-modal'].forEach(closeMiniModal);
+        ['link-modal', 'table-modal', 'delete-cat-modal', 'preview-modal', 'user-detail-modal', 'user-edit-modal', 'lb-editor-modal'].forEach(closeMiniModal);
       }
     });
 
@@ -1932,7 +1936,7 @@
 
       const contentHtml = sanitizeAdminEditorHtml(getCleanEditorHtml() || '<span style="color:#94a3b8;">（尚未輸入內文）</span>');
       const statusLabel = status === 'draft' ? '📝 草稿（前台不會顯示）' : status === 'archived' ? '📦 封存（前台不會顯示）' : '✅ 已發布';
-      const today = new Date().toISOString().split('T')[0];
+      const today = getLocalDateStr();
 
       document.getElementById('preview-stage').innerHTML = `
         <div style="margin-bottom:12px; font-size:13px; color:#475569;">
@@ -2086,7 +2090,7 @@
       return Boolean(adminSession.permissions && adminSession.permissions[perm]);
     }
 
-    async function userSyncCall(action, payload = {}, overrideToken = '') {
+    async function userSyncCall(action, payload = {}, overrideToken = '', _retried = false) {
       const apiUrl = getUserSyncApiUrl();
       if (!apiUrl) throw new Error('尚未設定會員與全站系統 Apps Script 網址（userSyncApiUrl）');
       const token = overrideToken !== '' ? overrideToken : getAdminAuthToken();
@@ -2095,9 +2099,20 @@
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(Object.assign({ action, token }, payload))
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch (e) {
+        throw new Error(res.ok ? '雲端後端回應格式異常，請稍後再試' : `雲端後端暫時無法連線（HTTP ${res.status}）`);
+      }
       if (!data || !data.ok) {
-        throw new Error((data && data.error) || '雲端後端執行失敗');
+        const msg = (data && data.error) || '雲端後端執行失敗';
+        if (!_retried && adminSession.isOwner && activeToken && action !== 'ownerExchangeToken' && overrideToken === '' && /(登入憑證|登入已過期|請重新登入)/.test(msg)) {
+          const ok = await ensureOwnerExchangeJwt();
+          if (ok) return userSyncCall(action, payload, '', true);
+        }
+        throw new Error(msg);
       }
       return data;
     }
@@ -2581,13 +2596,14 @@
 
     function inferCommitScope(commitMsg) {
       const m = String(commitMsg || '');
+      if (/suggestion api|user sync/i.test(m)) return 'cloud';
       if (/site title|category/i.test(m)) return 'site';
       return 'posts';
     }
 
     async function commitDataJson(commitMsg, silent = false, scopeOverride = '') {
+      const mode = scopeOverride || inferCommitScope(commitMsg);
       if (!adminSession.isOwner || !activeToken) {
-        const mode = scopeOverride || inferCommitScope(commitMsg);
         const patch = mode === 'site'
           ? {
               siteTitle: siteData.siteTitle,
@@ -2618,11 +2634,24 @@
       const meta = await getRes.json();
       const latestRemote = JSON.parse(b64ToUtf8(meta.content));
 
-      if (!siteData.encryptedToken) {
-        siteData.encryptedToken = latestRemote.encryptedToken || currentEncryptedToken || '';
+      const merged = Object.assign({}, latestRemote);
+      if (mode === 'site') {
+        merged.siteTitle = siteData.siteTitle;
+        merged.siteSubtitle = siteData.siteSubtitle;
+        merged.siteTheme = siteData.siteTheme;
+        merged.categories = siteData.categories || [];
+      } else if (mode === 'cloud') {
+        merged.suggestionApiUrl = siteData.suggestionApiUrl || '';
+        merged.userSyncApiUrl = siteData.userSyncApiUrl || '';
+        merged.googleClientId = siteData.googleClientId || '';
+      } else {
+        merged.posts = siteData.posts || [];
       }
-      if (!siteData.encryptedUpdatedAt && latestRemote.encryptedUpdatedAt) {
-        siteData.encryptedUpdatedAt = latestRemote.encryptedUpdatedAt;
+      if (!merged.encryptedToken) {
+        merged.encryptedToken = siteData.encryptedToken || currentEncryptedToken || '';
+      }
+      if (!merged.encryptedUpdatedAt && siteData.encryptedUpdatedAt) {
+        merged.encryptedUpdatedAt = siteData.encryptedUpdatedAt;
       }
 
       const putRes = await fetch(`${API_BASE}/contents/data.json`, {
@@ -2630,7 +2659,7 @@
         headers: { 'Authorization': `Bearer ${activeToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: commitMsg,
-          content: utf8ToB64(JSON.stringify(siteData, null, 2)),
+          content: utf8ToB64(JSON.stringify(merged, null, 2)),
           sha: meta.sha,
           branch: CONFIG.branch
         })
@@ -2639,6 +2668,7 @@
         if (putRes.status === 409) throw new Error('遠端資料版本衝突（409），請重新整理頁面後再儲存');
         throw new Error(`儲存資料失敗（HTTP ${putRes.status}）`);
       }
+      siteData = merged;
       document.getElementById('deploy-banner').style.display = 'flex';
       if (!silent) {
         showToast('已成功儲存！（首頁約 30 秒～1 分鐘完成更新）');
@@ -3100,6 +3130,7 @@
     function parseSafeFormulaAdmin(raw, vars) {
       const cleaned = String(raw || '').replace(/×/g, '*').replace(/÷/g, '/').trim();
       if (!cleaned || cleaned.length > 160) return NaN;
+      if (/[^a-zA-Z0-9_.\s()+\-*/]/.test(cleaned)) return NaN;
       const tokens = cleaned.match(/[a-zA-Z_]+|\d+(?:\.\d+)?|[()+\-*/]/g);
       if (!tokens) return NaN;
       let pos = 0;
@@ -3110,14 +3141,16 @@
         if (tk === '(') {
           consume();
           const v = parseAddSub();
-          if (peek() === ')') consume();
+          if (peek() !== ')') return NaN;
+          consume();
           return v;
         }
         if (tk === '-') { consume(); return -parsePrimary(); }
         if (tk === '+') { consume(); return parsePrimary(); }
         if (tk && /^[a-zA-Z_]+$/.test(tk)) {
           consume();
-          return Object.prototype.hasOwnProperty.call(vars, tk) ? Number(vars[tk]) || 0 : NaN;
+          const key = tk.toLowerCase();
+          return Object.prototype.hasOwnProperty.call(vars, key) ? Number(vars[key]) || 0 : NaN;
         }
         if (tk && /^\d+(?:\.\d+)?$/.test(tk)) {
           consume();
@@ -3260,10 +3293,12 @@
 
     function insertFormulaToken(tok) {
       const inp = document.getElementById('lb-formula-expr');
-      const start = inp.selectionStart || inp.value.length;
-      const end = inp.selectionEnd || start;
+      const start = typeof inp.selectionStart === 'number' ? inp.selectionStart : inp.value.length;
+      const end = typeof inp.selectionEnd === 'number' ? inp.selectionEnd : start;
       inp.value = inp.value.slice(0, start) + tok + inp.value.slice(end);
       inp.focus();
+      const nextPos = start + tok.length;
+      try { inp.setSelectionRange(nextPos, nextPos); } catch (e) {}
       previewLbFormulaTest();
     }
 
@@ -3299,7 +3334,7 @@
       }
 
       const round2 = (n) => Math.round(n * 100) / 100;
-      const substituted = expr.replace(/\b(right|wrong|answered|accuracy|minutes)\b/g, (m) => String(customVars[m]));
+      const substituted = expr.replace(/\b(right|wrong|answered|accuracy|minutes)\b/gi, (m) => String(customVars[m.toLowerCase()]));
 
       const cases = [
         { tag: '🏅 高分學霸組', desc: '對 45 題 / 錯 5 題 (90%) / 30 分鐘', vars: { right: 45, wrong: 5, answered: 50, accuracy: 90, minutes: 30 } },
@@ -3342,13 +3377,19 @@
       const scopes = Array.from(document.querySelectorAll('input[name="lb-scope-chk"]:checked')).map(c => c.value);
       const startStr = document.getElementById('lb-start-at').value;
       const endStr = document.getElementById('lb-end-at').value;
+      const startAt = startStr ? new Date(startStr).getTime() : 0;
+      const endAt = endStr ? new Date(endStr).getTime() : 0;
+      if (startAt && endAt && endAt <= startAt) {
+        alert('結束結算時間必須晚於開始統計時間！');
+        return;
+      }
       const payload = {
         leaderboard: {
           id: document.getElementById('lb-edit-id').value.trim(),
           name,
           enabled: document.getElementById('lb-enabled').checked,
-          startAt: startStr ? new Date(startStr).getTime() : 0,
-          endAt: endStr ? new Date(endStr).getTime() : 0,
+          startAt,
+          endAt,
           scopes: scopes.length ? scopes : ['all'],
           metricMode: mode,
           formula: { expression: expr },
@@ -3399,7 +3440,7 @@
       try {
         siteData.suggestionApiUrl = url;
         updateStorageBadge();
-        await commitDataJson('Update suggestion API URL');
+        await commitDataJson('Update suggestion API URL', false, 'cloud');
         loadSuggestions();
       } catch (err) {
         siteData.suggestionApiUrl = prev;
@@ -3418,7 +3459,7 @@
       try {
         siteData.userSyncApiUrl = document.getElementById('cfg-user-sync-url').value.trim();
         siteData.googleClientId = document.getElementById('cfg-google-client-id').value.trim();
-        await commitDataJson('Update user sync & Google Sign-In settings');
+        await commitDataJson('Update user sync & Google Sign-In settings', false, 'cloud');
         await ensureOwnerExchangeJwt();
         refreshPermittedAdminPanels();
       } catch (err) {
@@ -3663,9 +3704,8 @@
       };
 
       addFromUrl(post.imageUrl);
-      const div = document.createElement('div');
-      div.innerHTML = String(post.content || '');
-      div.querySelectorAll('img').forEach(img => {
+      const parsedDoc = new DOMParser().parseFromString(String(post.content || ''), 'text/html');
+      parsedDoc.querySelectorAll('img').forEach(img => {
         addFromUrl(img.getAttribute('src'));
         addFromUrl(img.getAttribute('data-gh-src'));
       });
@@ -3693,9 +3733,14 @@
       const fileInput = document.getElementById('post-image');
 
       if (!title || (!plainText && !hasMediaOrTable)) { alert('請填寫文章標題與內容！'); return; }
+      if (linkUrl && /^\s*(javascript|vbscript|data):/i.test(linkUrl)) {
+        alert('按鈕網址格式不安全，請使用 https:// 或 http:// 開頭的網址！');
+        return;
+      }
 
       btn.disabled = true;
       btn.textContent = '處理中...';
+      const prevPostsSnapshot = JSON.parse(JSON.stringify(siteData.posts || []));
 
       try {
         const existingPost = editId ? siteData.posts.find(p => p.id === editId) : null;
@@ -3711,7 +3756,7 @@
           imageUrl = await uploadSingleImage(fileInput.files[0]);
         }
 
-        const today = new Date().toISOString().split('T')[0];
+        const today = getLocalDateStr();
 
         if (existingPost) {
           const bumpUpdated = document.getElementById('post-bump-updated').checked;
@@ -3719,14 +3764,14 @@
             category, status, pinned, title, content: contentHtml, imageUrl, linkText, linkUrl
           });
           if (bumpUpdated) existingPost.updatedAt = today;
-          await commitDataJson(`Edit post: ${title}`);
+          await commitDataJson(`Edit post: ${title}`, false, 'posts');
         } else {
           siteData.posts.unshift({
             id: 'post_' + Date.now(),
             category, status, pinned, title, content: contentHtml, imageUrl, linkText, linkUrl,
             createdAt: today
           });
-          await commitDataJson(`Publish post: ${title}`);
+          await commitDataJson(`Publish post: ${title}`, false, 'posts');
         }
 
         discardLocalAutosave();
@@ -3734,6 +3779,7 @@
         renderAdminCategories();
         renderAdminPosts();
       } catch (err) {
+        siteData.posts = prevPostsSnapshot;
         alert(`發生錯誤：${err.message}`);
       } finally {
         btn.disabled = false;
@@ -3762,10 +3808,13 @@
 
       document.getElementById('post-link-text').value = post.linkText || '';
       document.getElementById('post-link-url').value = post.linkUrl || '';
+      document.getElementById('post-image').value = '';
       document.getElementById('remove-image-chk').checked = false;
       const hintEl = document.getElementById('current-image-hint');
       hintEl.style.display = post.imageUrl ? 'block' : 'none';
-      document.getElementById('current-image-thumb').src = post.imageUrl || '';
+      const thumbEl = document.getElementById('current-image-thumb');
+      if (post.imageUrl) thumbEl.src = post.imageUrl;
+      else thumbEl.removeAttribute('src');
 
       document.getElementById('publish-btn').textContent = '儲存修改';
       document.getElementById('cancel-edit-btn').style.display = 'inline-block';
@@ -3796,7 +3845,9 @@
 
       document.getElementById('post-link-text').value = post.linkText || '';
       document.getElementById('post-link-url').value = post.linkUrl || '';
+      document.getElementById('post-image').value = '';
       document.getElementById('remove-image-chk').checked = false;
+      document.getElementById('current-image-thumb').removeAttribute('src');
       document.getElementById('current-image-hint').style.display = 'none';
       document.getElementById('publish-btn').textContent = '發布文章';
       document.getElementById('cancel-edit-btn').style.display = 'inline-block';
@@ -4030,12 +4081,28 @@
       });
     }
 
+    function getLocalDateStr(d = new Date()) {
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
+
+    function getLocalYearMonth(d = new Date()) {
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+    }
+
     function escapeHtml(str) {
       return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
     }
 
     function escapeJs(str) {
-      return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      return escapeHtml(
+        String(str || '')
+          .replace(/\\/g, '\\\\')
+          .replace(/'/g, "\\'")
+          .replace(/\r/g, '\\r')
+          .replace(/\n/g, '\\n')
+      );
     }
 
     function showToast(msg) {
