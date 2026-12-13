@@ -44,7 +44,9 @@
     dockCollapsed: false,
     toastEl: null,
     toastTimer: null,
+    authCloseTimer: null,
     gisLoaded: false,
+    gisInitialized: false,
     gisLoadingPromise: null,
     otpCooldownTimer: null,
     otpCooldownSec: 0,
@@ -92,9 +94,12 @@
     if (!Array.isArray(arr)) return [];
     const set = new Set();
     arr.forEach(v => {
-      const n = Number(v);
+      if (v === null || v === undefined || typeof v === 'boolean') return;
+      const raw = typeof v === 'string' ? v.trim() : v;
+      if (raw === '') return;
+      const n = Number(raw);
       if (!Number.isNaN(n) && Number.isFinite(n)) set.add(n);
-      else if (typeof v === 'string' && v.trim()) set.add(v.trim());
+      else if (typeof raw === 'string') set.add(raw);
     });
     return Array.from(set).sort((a, b) =>
       typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b))
@@ -180,12 +185,72 @@
     updateBadgeUI();
   }
 
-  function clearSession() {
+  function clearSession(clearLocalUserData = false) {
+    if (state.authCloseTimer) {
+      clearTimeout(state.authCloseTimer);
+      state.authCloseTimer = null;
+    }
+    Object.keys(state.debounceTimers).forEach(k => {
+      clearTimeout(state.debounceTimers[k]);
+      delete state.debounceTimers[k];
+    });
+    if (state.activityTimer) {
+      clearTimeout(state.activityTimer);
+      state.activityTimer = null;
+    }
+    state.dirtyQueue = {};
+    state.pendingEvents = [];
+    state.pendingTimeSlices = [];
+    state.lastTouchTs = 0;
+    state.confirmedMs = 0;
     state.session = null;
     try { localStorage.removeItem(KEYS.SESSION); } catch (e) {}
+
+    if (clearLocalUserData) {
+      state.progressMap = {};
+      state.noticesQueue = [];
+      state.shownNoticeIds.clear();
+      state.hasLocalInteraction = false;
+      [
+        KEYS.PROGRESS,
+        KEYS.LOCAL_DONE,
+        KEYS.LOCAL_VISITS,
+        KEYS.LOCAL_CURSOR,
+        KEYS.BOOKMARKS,
+        KEYS.BOOKMARKS_DIRTY
+      ].forEach(k => {
+        try { localStorage.removeItem(k); } catch (e) {}
+      });
+      Object.keys(KNOWN_QUIZ_KEYS).forEach(qid => {
+        const cfg = KNOWN_QUIZ_KEYS[qid];
+        if (cfg && cfg.wrongKey) {
+          try { localStorage.removeItem(cfg.wrongKey); } catch (e) {}
+        }
+      });
+      if (state.attachedQuiz && typeof state.attachedQuiz.onCloudUpdate === 'function') {
+        try {
+          state.attachedQuiz.onCloudUpdate({ wrongIds: [], doneIds: [], lastScope: '' }, {
+            cursor: null,
+            allowCursorRestore: false
+          });
+        } catch (e) {}
+        const attachedCfg = KNOWN_QUIZ_KEYS[state.attachedQuiz.quizId];
+        if (attachedCfg && attachedCfg.wrongKey) {
+          try { localStorage.removeItem(attachedCfg.wrongKey); } catch (e) {}
+        }
+      }
+    }
+
     state.syncState = 'idle';
     notifyListeners();
     updateBadgeUI();
+  }
+
+  function logout() {
+    if (state.session && state.apiUrl) {
+      flushAllKeepalive();
+    }
+    clearSession(true);
   }
 
   function notifyListeners() {
@@ -224,11 +289,21 @@
     if (options.keepalive) fetchOpts.keepalive = true;
 
     const res = await fetch(state.apiUrl, fetchOpts);
-    const data = await res.json();
+    let data = null;
+    if (typeof res.text === 'function') {
+      const rawText = await res.text();
+      try {
+        data = JSON.parse(rawText);
+      } catch (e) {
+        throw new Error(res.ok ? '雲端回應格式異常，請稍後再試' : `雲端服務暫時無法連線（HTTP ${res.status}）`);
+      }
+    } else {
+      data = await res.json();
+    }
     if (!data || !data.ok) {
       const msg = (data && data.error) || '雲端請求失敗';
-      if (/憑證|過期|不存在/.test(msg)) {
-        clearSession();
+      if (/(登入憑證|登入已過期|帳號不存在|請重新登入)/.test(msg)) {
+        clearSession(false);
       }
       throw new Error(msg);
     }
@@ -608,6 +683,8 @@
       encodedScope = String(payload.lastScope || '').slice(0, 64);
     }
 
+    const prevUpdated = Number(prev.updatedAt) || 0;
+    const monotonicUpdatedAt = Math.max(now, prevUpdated + 1);
     const nextEntry = {
       wrongIds: wrongIds !== undefined ? wrongIds : (prev.wrongIds || []),
       doneIds: doneIds !== undefined ? doneIds : (prev.doneIds || []),
@@ -615,7 +692,7 @@
       attemptCount: Math.max(Number(payload.attemptCount) || 0, prev.attemptCount || 0),
       lastScope: preservePrevCursor ? (prev.lastScope || '') : (encodedScope || prev.lastScope || ''),
       lastVisitedAt: Math.max(Number(payload.lastVisitedAt) || 0, prev.lastVisitedAt || 0, now),
-      updatedAt: now
+      updatedAt: monotonicUpdatedAt
     };
     state.progressMap[quizId] = nextEntry;
     safeWriteJson(KEYS.PROGRESS, state.progressMap);
@@ -623,13 +700,28 @@
 
     if (!state.session || !state.apiUrl) return;
 
-    state.dirtyQueue[quizId] = Object.assign({ quizId }, nextEntry);
+    if (payload.visitOnly) {
+      const visitPayload = {
+        quizId,
+        totalQuestions: nextEntry.totalQuestions,
+        lastVisitedAt: nextEntry.lastVisitedAt,
+        updatedAt: monotonicUpdatedAt
+      };
+      if (state.dirtyQueue[quizId]) {
+        state.dirtyQueue[quizId].lastVisitedAt = Math.max(state.dirtyQueue[quizId].lastVisitedAt || 0, nextEntry.lastVisitedAt);
+        state.dirtyQueue[quizId].updatedAt = monotonicUpdatedAt;
+      } else {
+        state.dirtyQueue[quizId] = visitPayload;
+      }
+    } else {
+      state.dirtyQueue[quizId] = Object.assign({ quizId }, nextEntry);
+    }
     if (state.debounceTimers[quizId]) {
       clearTimeout(state.debounceTimers[quizId]);
     }
     if (immediate) {
-      flushActivity(false);
-      return flushQuizProgress(quizId, false);
+      flushActivity(Boolean(payload.keepalive));
+      return flushQuizProgress(quizId, Boolean(payload.keepalive));
     } else {
       state.debounceTimers[quizId] = setTimeout(() => {
         flushQuizProgress(quizId, false);
@@ -652,15 +744,24 @@
       }, { keepalive });
 
       if (res.saved && res.saved[quizId]) {
-        state.progressMap[quizId] = res.saved[quizId];
-        safeWriteJson(KEYS.PROGRESS, state.progressMap);
+        const curLocal = state.progressMap[quizId];
+        const noNewerLocal = !state.dirtyQueue[quizId] && (
+          !curLocal ||
+          (Number(pending.updatedAt) || 0) >= (Number(curLocal.updatedAt) || 0)
+        );
+        if (noNewerLocal) {
+          state.progressMap[quizId] = res.saved[quizId];
+          safeWriteJson(KEYS.PROGRESS, state.progressMap);
+        }
       }
-      state.syncState = 'synced';
+      state.syncState = Object.keys(state.dirtyQueue).length > 0 ? 'syncing' : 'synced';
       updateBadgeUI();
       notifyListeners();
       return true;
     } catch (e) {
-      state.dirtyQueue[quizId] = pending;
+      if (!state.dirtyQueue[quizId]) {
+        state.dirtyQueue[quizId] = pending;
+      }
       state.syncState = 'error';
       updateBadgeUI();
       return false;
@@ -870,12 +971,12 @@
     visitMap[quizId] = now;
     safeWriteJson(KEYS.LOCAL_VISITS, visitMap);
 
-    const snap = readLocalKnownSnapshot(quizId);
+    const cfg = KNOWN_QUIZ_KEYS[quizId];
     pushQuizProgress(quizId, {
-      wrongIds: snap.wrongIds,
-      doneIds: snap.doneIds,
-      totalQuestions: snap.totalQuestions,
-      lastVisitedAt: now
+      totalQuestions: (cfg && cfg.totalQuestions) || 0,
+      lastVisitedAt: now,
+      visitOnly: true,
+      keepalive: true
     }, true);
   }
 
@@ -1442,9 +1543,10 @@
       setAuthLoading(true, '正在驗證帳號與密碼，請稍候...');
       try {
         await loginWithEmail(email, pwd);
-        setAuthStatus('登入成功！', '#16a34a');
         renderAuthModalState();
-        setTimeout(() => closeAuthModal(), 500);
+        setProfileStatus('登入成功！', '#16a34a');
+        if (state.authCloseTimer) clearTimeout(state.authCloseTimer);
+        state.authCloseTimer = setTimeout(() => { state.authCloseTimer = null; closeAuthModal(); }, 500);
       } catch (err) {
         setAuthStatus(err.message, '#dc2626');
       } finally {
@@ -1498,9 +1600,10 @@
       setAuthLoading(true, '正在驗證註冊資料與建立帳號，請稍候...');
       try {
         await registerWithOtp({ email, otp, nickname, password });
-        setAuthStatus('註冊成功！已自動登入。', '#16a34a');
         renderAuthModalState();
-        setTimeout(() => closeAuthModal(), 500);
+        setProfileStatus('註冊成功！已自動登入。', '#16a34a');
+        if (state.authCloseTimer) clearTimeout(state.authCloseTimer);
+        state.authCloseTimer = setTimeout(() => { state.authCloseTimer = null; closeAuthModal(); }, 500);
       } catch (err) {
         setAuthStatus(err.message, '#dc2626');
       } finally {
@@ -1518,9 +1621,9 @@
       setAuthLoading(true, '正在驗證並重設密碼，請稍候...');
       try {
         await resetPasswordWithOtp({ email, otp, newPassword });
-        setAuthStatus('密碼已重設成功！請使用新密碼登入。', '#16a34a');
         modal.querySelector('.hyj-auth-tab[data-tab="login"]').click();
         document.getElementById('hyj-login-email').value = email;
+        setAuthStatus('密碼已重設成功！請使用新密碼登入。', '#16a34a');
       } catch (err) {
         setAuthStatus(err.message, '#dc2626');
       } finally {
@@ -1581,9 +1684,29 @@
     };
 
     document.getElementById('hyj-logout-btn').onclick = () => {
-      clearSession();
+      logout();
       renderAuthModalState();
     };
+
+    [
+      ['hyj-login-email', 'hyj-login-submit'],
+      ['hyj-login-pwd', 'hyj-login-submit'],
+      ['hyj-reg-pwd', 'hyj-reg-submit'],
+      ['hyj-rst-pwd', 'hyj-rst-submit'],
+      ['hyj-prof-nick-input', 'hyj-prof-nick-save'],
+      ['hyj-prof-verify-otp', 'hyj-prof-verify-submit']
+    ].forEach(([inputId, btnId]) => {
+      const inp = document.getElementById(inputId);
+      if (inp) {
+        inp.addEventListener('keydown', e => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            const targetBtn = document.getElementById(btnId);
+            if (targetBtn && !targetBtn.disabled) targetBtn.click();
+          }
+        });
+      }
+    });
   }
 
   function setAuthLoading(active, msg) {
@@ -1654,7 +1777,11 @@
         state.gisLoaded = true;
         resolve();
       };
-      s.onerror = () => reject(new Error('無法載入 Google 登入元件'));
+      s.onerror = () => {
+        state.gisLoadingPromise = null;
+        try { s.remove(); } catch (e) {}
+        reject(new Error('無法載入 Google 登入元件'));
+      };
       document.head.appendChild(s);
     });
     return state.gisLoadingPromise;
@@ -1683,23 +1810,27 @@
 
     try {
       await ensureGisLoaded();
-      global.google.accounts.id.initialize({
-        client_id: state.googleClientId,
-        callback: async (resp) => {
-          if (!resp || !resp.credential) return;
-          setAuthLoading(true, '正在驗證 Google 帳號與載入進度，請稍候...');
-          try {
-            await loginWithGoogleCredential(resp.credential);
-            setAuthStatus('Google 登入成功！', '#16a34a');
-            renderAuthModalState();
-            setTimeout(() => closeAuthModal(), 500);
-          } catch (err) {
-            setAuthStatus(err.message, '#dc2626');
-          } finally {
-            setAuthLoading(false);
+      if (!state.gisInitialized) {
+        global.google.accounts.id.initialize({
+          client_id: state.googleClientId,
+          callback: async (resp) => {
+            if (!resp || !resp.credential) return;
+            setAuthLoading(true, '正在驗證 Google 帳號與載入進度，請稍候...');
+            try {
+              await loginWithGoogleCredential(resp.credential);
+              renderAuthModalState();
+              setProfileStatus('Google 登入成功！', '#16a34a');
+              if (state.authCloseTimer) clearTimeout(state.authCloseTimer);
+              state.authCloseTimer = setTimeout(() => { state.authCloseTimer = null; closeAuthModal(); }, 500);
+            } catch (err) {
+              setAuthStatus(err.message, '#dc2626');
+            } finally {
+              setAuthLoading(false);
+            }
           }
-        }
-      });
+        });
+        state.gisInitialized = true;
+      }
       slot.innerHTML = '';
       const cardEl = slot.closest('.hyj-auth-card');
       const availWidth = slot.clientWidth || (cardEl ? cardEl.clientWidth - 36 : 0) || Math.max(200, (global.innerWidth || 360) - 68);
@@ -1790,6 +1921,11 @@
 
   function openAuthModal() {
     injectStylesAndModal();
+    if (state.authCloseTimer) {
+      clearTimeout(state.authCloseTimer);
+      state.authCloseTimer = null;
+    }
+    setProfileStatus('', '#475569');
     const modal = document.getElementById('hyj-auth-modal');
     if (modal) modal.style.display = 'flex';
     renderAuthModalState();
@@ -2032,9 +2168,20 @@
           cursor: decodeCursor(entry.lastScope),
           allowCursorRestore: !state.hasLocalInteraction
         });
-      } else if (typeof opts.getSnapshot === 'function') {
-        const snap = opts.getSnapshot();
-        pushQuizProgress(quizId, Object.assign({ lastVisitedAt: Date.now() }, snap), false);
+      } else if (!state.session && typeof opts.onCloudUpdate === 'function') {
+        const localSnap = readLocalKnownSnapshot(quizId);
+        if (localSnap && (localSnap.wrongIds.length > 0 || localSnap.doneIds.length > 0 || (localSnap.cursor && localSnap.cursor.idx > 0))) {
+          opts.onCloudUpdate({
+            wrongIds: localSnap.wrongIds,
+            doneIds: localSnap.doneIds,
+            totalQuestions: localSnap.totalQuestions,
+            lastScope: localSnap.cursor ? encodeCursor(localSnap.cursor) : '',
+            lastVisitedAt: localSnap.lastVisitedAt
+          }, {
+            cursor: localSnap.cursor,
+            allowCursorRestore: !state.hasLocalInteraction
+          });
+        }
       }
     }
   }
@@ -2059,7 +2206,7 @@
     getUser: () => (state.session ? state.session.user : null),
     getToken: () => (state.session ? state.session.token : ''),
     isLoggedIn: () => Boolean(state.session && state.session.token),
-    logout: clearSession,
+    logout,
     openAuthModal,
     closeAuthModal,
     openLeaderboardModal,
