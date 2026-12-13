@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="HYJ 刷題網站導覽、段考重點整理、版本更新日誌與錯題本同步平台" />
-  <title>我的網站</title>
+  <title>HYJ 刷題網站</title>
   <style>
     :root {
       --primary: #2563eb;
@@ -48,7 +48,7 @@
     .cat-btn.active .cat-count { background: rgba(255,255,255,0.22); color: #fff; }
     .cat-btn.is-empty { opacity: 0.72; }
 
-    .post-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr)); gap: 22px; }
+    .post-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 295px), 1fr)); gap: 22px; }
     .post-card { background: var(--card); border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 2px 8px rgba(0,0,0,0.04); transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s; cursor: pointer; position: relative; }
     .post-card:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(15,23,42,0.09); }
     .post-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -73,18 +73,19 @@
     .date { color: var(--muted); white-space: nowrap; }
     .post-title { margin: 0 0 10px; font-size: 18px; line-height: 1.4; color: #0f172a; }
 
-    /* 首頁卡片摘要（底部漸層淡出避免腰斬文字） */
+    /* 首頁卡片摘要（對齊行高並漸層淡出避免腰斬文字） */
     .post-excerpt {
-      margin: 0 0 14px; color: #475569; font-size: 14px; line-height: 1.65;
+      margin: 0 0 14px; color: #475569; font-size: 14px; line-height: 1.6;
       max-height: 112px; overflow: hidden; word-break: break-word; flex: 1;
-      -webkit-mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
-      mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
+      -webkit-mask-image: linear-gradient(to bottom, #000 66%, transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 66%, transparent 100%);
     }
     .post-excerpt p, .post-excerpt div { margin: 0 0 4px; }
     .post-excerpt h2, .post-excerpt h3 { font-size: 15px; margin: 0 0 4px; color: #0f172a; }
     .post-excerpt ul, .post-excerpt ol { padding-left: 18px; margin: 0 0 4px; }
     .post-excerpt a { color: var(--primary); text-decoration: underline; }
     .post-excerpt img { max-height: 54px; width: auto; border-radius: 4px; margin: 4px 4px 4px 0; display: inline-block; vertical-align: middle; border: 1px solid #e2e8f0; }
+    .post-excerpt .rich-table-wrap { margin: 4px 0; }
     .post-excerpt table { width: 100%; border-collapse: collapse; margin: 4px 0; font-size: 12px; }
     .post-excerpt th, .post-excerpt td { border: 1px solid #cbd5e1; padding: 3px 6px; }
     .post-excerpt th { background: #f1f5f9; }
@@ -159,7 +160,8 @@
     .rich-content hr { border: none; border-top: 1px solid #e2e8f0; margin: 16px 0; }
     .rich-content code { background: #f1f5f9; padding: 2px 5px; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 0.9em; }
     .rich-content pre { background: #0f172a; color: #f8fafc; padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 14px; }
-    .rich-content table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 15px; overflow-x: auto; display: block; }
+    .rich-table-wrap { width: 100%; overflow-x: auto; margin: 16px 0; }
+    .rich-content table { width: 100%; border-collapse: collapse; font-size: 15px; }
     .rich-content th, .rich-content td { border: 1px solid #cbd5e1; padding: 10px 12px; text-align: left; min-width: 80px; }
     .rich-content th { background: #f1f5f9; font-weight: 600; color: #0f172a; }
 
@@ -216,7 +218,7 @@
   <div id="img-lightbox" class="lightbox-backdrop" role="dialog" aria-modal="true" onclick="if(event.target===this) closeLightbox()">
     <button type="button" class="lightbox-close" onclick="closeLightbox()" title="關閉 (Esc)">✕</button>
     <div class="lightbox-inner">
-      <img id="lightbox-img" class="lightbox-img" src="" alt="圖片放大預覽" />
+      <img id="lightbox-img" class="lightbox-img" alt="圖片放大預覽" />
       <div class="lightbox-hint">點擊背景或按 Esc 關閉預覽</div>
     </div>
   </div>
@@ -480,13 +482,13 @@
         return escapeHtml(str).replace(/\n/g, '<br>');
       }
       const doc = new DOMParser().parseFromString(str, 'text/html');
-      doc.querySelectorAll('script, style, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
+      doc.querySelectorAll('script, style, link, meta, template, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
           const name = attr.name.toLowerCase();
           const val = String(attr.value || '');
-          if (name.startsWith('on')) el.removeAttribute(attr.name);
-          if (name === 'href' && /^\s*(javascript|vbscript|data):/i.test(val)) {
+          if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') el.removeAttribute(attr.name);
+          if ((name === 'href' || name === 'xlink:href') && /^\s*(javascript|vbscript|data):/i.test(val)) {
             el.removeAttribute(attr.name);
           }
           if (name === 'src') {
@@ -500,6 +502,14 @@
         }
         if (el.tagName === 'IMG') {
           el.setAttribute('loading', 'lazy');
+        }
+      });
+      doc.querySelectorAll('table').forEach(tbl => {
+        if (!tbl.parentElement || !tbl.parentElement.classList.contains('rich-table-wrap')) {
+          const wrap = doc.createElement('div');
+          wrap.className = 'rich-table-wrap';
+          tbl.parentNode.insertBefore(wrap, tbl);
+          wrap.appendChild(tbl);
         }
       });
       return doc.body.innerHTML;
@@ -523,18 +533,32 @@
 
       const cur = stats.cursor;
       const hasCursor = Boolean(cur && (cur.idx > 0 || cur.deckLen > 0));
-      const curPos = cur ? (cur.idx + 1) : 0;
       const curTotal = (cur && cur.deckLen) || stats.totalQuestions || 0;
+      const rawPos = cur ? (cur.idx + 1) : 0;
+      const curPos = curTotal > 0 ? Math.min(curTotal, Math.max(1, rawPos)) : rawPos;
       const hasAnyActivity = stats.doneCount > 0 || stats.wrongCount > 0 || stats.lastVisitedAt > 0 || (cur && cur.idx > 0);
       const visitText = stats.lastVisitedAt ? `🕒 上次練習：${formatRelativeTime(stats.lastVisitedAt)}` : '尚未開始刷題';
       const wrongText = stats.wrongCount > 0 ? `<span class="quiz-wrong-pill">📕 錯題本 ${stats.wrongCount} 題</span>` : '<span>錯題本 0 題</span>';
 
-      const pctBase = curTotal > 0 ? Math.max(stats.doneCount, cur && cur.idx > 0 ? curPos : 0) : 0;
-      const pct = curTotal > 0 && pctBase > 0 ? Math.min(100, Math.round((pctBase / curTotal) * 100)) : 0;
-      const posLabel = hasCursor && curTotal > 0
-        ? `📍 刷到第 ${curPos} / ${curTotal} 題`
-        : (stats.totalQuestions > 0 ? `共 ${stats.totalQuestions} 題` : '');
-      const doneText = stats.doneCount > 0 ? `（已答 ${stats.doneCount} 題）` : '';
+      const pct = stats.totalQuestions > 0 && stats.doneCount > 0
+        ? Math.min(100, Math.round((stats.doneCount / stats.totalQuestions) * 100))
+        : (curTotal > 0 && cur && cur.idx > 0 ? Math.min(100, Math.round((curPos / curTotal) * 100)) : 0);
+
+      const isWrongScope = Boolean(cur && (cur.scope === 'wrong' || cur.mode === 'wrong'));
+      const modeTag = cur && cur.mode === 'crazy' ? '（瘋狂）' : '';
+      let posLabel = '';
+      if (hasCursor && curTotal > 0) {
+        posLabel = isWrongScope
+          ? `📍 錯題本第 ${curPos} / ${curTotal} 題${modeTag}`
+          : `📍 刷到第 ${curPos} / ${curTotal} 題${modeTag}`;
+      } else if (stats.totalQuestions > 0) {
+        posLabel = `共 ${stats.totalQuestions} 題`;
+      }
+      const doneText = stats.doneCount > 0
+        ? (stats.totalQuestions > 0 && curTotal !== stats.totalQuestions
+          ? `（已答 ${stats.doneCount}/${stats.totalQuestions} 題）`
+          : `（已答 ${stats.doneCount} 題）`)
+        : '';
 
       return `
         <div class="quiz-progress-box">
@@ -547,7 +571,7 @@
               <span><strong>${posLabel}</strong>${doneText}</span>
               <span>${stats.isCloudSynced ? '☁️ 已同步' : '💾 本機紀錄'}</span>
             </div>
-            ${curTotal > 0 ? `<div class="quiz-progress-track"><div class="quiz-progress-fill" style="width:${pct}%"></div></div>` : ''}
+            ${(stats.totalQuestions > 0 || curTotal > 0) ? `<div class="quiz-progress-track"><div class="quiz-progress-fill" style="width:${pct}%"></div></div>` : ''}
           ` : ''}
         </div>
       `;
@@ -678,7 +702,7 @@
           <div class="meta-left">
             ${post.pinned ? '<span class="badge badge-pin">📌 置頂</span>' : ''}
             ${post.category ? `<span class="badge">${escapeHtml(post.category)}</span>` : ''}
-            ${isPostNew(post) ? '<span class="badge badge-new">🆕 NEW</span>' : ''}
+            ${isPostNew(post) ? `<span class="badge badge-new">${post.updatedAt && post.updatedAt > (post.createdAt || '') ? '✨ 已更新' : '🆕 NEW'}</span>` : ''}
           </div>
           <div class="meta-right">
             <button type="button" class="bookmark-btn ${isBm ? 'active' : ''}" id="modal-bm-btn">${isBm ? '⭐ 已加入常用' : '☆ 加入常用'}</button>
@@ -688,12 +712,17 @@
         <h2 class="modal-title">${escapeHtml(post.title)}</h2>
         ${post.imageUrl ? `<img class="modal-cover" src="${escapeHtml(post.imageUrl)}" alt="${escapeHtml(post.title)}" />` : ''}
         <div class="rich-content">${formatRichContent(post.content)}</div>
-        ${post.linkUrl ? `<div style="margin-top:24px; padding-top:16px; border-top:1px solid #e2e8f0;"><a class="btn" id="modal-link-btn" href="${escapeHtml(post.linkUrl)}" target="_blank" rel="noopener">${escapeHtml(post.linkText || '前往連結')}</a></div>` : ''}
+        ${post.linkUrl ? `<div style="margin-top:24px; padding-top:16px; border-top:1px solid #e2e8f0;"><a class="btn" id="modal-link-btn" href="${escapeHtml(post.linkUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(post.linkText || '前往連結')}</a></div>` : ''}
       `;
 
       document.getElementById('modal-bm-btn').onclick = () => {
         toggleBookmark(post.id);
-        openPostModal(post.id);
+        const nowBm = bookmarkSet.has(String(post.id));
+        const bmBtn = document.getElementById('modal-bm-btn');
+        if (bmBtn) {
+          bmBtn.classList.toggle('active', nowBm);
+          bmBtn.textContent = nowBm ? '⭐ 已加入常用' : '☆ 加入常用';
+        }
       };
 
       const linkBtn = document.getElementById('modal-link-btn');
@@ -726,8 +755,11 @@
         if (getPublishedPosts().some(p => p.id === id)) {
           openPostModal(id);
         }
+      } else if (document.getElementById('read-modal').style.display === 'flex') {
+        closeModal('read-modal');
       }
     }
+    window.addEventListener('hashchange', checkUrlHashOpen);
 
     function openLightbox(src, alt) {
       if (!src) return;
@@ -741,7 +773,7 @@
     function closeLightbox() {
       const lb = document.getElementById('img-lightbox');
       lb.style.display = 'none';
-      document.getElementById('lightbox-img').src = '';
+      document.getElementById('lightbox-img').removeAttribute('src');
     }
 
     // === 匿名小建議功能 ===
