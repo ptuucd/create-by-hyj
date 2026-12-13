@@ -12,6 +12,7 @@
     LOCAL_VISITS: 'hyj_local_visits_v1',
     LOCAL_CURSOR: 'hyj_local_cursor_v1',
     BOOKMARKS: 'hyj_bookmarks_v1',
+    BOOKMARKS_DIRTY: 'hyj_bookmarks_dirty_v1',
     ENDPOINT: 'hyj_sync_endpoint_v1',
     DISMISSED_NOTICES: 'hyj_dismissed_notices_v1'
   };
@@ -40,6 +41,7 @@
     listeners: [],
     modalInjected: false,
     dockEl: null,
+    dockCollapsed: false,
     toastEl: null,
     toastTimer: null,
     gisLoaded: false,
@@ -294,7 +296,7 @@
     const localVisit = Number(visitMap[quizId]) || 0;
     const localCursor = cursorMap[quizId] || null;
     const cloudCursor = cloud && cloud.lastScope ? decodeCursor(cloud.lastScope) : null;
-    const effectiveCursor = (cloud && (!localCursor || (cloud.updatedAt || 0) >= (localCursor.updatedAt || 0)))
+    const effectiveCursor = (cloudCursor && (!localCursor || (cloud.updatedAt || 0) >= (localCursor.updatedAt || 0)))
       ? cloudCursor
       : localCursor;
 
@@ -308,18 +310,178 @@
     };
   }
 
-  function applyCloudToLocalStorage(progressMap, allowCursorRestore = true) {
-    if (!progressMap || typeof progressMap !== 'object') return;
-    state.progressMap = progressMap;
-    safeWriteJson(KEYS.PROGRESS, progressMap);
+  function isBookmarksDirty() {
+    try { return localStorage.getItem(KEYS.BOOKMARKS_DIRTY) === '1'; } catch (e) { return false; }
+  }
+
+  function setBookmarksDirty(dirty) {
+    try {
+      if (dirty) localStorage.setItem(KEYS.BOOKMARKS_DIRTY, '1');
+      else localStorage.removeItem(KEYS.BOOKMARKS_DIRTY);
+    } catch (e) {}
+  }
+
+  function sameBookmarkList(a, b) {
+    const sa = new Set((Array.isArray(a) ? a : []).map(String));
+    const sb = new Set((Array.isArray(b) ? b : []).map(String));
+    if (sa.size !== sb.size) return false;
+    for (const v of sa) {
+      if (!sb.has(v)) return false;
+    }
+    return true;
+  }
+
+  function applyBookmarksFromCloud(cloudBookmarks, mergeGuest = false) {
+    const remoteArr = Array.isArray(cloudBookmarks) ? cloudBookmarks.map(String) : [];
+    const localRaw = safeReadJson(KEYS.BOOKMARKS, []);
+    const localArr = Array.isArray(localRaw) ? localRaw.map(String) : [];
+    if (mergeGuest) {
+      const merged = Array.from(new Set([...remoteArr, ...localArr]));
+      safeWriteJson(KEYS.BOOKMARKS, merged);
+      return merged;
+    }
+    if (isBookmarksDirty()) {
+      if (state.session && state.apiUrl) {
+        callApi({
+          action: 'syncBookmarks',
+          token: state.session.token,
+          bookmarks: localArr
+        }).then(() => setBookmarksDirty(false)).catch(() => {});
+      }
+      return localArr;
+    }
+    safeWriteJson(KEYS.BOOKMARKS, remoteArr);
+    return remoteArr;
+  }
+
+  function collectLocalMergeItems() {
+    const mergeItems = [];
+    const checkedIds = new Set(Object.keys(KNOWN_QUIZ_KEYS));
+    if (state.attachedQuiz && state.attachedQuiz.quizId) checkedIds.add(state.attachedQuiz.quizId);
 
     const doneMap = safeReadJson(KEYS.LOCAL_DONE, {});
     const visitMap = safeReadJson(KEYS.LOCAL_VISITS, {});
     const cursorMap = safeReadJson(KEYS.LOCAL_CURSOR, {});
 
+    checkedIds.forEach(qid => {
+      if (state.attachedQuiz && state.attachedQuiz.quizId === qid && typeof state.attachedQuiz.getSnapshot === 'function') {
+        const liveSnap = state.attachedQuiz.getSnapshot();
+        const wrongIds = normalizeIds(liveSnap.wrongIds);
+        const doneIds = normalizeIds(liveSnap.doneIds);
+        const lastVisitedAt = Math.max(liveSnap.lastVisitedAt || 0, Number(visitMap[qid]) || 0);
+        const hasLocal = Boolean(
+          wrongIds.length ||
+          doneIds.length ||
+          (liveSnap.cursor && liveSnap.cursor.idx > 0) ||
+          lastVisitedAt > 0
+        );
+        if (hasLocal) {
+          mergeItems.push({
+            quizId: qid,
+            wrongIds,
+            doneIds,
+            totalQuestions: liveSnap.totalQuestions || (KNOWN_QUIZ_KEYS[qid] && KNOWN_QUIZ_KEYS[qid].totalQuestions) || 0,
+            lastScope: liveSnap.cursor ? encodeCursor(liveSnap.cursor) : (liveSnap.lastScope || ''),
+            lastVisitedAt,
+            mergeGuest: true,
+            updatedAt: Date.now()
+          });
+        }
+        return;
+      }
+
+      const cfg = KNOWN_QUIZ_KEYS[qid];
+      let localWrong = null;
+      if (cfg && cfg.wrongKey) {
+        const rawArr = safeReadJson(cfg.wrongKey, null);
+        if (Array.isArray(rawArr)) localWrong = normalizeIds(rawArr);
+      }
+      const localDone = Array.isArray(doneMap[qid]) ? normalizeIds(doneMap[qid]) : null;
+      const localVisit = Number(visitMap[qid]) || 0;
+      const localCursor = cursorMap[qid] || null;
+      const hasLocal = Boolean(
+        (localWrong && localWrong.length > 0) ||
+        (localDone && localDone.length > 0) ||
+        localVisit > 0 ||
+        (localCursor && localCursor.idx > 0)
+      );
+      if (hasLocal) {
+        mergeItems.push({
+          quizId: qid,
+          wrongIds: localWrong || [],
+          doneIds: localDone || [],
+          totalQuestions: (cfg && cfg.totalQuestions) || 0,
+          lastScope: localCursor ? encodeCursor(localCursor) : '',
+          lastVisitedAt: localVisit,
+          mergeGuest: true,
+          updatedAt: (localCursor && localCursor.updatedAt) || localVisit || Date.now()
+        });
+      }
+    });
+
+    return mergeItems;
+  }
+
+  function mergeGuestIntoProgressMap(cloudProgress, mergeItems) {
+    const out = Object.assign({}, cloudProgress || {});
+    (mergeItems || []).forEach(item => {
+      const prev = out[item.quizId];
+      if (!prev) {
+        out[item.quizId] = {
+          wrongIds: item.wrongIds || [],
+          doneIds: item.doneIds || [],
+          totalQuestions: item.totalQuestions || 0,
+          attemptCount: (item.doneIds || []).length,
+          lastScope: item.lastScope || '',
+          lastVisitedAt: item.lastVisitedAt || 0,
+          updatedAt: item.updatedAt || Date.now()
+        };
+      } else {
+        out[item.quizId] = {
+          wrongIds: normalizeIds([...(prev.wrongIds || []), ...(item.wrongIds || [])]),
+          doneIds: normalizeIds([...(prev.doneIds || []), ...(item.doneIds || [])]),
+          totalQuestions: Math.max(Number(prev.totalQuestions) || 0, Number(item.totalQuestions) || 0),
+          attemptCount: Math.max(Number(prev.attemptCount) || 0, (item.doneIds || []).length),
+          lastScope: item.lastScope || prev.lastScope || '',
+          lastVisitedAt: Math.max(Number(prev.lastVisitedAt) || 0, Number(item.lastVisitedAt) || 0),
+          updatedAt: Math.max(Number(prev.updatedAt) || 0, Number(item.updatedAt) || 0)
+        };
+      }
+    });
+    return out;
+  }
+
+  function applyCloudToLocalStorage(progressMap, allowCursorRestore = true, forceOverwrite = false) {
+    if (!progressMap || typeof progressMap !== 'object') return;
+    const prevMap = state.progressMap && Object.keys(state.progressMap).length > 0
+      ? state.progressMap
+      : safeReadJson(KEYS.PROGRESS, {});
+    const mergedMap = forceOverwrite ? {} : Object.assign({}, prevMap);
+
+    const doneMap = safeReadJson(KEYS.LOCAL_DONE, {});
+    const visitMap = safeReadJson(KEYS.LOCAL_VISITS, {});
+    const cursorMap = safeReadJson(KEYS.LOCAL_CURSOR, {});
+    const updatedQids = new Set();
+
     Object.keys(progressMap).forEach(qid => {
       const entry = progressMap[qid];
       if (!entry) return;
+      const localPrev = prevMap[qid];
+      const hasPendingLocal = !forceOverwrite && (
+        Boolean(state.dirtyQueue[qid]) ||
+        Boolean(
+          state.attachedQuiz &&
+          state.attachedQuiz.quizId === qid &&
+          state.hasLocalInteraction &&
+          localPrev &&
+          (Number(localPrev.updatedAt) || 0) > (Number(entry.updatedAt) || 0)
+        )
+      );
+      if (hasPendingLocal) return;
+
+      mergedMap[qid] = entry;
+      updatedQids.add(qid);
+
       const cfg = KNOWN_QUIZ_KEYS[qid];
       if (cfg && cfg.wrongKey && Array.isArray(entry.wrongIds)) {
         safeWriteJson(cfg.wrongKey, normalizeIds(entry.wrongIds));
@@ -336,14 +498,16 @@
       }
     });
 
+    state.progressMap = mergedMap;
+    safeWriteJson(KEYS.PROGRESS, mergedMap);
     safeWriteJson(KEYS.LOCAL_DONE, doneMap);
     safeWriteJson(KEYS.LOCAL_VISITS, visitMap);
     safeWriteJson(KEYS.LOCAL_CURSOR, cursorMap);
 
     if (state.attachedQuiz && state.attachedQuiz.quizId) {
       const qid = state.attachedQuiz.quizId;
-      const entry = progressMap[qid];
-      if (entry && typeof state.attachedQuiz.onCloudUpdate === 'function') {
+      const entry = mergedMap[qid];
+      if (entry && updatedQids.has(qid) && typeof state.attachedQuiz.onCloudUpdate === 'function') {
         try {
           state.attachedQuiz.onCloudUpdate(entry, {
             cursor: decodeCursor(entry.lastScope),
@@ -355,47 +519,12 @@
     notifyListeners();
   }
 
-  async function mergeLocalAfterAuth(cloudProgress, cloudBookmarks) {
-    const mergeItems = [];
-    const checkedIds = new Set(Object.keys(KNOWN_QUIZ_KEYS));
-    if (state.attachedQuiz) checkedIds.add(state.attachedQuiz.quizId);
+  async function mergeLocalAfterAuth(cloudProgress, cloudBookmarks, precollectedItems) {
+    const mergeItems = Array.isArray(precollectedItems) ? precollectedItems : collectLocalMergeItems();
+    const mergedBm = applyBookmarksFromCloud(cloudBookmarks || [], true);
 
-    checkedIds.forEach(qid => {
-      let snap = readLocalKnownSnapshot(qid);
-      if (state.attachedQuiz && state.attachedQuiz.quizId === qid && typeof state.attachedQuiz.getSnapshot === 'function') {
-        const liveSnap = state.attachedQuiz.getSnapshot();
-        snap = {
-          wrongIds: normalizeIds(liveSnap.wrongIds),
-          doneIds: normalizeIds(liveSnap.doneIds),
-          totalQuestions: liveSnap.totalQuestions || snap.totalQuestions,
-          lastVisitedAt: Math.max(liveSnap.lastVisitedAt || 0, snap.lastVisitedAt),
-          lastScope: liveSnap.cursor ? encodeCursor(liveSnap.cursor) : (liveSnap.lastScope || ''),
-          hasLocalData: Boolean(
-            (liveSnap.wrongIds && liveSnap.wrongIds.length) ||
-            (liveSnap.doneIds && liveSnap.doneIds.length) ||
-            (liveSnap.cursor && liveSnap.cursor.idx > 0)
-          )
-        };
-      }
-      if (snap.hasLocalData) {
-        mergeItems.push({
-          quizId: qid,
-          wrongIds: snap.wrongIds,
-          doneIds: snap.doneIds,
-          totalQuestions: snap.totalQuestions,
-          lastScope: snap.lastScope || '',
-          lastVisitedAt: snap.lastVisitedAt,
-          mergeGuest: true,
-          updatedAt: Date.now()
-        });
-      }
-    });
-
-    const localBm = safeReadJson(KEYS.BOOKMARKS, []);
-    const mergedBm = Array.from(new Set([...(cloudBookmarks || []), ...(Array.isArray(localBm) ? localBm : [])]));
-    safeWriteJson(KEYS.BOOKMARKS, mergedBm);
-    if (mergedBm.length > (cloudBookmarks || []).length && state.session) {
-      callApi({ action: 'syncBookmarks', token: state.session.token, bookmarks: mergedBm }).catch(() => {});
+    if (!sameBookmarkList(mergedBm, cloudBookmarks || []) && state.session) {
+      syncBookmarks(mergedBm);
     }
 
     let finalMap = Object.assign({}, cloudProgress || {});
@@ -408,7 +537,7 @@
         });
         if (res.saved) {
           finalMap = Object.assign(finalMap, res.saved);
-          applyCloudToLocalStorage(finalMap, true);
+          applyCloudToLocalStorage(finalMap, true, false);
         }
       } catch (e) {}
     }
@@ -424,12 +553,10 @@
         saveSession(state.session.token, res.user);
       }
       if (Array.isArray(res.bookmarks)) {
-        const localBm = safeReadJson(KEYS.BOOKMARKS, []);
-        const mergedBm = Array.from(new Set([...res.bookmarks, ...(Array.isArray(localBm) ? localBm : [])]));
-        safeWriteJson(KEYS.BOOKMARKS, mergedBm);
+        applyBookmarksFromCloud(res.bookmarks, false);
       }
       if (forceCursorRestore) state.hasLocalInteraction = false;
-      applyCloudToLocalStorage(res.progress || {}, true);
+      applyCloudToLocalStorage(res.progress || {}, true, forceCursorRestore);
       state.syncState = 'synced';
       updateBadgeUI();
       return res.progress || {};
@@ -768,14 +895,17 @@
   }
 
   async function syncBookmarks(bookmarks) {
-    safeWriteJson(KEYS.BOOKMARKS, bookmarks);
+    const clean = Array.from(new Set((Array.isArray(bookmarks) ? bookmarks : []).map(String)));
+    safeWriteJson(KEYS.BOOKMARKS, clean);
     if (!state.session || !state.apiUrl) return;
+    setBookmarksDirty(true);
     try {
       await callApi({
         action: 'syncBookmarks',
         token: state.session.token,
-        bookmarks
+        bookmarks: clean
       });
+      setBookmarksDirty(false);
     } catch (e) {}
   }
 
@@ -814,11 +944,9 @@
       }
       if (includeProgress && res.progress && state.session) {
         if (Array.isArray(res.bookmarks)) {
-          const localBm = safeReadJson(KEYS.BOOKMARKS, []);
-          const mergedBm = Array.from(new Set([...res.bookmarks, ...(Array.isArray(localBm) ? localBm : [])]));
-          safeWriteJson(KEYS.BOOKMARKS, mergedBm);
+          applyBookmarksFromCloud(res.bookmarks, false);
         }
-        applyCloudToLocalStorage(res.progress, true);
+        applyCloudToLocalStorage(res.progress, true, false);
         state.syncState = 'synced';
         updateBadgeUI();
       }
@@ -866,18 +994,21 @@
     if (modal) modal.style.display = 'none';
 
     if (item && item.noticeId) {
-      if (state.session && state.apiUrl) {
-        callApi({
-          action: 'dismissNotice',
-          token: state.session.token,
-          noticeId: item.noticeId
-        }, { keepalive: true }).catch(() => {});
-      } else {
+      const saveLocalDismiss = () => {
         const arr = safeReadJson(KEYS.DISMISSED_NOTICES, []);
         if (!arr.includes(item.noticeId)) {
           arr.push(item.noticeId);
           safeWriteJson(KEYS.DISMISSED_NOTICES, arr.slice(-100));
         }
+      };
+      if (state.session && state.apiUrl) {
+        callApi({
+          action: 'dismissNotice',
+          token: state.session.token,
+          noticeId: item.noticeId
+        }, { keepalive: true }).catch(saveLocalDismiss);
+      } else {
+        saveLocalDismiss();
       }
     }
     if (state.noticesQueue.length > 0) {
@@ -896,24 +1027,28 @@
     });
   }
 
+  function completeAuthLoginFlow(res) {
+    const guestItems = collectLocalMergeItems();
+    const cloudProgress = res.progress || {};
+    const cloudBookmarks = Array.isArray(res.bookmarks) ? res.bookmarks : [];
+    applyBookmarksFromCloud(cloudBookmarks, true);
+    saveSession(res.token, res.user);
+    const optimisticMap = mergeGuestIntoProgressMap(cloudProgress, guestItems);
+    applyCloudToLocalStorage(optimisticMap, true, true);
+    mergeLocalAfterAuth(cloudProgress, cloudBookmarks, guestItems)
+      .then(() => fetchPlatformState(false))
+      .catch(() => {});
+  }
+
   async function registerWithOtp({ email, otp, nickname, password }) {
     const res = await callApi({ action: 'register', email, otp, nickname, password });
-    saveSession(res.token, res.user);
-    applyCloudToLocalStorage(res.progress || {}, true);
-    mergeLocalAfterAuth(res.progress || {}, res.bookmarks || []).then(() => fetchPlatformState(false)).catch(() => {});
+    completeAuthLoginFlow(res);
     return res;
   }
 
   async function loginWithEmail(email, password) {
     const res = await callApi({ action: 'login', email, password });
-    saveSession(res.token, res.user);
-    if (Array.isArray(res.bookmarks)) {
-      const localBm = safeReadJson(KEYS.BOOKMARKS, []);
-      safeWriteJson(KEYS.BOOKMARKS, Array.from(new Set([...res.bookmarks, ...(Array.isArray(localBm) ? localBm : [])])));
-    }
-    applyCloudToLocalStorage(res.progress || {}, true);
-    // 非阻塞背景合併本機資料，讓登入瞬間完成不再多等一輪
-    mergeLocalAfterAuth(res.progress || {}, res.bookmarks || []).then(() => fetchPlatformState(false)).catch(() => {});
+    completeAuthLoginFlow(res);
     return res;
   }
 
@@ -923,13 +1058,7 @@
 
   async function loginWithGoogleCredential(credential) {
     const res = await callApi({ action: 'googleLogin', credential });
-    saveSession(res.token, res.user);
-    if (Array.isArray(res.bookmarks)) {
-      const localBm = safeReadJson(KEYS.BOOKMARKS, []);
-      safeWriteJson(KEYS.BOOKMARKS, Array.from(new Set([...res.bookmarks, ...(Array.isArray(localBm) ? localBm : [])])));
-    }
-    applyCloudToLocalStorage(res.progress || {}, true);
-    mergeLocalAfterAuth(res.progress || {}, res.bookmarks || []).then(() => fetchPlatformState(false)).catch(() => {});
+    completeAuthLoginFlow(res);
     return res;
   }
 
@@ -964,11 +1093,18 @@
         box-shadow: 0 8px 22px rgba(15,23,42,0.28);
         font-family: system-ui, -apple-system, sans-serif;
       }
-      .hyj-sync-pill, .hyj-sync-now-btn, .hyj-sync-lb-btn {
+      .hyj-sync-pill, .hyj-sync-now-btn, .hyj-sync-lb-btn, .hyj-dock-toggle {
         border: none; border-radius: 999px; padding: 7px 11px; font-size: 12.5px; font-weight: 600;
         display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
         font-family: inherit; transition: background 0.15s, transform 0.12s; white-space: nowrap;
       }
+      .hyj-dock-toggle { background: rgba(255,255,255,0.1); color: #cbd5e1; padding: 7px 8px; }
+      .hyj-dock-toggle:hover { background: rgba(255,255,255,0.2); color: #fff; }
+      .hyj-sync-dock.collapsed .hyj-sync-now-btn,
+      .hyj-sync-dock.collapsed .hyj-sync-lb-btn,
+      .hyj-sync-dock.collapsed .hyj-sync-pill { display: none; }
+      .hyj-sync-dock.collapsed .hyj-dock-toggle { padding: 6px 10px; color: #f8fafc; }
+      body.hyj-has-dock { padding-bottom: 68px; }
       .hyj-sync-now-btn { background: #2563eb; color: #fff; }
       .hyj-sync-now-btn:hover { background: #1d4ed8; }
       .hyj-sync-now-btn:disabled { opacity: 0.7; cursor: wait; }
@@ -994,7 +1130,7 @@
       }
       .hyj-auth-card {
         background: #fff; color: #1e293b; width: 100%; max-width: 450px; max-height: 92vh;
-        overflow-y: auto; border-radius: 16px; padding: 24px; position: relative;
+        overflow-y: auto; overflow-x: hidden; border-radius: 16px; padding: 24px; position: relative;
         box-shadow: 0 24px 48px rgba(0,0,0,0.25); box-sizing: border-box;
       }
       .hyj-auth-loading {
@@ -1016,7 +1152,7 @@
       .hyj-auth-tabs { display: flex; gap: 6px; margin: 12px 0 16px; background: #f1f5f9; padding: 4px; border-radius: 10px; }
       .hyj-auth-tab {
         flex: 1; border: none; background: transparent; padding: 8px 6px; border-radius: 7px;
-        cursor: pointer; font-size: 13px; font-weight: 600; color: #475569; font-family: inherit;
+        cursor: pointer; font-size: 13px; font-weight: 600; color: #475569; font-family: inherit; white-space: nowrap;
       }
       .hyj-auth-tab.active { background: #fff; color: #0f172a; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
       .hyj-fg { margin-bottom: 12px; }
@@ -1043,7 +1179,7 @@
       .hyj-divider { display: flex; align-items: center; gap: 10px; margin: 14px 0; font-size: 12px; color: #94a3b8; }
       .hyj-divider::before, .hyj-divider::after { content: ''; flex: 1; height: 1px; background: #e2e8f0; }
       .hyj-status { font-size: 13px; margin-top: 10px; font-weight: 500; min-height: 18px; }
-      .hyj-google-slot { display: flex; justify-content: center; min-height: 44px; align-items: center; }
+      .hyj-google-slot { display: flex; justify-content: center; width: 100%; min-height: 44px; align-items: center; overflow: hidden; }
       .hyj-prof-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
       .hyj-avatar { width: 46px; height: 46px; border-radius: 50%; background: #2563eb; color: #fff; font-size: 20px; font-weight: 800; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
       .hyj-badge-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
@@ -1071,6 +1207,11 @@
       }
       @media (max-width: 560px) {
         .hyj-lb-top3 { grid-template-columns: 1fr; }
+        .hyj-auth-card { padding: 18px 16px; }
+        .hyj-auth-tab { font-size: 12px; padding: 7px 4px; }
+        .hyj-sync-dock { right: 8px; bottom: 8px; padding: 4px; gap: 3px; max-width: calc(100vw - 16px); }
+        .hyj-sync-pill, .hyj-sync-now-btn, .hyj-sync-lb-btn { padding: 6px 8px; font-size: 11.5px; gap: 4px; }
+        .hyj-dock-toggle { padding: 6px 7px; font-size: 11.5px; }
       }
     `;
     document.head.appendChild(style);
@@ -1168,7 +1309,7 @@
 
           <div class="hyj-auth-tabs">
             <button type="button" class="hyj-auth-tab active" data-tab="login">密碼登入</button>
-            <button type="button" class="hyj-auth-tab" data-tab="register">Email 驗證註冊</button>
+            <button type="button" class="hyj-auth-tab" data-tab="register">Email 註冊</button>
             <button type="button" class="hyj-auth-tab" data-tab="reset">忘記密碼</button>
           </div>
 
@@ -1560,10 +1701,13 @@
         }
       });
       slot.innerHTML = '';
+      const cardEl = slot.closest('.hyj-auth-card');
+      const availWidth = slot.clientWidth || (cardEl ? cardEl.clientWidth - 36 : 0) || Math.max(200, (global.innerWidth || 360) - 68);
+      const btnWidth = Math.max(200, Math.min(340, Math.floor(availWidth)));
       global.google.accounts.id.renderButton(slot, {
         theme: 'outline',
         size: 'large',
-        width: 340,
+        width: btnWidth,
         text: 'continue_with',
         locale: 'zh_TW'
       });
@@ -1646,9 +1790,9 @@
 
   function openAuthModal() {
     injectStylesAndModal();
-    renderAuthModalState();
     const modal = document.getElementById('hyj-auth-modal');
     if (modal) modal.style.display = 'flex';
+    renderAuthModalState();
   }
 
   function closeAuthModal() {
@@ -1820,10 +1964,26 @@
     pillBtn.className = 'hyj-sync-pill';
     pillBtn.onclick = openAuthModal;
 
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'hyj-dock-toggle';
+    const applyDockCollapsed = () => {
+      dock.classList.toggle('collapsed', state.dockCollapsed);
+      toggleBtn.textContent = state.dockCollapsed ? '☁️ 同步列' : '»';
+      toggleBtn.title = state.dockCollapsed ? '展開同步功能列' : '收合同步列（避免遮住下方按鈕）';
+    };
+    toggleBtn.onclick = () => {
+      state.dockCollapsed = !state.dockCollapsed;
+      applyDockCollapsed();
+    };
+    applyDockCollapsed();
+
     dock.appendChild(syncBtn);
     dock.appendChild(lbBtn);
     dock.appendChild(pillBtn);
+    dock.appendChild(toggleBtn);
     document.body.appendChild(dock);
+    document.body.classList.add('hyj-has-dock');
     state.dockEl = dock;
     updateBadgeUI();
   }
@@ -1846,7 +2006,7 @@
     if (state.apiUrl && !opts.skipPlatformFetch) {
       const shouldHit = opts.countHit !== false && !state.platformInitDone;
       state.platformInitDone = true;
-      const pfPromise = fetchPlatformState(shouldHit, Boolean(state.session && state.attachedQuiz));
+      const pfPromise = fetchPlatformState(shouldHit, Boolean(state.session));
       if (opts.waitForPlatform) {
         await pfPromise;
       }
