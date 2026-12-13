@@ -344,6 +344,7 @@
       initVisitTracker();
       try {
         const res = await fetch(`./data.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         siteData = await res.json();
         applySiteTheme(siteData.siteTheme || 'blue');
         document.title = siteData.siteTitle || '我的網站';
@@ -418,10 +419,16 @@
       window.HYJ_SYNC.renderLeaderboardSection(body);
     }
 
-    async function refreshPortalLeaderboard() {
+    async function refreshPortalLeaderboard(btnEl) {
       if (!window.HYJ_SYNC) return;
-      await window.HYJ_SYNC.fetchPlatformState(false);
-      renderPortalLeaderboard();
+      const btn = btnEl || document.querySelector('#portal-leaderboard-card .portal-lb-head button');
+      if (btn) btn.disabled = true;
+      try {
+        await window.HYJ_SYNC.fetchPlatformState(false);
+        renderPortalLeaderboard();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function syncPortalNow() {
@@ -431,12 +438,15 @@
         syncBtn.disabled = true;
         syncBtn.textContent = '⏳ 同步中...';
       }
-      await window.HYJ_SYNC.syncNow('pull');
-      if (syncBtn) {
-        syncBtn.disabled = false;
-        syncBtn.textContent = '🔄 立即同步';
+      try {
+        await window.HYJ_SYNC.syncNow('pull');
+        renderPosts();
+      } finally {
+        if (syncBtn) {
+          syncBtn.disabled = false;
+          syncBtn.textContent = '🔄 立即同步';
+        }
       }
-      renderPosts();
     }
 
     function openUserAuthModal() {
@@ -603,6 +613,7 @@
 
         container.innerHTML = `<div class="timeline-wrap">${timelinePosts.map(post => {
           const isNew = isPostNew(post);
+          const safeLink = sanitizeUrl(post.linkUrl, false);
           return `
             <article class="timeline-item ${post.pinned ? 'is-pinned' : ''}" tabindex="0" data-post-id="${escapeHtml(post.id)}">
               <span class="timeline-dot"></span>
@@ -610,13 +621,13 @@
                 <div class="meta-left">
                   <span class="timeline-date">${escapeHtml(post.createdAt || '')}</span>
                   ${post.pinned ? '<span class="badge badge-pin">📌 置頂</span>' : ''}
-                  ${isNew ? '<span class="badge badge-new">🆕 NEW</span>' : ''}
+                  ${isNew ? `<span class="badge badge-new">${post.updatedAt && post.updatedAt > (post.createdAt || '') ? '✨ 已更新' : '🆕 NEW'}</span>` : ''}
                 </div>
                 <span class="read-hint">檢視詳細 →</span>
               </div>
               <h2 class="timeline-title">${escapeHtml(post.title)}</h2>
               <div class="timeline-body rich-content" data-stop-card="1">${formatRichContent(post.content)}</div>
-              ${post.linkUrl ? `<div style="margin-top:14px;"><a class="btn" href="${escapeHtml(post.linkUrl)}" target="_blank" rel="noopener" data-visit-url="${escapeHtml(post.linkUrl)}">${escapeHtml(post.linkText || '前往連結')}</a></div>` : ''}
+              ${safeLink ? `<div style="margin-top:14px;"><a class="btn" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer" data-visit-url="${escapeHtml(safeLink)}">${escapeHtml(post.linkText || '前往連結')}</a></div>` : ''}
             </article>
           `;
         }).join('')}</div>`;
@@ -627,10 +638,12 @@
       container.innerHTML = `<div class="post-grid">${sorted.map(post => {
         const isBm = bookmarkSet.has(String(post.id));
         const isNew = isPostNew(post);
-        const progressHtml = buildQuizProgressHtml(post.linkUrl);
+        const safeLink = sanitizeUrl(post.linkUrl, false);
+        const safeImg = sanitizeUrl(post.imageUrl, true);
+        const progressHtml = buildQuizProgressHtml(safeLink);
         return `
           <article class="post-card ${post.pinned ? 'is-pinned' : ''} ${isBm ? 'is-bookmarked' : ''}" tabindex="0" data-post-id="${escapeHtml(post.id)}">
-            ${post.imageUrl ? `<img src="${escapeHtml(post.imageUrl)}" alt="${escapeHtml(post.title)}" loading="lazy" />` : ''}
+            ${safeImg ? `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(post.title)}" loading="lazy" />` : ''}
             <div class="post-body">
               <div class="post-meta">
                 <div class="meta-left">
@@ -650,7 +663,7 @@
               ${progressHtml}
               <div class="post-footer">
                 <span class="read-hint">點開檢閱全文 →</span>
-                ${post.linkUrl ? `<a class="btn" href="${escapeHtml(post.linkUrl)}" target="_blank" rel="noopener" data-visit-url="${escapeHtml(post.linkUrl)}">${escapeHtml(post.linkText || '前往連結')}</a>` : ''}
+                ${safeLink ? `<a class="btn" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer" data-visit-url="${escapeHtml(safeLink)}">${escapeHtml(post.linkText || '前往連結')}</a>` : ''}
               </div>
             </div>
           </article>
@@ -697,6 +710,8 @@
       const post = getPublishedPosts().find(p => p.id === postId);
       if (!post) return;
       const isBm = bookmarkSet.has(String(post.id));
+      const safeLink = sanitizeUrl(post.linkUrl, false);
+      const safeImg = sanitizeUrl(post.imageUrl, true);
       document.getElementById('modal-content').innerHTML = `
         <div class="post-meta">
           <div class="meta-left">
@@ -710,9 +725,9 @@
           </div>
         </div>
         <h2 class="modal-title">${escapeHtml(post.title)}</h2>
-        ${post.imageUrl ? `<img class="modal-cover" src="${escapeHtml(post.imageUrl)}" alt="${escapeHtml(post.title)}" />` : ''}
+        ${safeImg ? `<img class="modal-cover" src="${escapeHtml(safeImg)}" alt="${escapeHtml(post.title)}" />` : ''}
         <div class="rich-content">${formatRichContent(post.content)}</div>
-        ${post.linkUrl ? `<div style="margin-top:24px; padding-top:16px; border-top:1px solid #e2e8f0;"><a class="btn" id="modal-link-btn" href="${escapeHtml(post.linkUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(post.linkText || '前往連結')}</a></div>` : ''}
+        ${safeLink ? `<div style="margin-top:24px; padding-top:16px; border-top:1px solid #e2e8f0;"><a class="btn" id="modal-link-btn" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer">${escapeHtml(post.linkText || '前往連結')}</a></div>` : ''}
       `;
 
       document.getElementById('modal-bm-btn').onclick = () => {
@@ -726,9 +741,9 @@
       };
 
       const linkBtn = document.getElementById('modal-link-btn');
-      if (linkBtn && window.HYJ_SYNC) {
+      if (linkBtn && window.HYJ_SYNC && safeLink) {
         linkBtn.onclick = () => {
-          const qid = window.HYJ_SYNC.extractQuizIdFromUrl(post.linkUrl);
+          const qid = window.HYJ_SYNC.extractQuizIdFromUrl(safeLink);
           if (qid) window.HYJ_SYNC.recordVisit(qid);
         };
       }
@@ -751,7 +766,12 @@
     function checkUrlHashOpen() {
       const m = String(location.hash || '').match(/^#post=(.+)$/);
       if (m && m[1]) {
-        const id = decodeURIComponent(m[1]);
+        let id = '';
+        try {
+          id = decodeURIComponent(m[1]);
+        } catch (e) {
+          return;
+        }
         if (getPublishedPosts().some(p => p.id === id)) {
           openPostModal(id);
         }
@@ -762,18 +782,25 @@
     window.addEventListener('hashchange', checkUrlHashOpen);
 
     function openLightbox(src, alt) {
-      if (!src) return;
+      const safeSrc = sanitizeUrl(src, true);
+      if (!safeSrc) return;
       const lb = document.getElementById('img-lightbox');
       const img = document.getElementById('lightbox-img');
-      img.src = src;
+      img.src = safeSrc;
       img.alt = alt || '圖片放大預覽';
       lb.style.display = 'flex';
+      document.body.style.overflow = 'hidden';
     }
 
     function closeLightbox() {
       const lb = document.getElementById('img-lightbox');
       lb.style.display = 'none';
       document.getElementById('lightbox-img').removeAttribute('src');
+      const readOpen = document.getElementById('read-modal').style.display === 'flex';
+      const sugOpen = document.getElementById('suggest-modal').style.display === 'flex';
+      if (!readOpen && !sugOpen) {
+        document.body.style.overflow = '';
+      }
     }
 
     // === 匿名小建議功能 ===
@@ -851,6 +878,19 @@
         closeModal('suggest-modal');
       }
     });
+
+    function sanitizeUrl(raw, allowDataImage = false) {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (/^(javascript|vbscript):/i.test(s)) return '';
+      if (/^data:/i.test(s)) {
+        return allowDataImage && /^data:image\/(png|jpe?g|gif|webp);/i.test(s) ? s : '';
+      }
+      if (/^(https?:\/\/|\.{0,2}\/|#)/i.test(s)) return s;
+      // 相對路徑檔名（例如 images/xxx.jpg）
+      if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return s;
+      return '';
+    }
 
     function escapeHtml(str) {
       return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
