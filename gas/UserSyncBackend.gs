@@ -207,6 +207,8 @@ function doPost(e) {
         return jsonOut_(handleAdminLoadDataJson_(body));
       case 'adminCommitDataJson':
         return jsonOut_(handleAdminCommitDataJson_(body));
+      case 'adminUploadImage':
+        return jsonOut_(handleAdminUploadImage_(body));
       default:
         return jsonOut_({ ok: false, error: '未知的操作類型：' + action });
     }
@@ -712,13 +714,14 @@ function handleSyncActivity_(body) {
       const isOk = ev.isCorrect ? 1 : 0;
       const ts = Math.max(0, Number(ev.ts) || now);
       const scope = String(ev.scope || 'all');
+      const mode = String(ev.mode || 'quiz');
 
       totalAnswered++;
       if (isOk) totalCorrect++;
       else totalWrong++;
 
       // 規則 3.1：錯題本重作再寫、重複一直刷同一題／同幾題不予加分
-      if (!qid || scope === 'wrong') return;
+      if (!qid || scope === 'wrong' || mode === 'wrong') return;
       if (!scoredMap[quizId] || typeof scoredMap[quizId] !== 'object') scoredMap[quizId] = {};
       if (scoredMap[quizId][qid] === undefined) {
         scoredMap[quizId][qid] = [ts, isOk];
@@ -1639,6 +1642,43 @@ function handleAdminCommitDataJson_(body) {
     });
     if (putRes.getResponseCode() >= 300) throw new Error('寫入 GitHub 失敗：' + putRes.getContentText());
     return { ok: true };
+  });
+}
+
+function handleAdminUploadImage_(body) {
+  const actor = verifyAdminPermission_(body.token, 'managePosts', false);
+  const ghToken = getPropCached_('COADMIN_GITHUB_TOKEN');
+  if (!ghToken) throw new Error('總管理員尚未啟用協管員雲端橋接權限');
+
+  const base64 = String(body.base64 || '').trim();
+  if (!base64 || base64.length > 4 * 1024 * 1024) {
+    throw new Error('圖片資料無效或超過大小限制');
+  }
+  const rawName = String(body.fileName || '').replace(/[^a-zA-Z0-9._-]/g, '');
+  const extMatch = rawName.match(/\.(png|jpe?g|webp|gif)$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
+  const ym = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM');
+  const uniqueId = Date.now() + '_' + Math.floor(Math.random() * 10000);
+  const imgPath = `images/${ym}/img_${uniqueId}.${ext}`;
+
+  return withLock_(() => {
+    const putRes = UrlFetchApp.fetch(`https://api.github.com/repos/${GITHUB_OWNER_REPO}/contents/${imgPath}`, {
+      method: 'put',
+      headers: {
+        'Authorization': `Bearer ${ghToken}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'HYJ-Admin-Sync'
+      },
+      payload: JSON.stringify({
+        message: `Co-admin (${actor.nickname}) upload ${imgPath}`,
+        content: base64
+      }),
+      muteHttpExceptions: true
+    });
+    if (putRes.getResponseCode() >= 300) {
+      throw new Error('上傳圖片至 GitHub 失敗：' + putRes.getContentText());
+    }
+    return { ok: true, url: imgPath };
   });
 }
 
