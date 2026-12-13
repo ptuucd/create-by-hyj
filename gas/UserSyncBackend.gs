@@ -133,11 +133,15 @@ function doGet(e) {
   const action = (e && e.parameter && e.parameter.action) || 'ping';
   if (action === 'ping') {
     const hasClientId = Boolean(getGoogleClientId_());
+    let emailOtpReady = true;
+    try {
+      emailOtpReady = MailApp.getRemainingDailyQuota() > 0;
+    } catch (e) {}
     return jsonOut_({
       ok: true,
       service: 'hyj-user-sync-v2',
       googleLoginReady: hasClientId,
-      emailOtpReady: true,
+      emailOtpReady,
       ownerGithubBound: Boolean(getPropCached_('COADMIN_GITHUB_TOKEN'))
     });
   }
@@ -229,6 +233,14 @@ function handleSendOtp_(body) {
   if (purpose === 'verifyEmail') {
     const sess = verifyToken_(body.token);
     authUserId = sess.uid;
+  }
+
+  try {
+    if (MailApp.getRemainingDailyQuota() <= 0) {
+      throw new Error('今日系統驗證信寄送配額已用完，請明天再試或改用 Google 一鍵登入');
+    }
+  } catch (qErr) {
+    if (String(qErr && qErr.message || '').includes('配額')) throw qErr;
   }
 
   let emailPayload = null;
@@ -346,7 +358,7 @@ function handleRegister_(body) {
     const pwdHash = hashPasswordFast_(password, salt);
 
     userSheet.appendRow([
-      userId, email, nickname, 'email', '', salt, pwdHash, 'TRUE', '[]', now, now,
+      userId, email, safeCellStr_(nickname), 'email', '', salt, pwdHash, 'TRUE', '[]', now, now,
       'TRUE', 'user', JSON.stringify(DEFAULT_PERMISSIONS)
     ]);
 
@@ -494,7 +506,7 @@ function handleGoogleLogin_(body) {
       const userId = 'g_' + googleSub.slice(0, 20);
       // 依規則 4.1=B：Google 帳號初次登入，站內驗證狀態預設 FALSE，可到個人主頁驗證信箱
       userSheet.appendRow([
-        userId, email, googleName, 'google', googleSub, '', '', 'TRUE', '[]', now, now,
+        userId, email, safeCellStr_(googleName), 'google', googleSub, '', '', 'TRUE', '[]', now, now,
         'FALSE', 'user', JSON.stringify(DEFAULT_PERMISSIONS)
       ]);
       userObj = {
@@ -529,7 +541,7 @@ function handleUpdateProfile_(body) {
     const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
     const userRow = findRowByColumn_(userSheet, 1, session.uid);
     if (!userRow) throw new Error('帳號不存在');
-    userSheet.getRange(userRow.rowIndex, 3).setValue(nickname);
+    userSheet.getRange(userRow.rowIndex, 3).setValue(safeCellStr_(nickname));
 
     const updated = userRow.values.slice();
     updated[2] = nickname;
@@ -635,7 +647,9 @@ function handleSyncProgress_(body) {
           attemptCount = Math.max(prevAttempts, attemptCount);
           totalQuestions = Math.max(prevTotal, totalQuestions);
           lastVisitedAt = Math.max(prevVisited, lastVisitedAt);
-          if (!lastScope) lastScope = prevScope;
+          if (!lastScope || (prevScope && extractCursorIdx_(lastScope) === 0 && extractCursorIdx_(prevScope) > 0)) {
+            lastScope = prevScope;
+          }
         } else if (clientUpdatedAt < prevUpdated) {
           saved[quizId] = {
             wrongIds: prevWrong,
@@ -656,22 +670,22 @@ function handleSyncProgress_(body) {
           if (!lastScope) lastScope = prevScope;
         }
 
-        const nextUpdated = Math.max(now, clientUpdatedAt);
+        const nextUpdated = Math.max(now, prevUpdated + 1);
         const rowData = [
           rowKey, session.uid, quizId,
           JSON.stringify(wrongIds), JSON.stringify(doneIds),
-          totalQuestions, attemptCount, lastScope, lastVisitedAt, nextUpdated
+          totalQuestions, attemptCount, safeCellStr_(lastScope), lastVisitedAt, nextUpdated
         ];
         progSheet.getRange(existing.rowIndex, 1, 1, rowData.length).setValues([rowData]);
         saved[quizId] = {
           wrongIds, doneIds, totalQuestions, attemptCount, lastScope, lastVisitedAt, updatedAt: nextUpdated
         };
       } else {
-        const nextUpdated = Math.max(now, clientUpdatedAt);
+        const nextUpdated = now;
         const rowData = [
           rowKey, session.uid, quizId,
           JSON.stringify(wrongIds), JSON.stringify(doneIds),
-          totalQuestions, attemptCount, lastScope, lastVisitedAt, nextUpdated
+          totalQuestions, attemptCount, safeCellStr_(lastScope), lastVisitedAt, nextUpdated
         ];
         progSheet.appendRow(rowData);
         saved[quizId] = {
@@ -730,13 +744,12 @@ function handleSyncActivity_(body) {
 
     timeSlices.forEach(sl => {
       if (!sl) return;
-      const sec = Math.max(0, Math.min(180, Math.round(Number(sl.sec) || 0)));
+      const sec = Math.max(0, Math.min(300, Math.round(Number(sl.sec) || 0)));
       if (sec <= 0) return;
       const quizId = String(sl.quizId || 'portal').trim().slice(0, 48);
       const ts = Math.max(0, Number(sl.ts) || now);
       // 5 分鐘為一桶，兼具精準時段切分與控制試算表儲存長度
       const bucketTs = Math.floor(ts / 300000) * 300000;
-      activeSeconds += sec;
 
       let hit = null;
       for (let i = timeBuckets.length - 1; i >= 0; i--) {
@@ -746,21 +759,31 @@ function handleSyncActivity_(body) {
         }
       }
       if (hit) {
-        hit.s = Math.min(300, (Number(hit.s) || 0) + sec);
+        const prevS = Number(hit.s) || 0;
+        const nextS = Math.min(300, prevS + sec);
+        const delta = Math.max(0, nextS - prevS);
+        hit.s = nextS;
+        activeSeconds += delta;
       } else {
         timeBuckets.push({ t: bucketTs, q: quizId, s: sec });
+        activeSeconds += sec;
       }
     });
 
-    // 若時間桶過多僅保留近 60 天細項（總 activeSeconds 永遠保留）
-    if (timeBuckets.length > 1500) {
-      timeBuckets.splice(0, timeBuckets.length - 1500);
+    // 控制單格在 Google Sheets 50,000 字元上限內（總 activeSeconds 永遠保留）
+    if (timeBuckets.length > 800) {
+      timeBuckets.splice(0, timeBuckets.length - 800);
+    }
+    let timeBucketsJson = JSON.stringify(timeBuckets);
+    while (timeBucketsJson.length > 45000 && timeBuckets.length > 10) {
+      timeBuckets.splice(0, Math.max(10, Math.floor(timeBuckets.length * 0.15)));
+      timeBucketsJson = JSON.stringify(timeBuckets);
     }
 
     const rowData = [
       session.uid,
       JSON.stringify(scoredMap),
-      JSON.stringify(timeBuckets),
+      timeBucketsJson,
       JSON.stringify(dismissedNotices),
       activeSeconds,
       totalAnswered,
@@ -808,9 +831,9 @@ function handleLogPractice_(body) {
     logSheet.appendRow([
       Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss'),
       session.uid,
-      quizId,
-      String(body.mode || 'practice').slice(0, 24),
-      String(body.scope || 'all').slice(0, 48),
+      safeCellStr_(quizId),
+      safeCellStr_(String(body.mode || 'practice').slice(0, 24)),
+      safeCellStr_(String(body.scope || 'all').slice(0, 48)),
       Math.max(0, Number(body.correct) || 0),
       Math.max(0, Number(body.wrong) || 0)
     ]);
@@ -1123,6 +1146,7 @@ function scoreLeaderboardEntries_(cfg, userProfiles) {
     const accuracy = answered > 0 ? round2_((right / answered) * 100) : 0;
 
     if (answered === 0 && minutes === 0) return;
+    if ((cfg.metricMode === 'right' || cfg.metricMode === 'answered' || cfg.metricMode === 'accuracy') && answered === 0) return;
     if (minAnswered > 0 && answered < minAnswered) return;
 
     let score = 0;
@@ -1186,6 +1210,7 @@ function evalLeaderboardFormula_(formulaCfg, vars) {
 function parseAndEvalExpr_(raw, vars) {
   const cleaned = String(raw || '').replace(/×/g, '*').replace(/÷/g, '/').trim();
   if (!cleaned || cleaned.length > 160) return 0;
+  if (/[^a-zA-Z0-9_.\s()+\-*/]/.test(cleaned)) return 0;
   const tokens = cleaned.match(/[a-zA-Z_]+|\d+(?:\.\d+)?|[()+\-*/]/g);
   if (!tokens) return 0;
   let pos = 0;
@@ -1198,7 +1223,8 @@ function parseAndEvalExpr_(raw, vars) {
     if (tk === '(') {
       consume();
       const v = parseAddSub();
-      if (peek() === ')') consume();
+      if (peek() !== ')') return NaN;
+      consume();
       return v;
     }
     if (tk === '-') {
@@ -1209,11 +1235,18 @@ function parseAndEvalExpr_(raw, vars) {
       consume();
       return parsePrimary();
     }
-    consume();
-    if (/^\d/.test(tk)) return Number(tk) || 0;
-    const key = String(tk || '').toLowerCase();
-    if (Object.prototype.hasOwnProperty.call(vars, key)) return Number(vars[key]) || 0;
-    return 0;
+    if (!tk) return NaN;
+    if (/^\d+(?:\.\d+)?$/.test(tk)) {
+      consume();
+      return Number(tk) || 0;
+    }
+    if (/^[a-zA-Z_]+$/.test(tk)) {
+      consume();
+      const key = String(tk).toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(vars, key)) return Number(vars[key]) || 0;
+      return NaN;
+    }
+    return NaN;
   }
 
   function parseMulDiv() {
@@ -1238,7 +1271,7 @@ function parseAndEvalExpr_(raw, vars) {
   }
 
   const res = parseAddSub();
-  return Number.isFinite(res) ? res : 0;
+  return pos === tokens.length && Number.isFinite(res) ? res : 0;
 }
 
 // ================= 6. 管理員認證（老闆 Token 驗證 & 協管員分權） =================
@@ -1410,7 +1443,7 @@ function handleAdminUpdateUser_(body) {
       userSheet.getRange(userRow.rowIndex, 3).setValue(finalNickname);
     } else if (body.nickname !== undefined) {
       finalNickname = sanitizeNickname_(body.nickname, userRow.values[1]);
-      userSheet.getRange(userRow.rowIndex, 3).setValue(finalNickname);
+      userSheet.getRange(userRow.rowIndex, 3).setValue(safeCellStr_(finalNickname));
     }
 
     if (body.role !== undefined) {
@@ -1458,19 +1491,31 @@ function handleAdminCreateNotice_(body) {
 
 function insertNoticeRow_(ss, targetType, targetUserIds, title, message, createdBy) {
   const sheet = getSheetSafe_(ss, SHEET_NAMES.NOTICES);
-  const row = [
-    'n_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+  const now = Date.now();
+  const nid = 'n_' + now + '_' + Math.floor(Math.random() * 1000);
+  const safeBy = createdBy || '管理員';
+  sheet.appendRow([
+    nid,
+    targetType,
+    JSON.stringify(targetUserIds || []),
+    safeCellStr_(title),
+    safeCellStr_(message),
+    'TRUE',
+    now,
+    safeCellStr_(safeBy),
+    '[]'
+  ]);
+  return [
+    nid,
     targetType,
     JSON.stringify(targetUserIds || []),
     title,
     message,
     'TRUE',
-    Date.now(),
-    createdBy || '管理員',
+    now,
+    safeBy,
     '[]'
   ];
-  sheet.appendRow(row);
-  return row;
 }
 
 function handleAdminListNotices_(body) {
@@ -1515,6 +1560,9 @@ function handleAdminSaveLeaderboard_(body) {
   const enabled = cfg.enabled !== false ? 'TRUE' : 'FALSE';
   const startAt = Math.max(0, Number(cfg.startAt) || 0);
   const endAt = Math.max(0, Number(cfg.endAt) || 0);
+  if (startAt && endAt && endAt <= startAt) {
+    throw new Error('結束結算時間必須晚於開始統計時間');
+  }
   const scopes = Array.isArray(cfg.scopes) && cfg.scopes.length > 0 ? cfg.scopes.map(String) : ['all'];
   const metricMode = ['time', 'answered', 'accuracy', 'right', 'weighted'].includes(cfg.metricMode)
     ? cfg.metricMode
@@ -1529,16 +1577,20 @@ function handleAdminSaveLeaderboard_(body) {
     const sheet = getSheetSafe_(ss, SHEET_NAMES.LEADERBOARDS);
     const existing = findRowByColumn_(sheet, 1, id);
     const createdAt = existing ? (Number(existing.values[10]) || now) : now;
-    const rowData = [
+    const sheetRowData = [
+      id, safeCellStr_(name), enabled, startAt, endAt, JSON.stringify(scopes),
+      metricMode, JSON.stringify(formula), minAnswered, includeAdmins, createdAt, now
+    ];
+    const outRowData = [
       id, name, enabled, startAt, endAt, JSON.stringify(scopes),
       metricMode, JSON.stringify(formula), minAnswered, includeAdmins, createdAt, now
     ];
     if (existing) {
-      sheet.getRange(existing.rowIndex, 1, 1, rowData.length).setValues([rowData]);
+      sheet.getRange(existing.rowIndex, 1, 1, sheetRowData.length).setValues([sheetRowData]);
     } else {
-      sheet.appendRow(rowData);
+      sheet.appendRow(sheetRowData);
     }
-    return { ok: true, leaderboard: rowToLeaderboardObj_(rowData) };
+    return { ok: true, leaderboard: rowToLeaderboardObj_(outRowData) };
   });
 }
 
@@ -1587,7 +1639,8 @@ function handleAdminLoadDataJson_(body) {
   });
   if (res.getResponseCode() !== 200) throw new Error('無法讀取遠端 data.json');
   const meta = JSON.parse(res.getContentText());
-  const data = JSON.parse(Utilities.newBlob(Utilities.base64Decode(meta.content)).getDataAsString('UTF-8'));
+  const cleanB64 = String(meta.content || '').replace(/\s+/g, '');
+  const data = JSON.parse(Utilities.newBlob(Utilities.base64Decode(cleanB64)).getDataAsString('UTF-8'));
   // 絕不外洩總管理員的加密 Token 與金鑰
   delete data.encryptedToken;
   delete data.encryptedUpdatedAt;
@@ -1612,7 +1665,8 @@ function handleAdminCommitDataJson_(body) {
     });
     if (getRes.getResponseCode() !== 200) throw new Error('讀取遠端 data.json 失敗');
     const meta = JSON.parse(getRes.getContentText());
-    const latest = JSON.parse(Utilities.newBlob(Utilities.base64Decode(meta.content)).getDataAsString('UTF-8'));
+    const cleanB64 = String(meta.content || '').replace(/\s+/g, '');
+    const latest = JSON.parse(Utilities.newBlob(Utilities.base64Decode(cleanB64)).getDataAsString('UTF-8'));
 
     const patch = body.patch || {};
     if (mode === 'posts') {
@@ -1636,7 +1690,8 @@ function handleAdminCommitDataJson_(body) {
       payload: JSON.stringify({
         message: String(body.commitMessage || `Co-admin (${actor.nickname}) update ${mode}`),
         content: contentB64,
-        sha: meta.sha
+        sha: meta.sha,
+        branch: 'main'
       }),
       muteHttpExceptions: true
     });
@@ -1671,7 +1726,8 @@ function handleAdminUploadImage_(body) {
       },
       payload: JSON.stringify({
         message: `Co-admin (${actor.nickname}) upload ${imgPath}`,
-        content: base64
+        content: base64,
+        branch: 'main'
       }),
       muteHttpExceptions: true
     });
@@ -1970,13 +2026,28 @@ function round2_(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
+function safeCellStr_(str) {
+  const s = String(str === undefined || str === null ? '' : str);
+  return /^[=+\-@']/.test(s) ? ("'" + s) : s;
+}
+
+function extractCursorIdx_(rawScope) {
+  const str = String(rawScope || '').trim();
+  if (!str.startsWith('@v1|')) return 0;
+  const parts = str.split('|');
+  return Math.max(0, Number(parts[3]) || 0);
+}
+
 function normalizeIdArray_(arr) {
   if (!Array.isArray(arr)) return [];
   const set = new Set();
   arr.forEach(v => {
-    const n = Number(v);
+    if (v === null || v === undefined || typeof v === 'boolean') return;
+    const raw = typeof v === 'string' ? v.trim() : v;
+    if (raw === '') return;
+    const n = Number(raw);
     if (!Number.isNaN(n) && Number.isFinite(n)) set.add(n);
-    else if (typeof v === 'string' && v.trim()) set.add(v.trim());
+    else if (typeof raw === 'string') set.add(raw);
   });
   return Array.from(set).sort((a, b) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b))));
 }
