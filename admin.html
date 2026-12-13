@@ -567,7 +567,7 @@
         <label>首頁卡片封面主圖（選填，若要放多張筆記圖片請直接在下方內文點擊「🖼️ 插入圖片」）</label>
         <input type="file" id="post-image" accept="image/*" />
         <div id="current-image-hint" style="font-size:12px; color:#64748b; margin-top:6px; display:none;">
-          <img id="current-image-thumb" src="" alt="目前封面" style="max-height:64px;border-radius:6px;border:1px solid #cbd5e1;vertical-align:middle;margin-right:8px;" />
+          <img id="current-image-thumb" alt="目前封面" style="max-height:64px;border-radius:6px;border:1px solid #cbd5e1;vertical-align:middle;margin-right:8px;" />
           目前已有封面圖 <label style="display:inline; font-weight:normal; cursor:pointer; margin-left:6px;"><input type="checkbox" id="remove-image-chk" /> 移除現有圖片</label>
         </div>
       </div>
@@ -987,7 +987,7 @@
     const QUIZ_LABEL_MAP = {
       'create-by-hyj': '🏠 主入口網站',
       'pe2-115up': '🏃 體育 115 上學期',
-      'ee-ma-125': '📐 工程數學 (電機)',
+      'ee-ma-125': '🔌 數位邏輯 C125',
       'na-q': '🛡️ 全民國防題庫',
       'qu2-hea-workbook-': '🩺 健康與護理題庫',
       'ee115-2-C-1-2': '⚡ 工業配線 C1~C2'
@@ -1243,13 +1243,16 @@
       document.getElementById('inline-image-input').click();
     }
 
+    let previewCoverObjUrl = '';
+
     function sanitizePastedHtml(htmlStr) {
-      const doc = new DOMParser().parseFromString(htmlStr, 'text/html');
-      doc.querySelectorAll('script, style, meta, link, iframe, object, embed, svg, math, form').forEach(el => el.remove());
+      const cleanedRaw = String(htmlStr || '').replace(/<!--[\s\S]*?-->/g, '');
+      const doc = new DOMParser().parseFromString(cleanedRaw, 'text/html');
+      doc.querySelectorAll('script, style, meta, link, template, iframe, object, embed, svg, math, form').forEach(el => el.remove());
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
           const name = attr.name.toLowerCase();
-          if (name.startsWith('on') || name === 'class' || name === 'id') {
+          if (name.startsWith('on') || name.startsWith('data-') || name === 'class' || name === 'id' || name === 'dir') {
             el.removeAttribute(attr.name);
           }
           if (name === 'style') {
@@ -1339,7 +1342,7 @@
       const { base64, mimeType, ext } = await compressImageToBase64(file);
       const gasUrl = (siteData.suggestionApiUrl || '').trim();
 
-      if (gasUrl) {
+      if (gasUrl && activeToken && suggestionReadKey) {
         const fileName = `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
         const res = await fetch(gasUrl, {
           method: 'POST',
@@ -1360,7 +1363,12 @@
       }
 
       if (!activeToken) {
-        throw new Error('協管員直接貼圖需由總管理員先在「雲端橋接設定」設定圖床 Apps Script，或請改用「插入圖片網址 / Google 雲端圖床」');
+        if (getUserSyncApiUrl()) {
+          const fileName = `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
+          const res = await userSyncCall('adminUploadImage', { base64, mimeType, fileName });
+          if (res && res.url) return res.url;
+        }
+        throw new Error('協管員直接貼圖需由總管理員更新並啟用 Apps Script 雲端橋接');
       }
       const ym = new Date().toISOString().slice(0, 7);
       const uniqueId = Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -1912,9 +1920,14 @@
       const existing = editId ? siteData.posts.find(p => p.id === editId) : null;
       let coverUrl = existing ? existing.imageUrl : '';
       if (document.getElementById('remove-image-chk').checked) coverUrl = '';
+      if (previewCoverObjUrl) {
+        try { URL.revokeObjectURL(previewCoverObjUrl); } catch (e) {}
+        previewCoverObjUrl = '';
+      }
       const fileInput = document.getElementById('post-image');
       if (fileInput.files && fileInput.files[0]) {
-        coverUrl = URL.createObjectURL(fileInput.files[0]);
+        previewCoverObjUrl = URL.createObjectURL(fileInput.files[0]);
+        coverUrl = previewCoverObjUrl;
       }
 
       const contentHtml = sanitizeAdminEditorHtml(getCleanEditorHtml() || '<span style="color:#94a3b8;">（尚未輸入內文）</span>');
@@ -2057,7 +2070,7 @@
       const fromSite = (siteData && siteData.userSyncApiUrl || '').trim();
       if (fromSite) return fromSite;
       try {
-        const ep = JSON.parse(localStorage.getItem('hyj_sync_endpoints_v1') || 'null');
+        const ep = JSON.parse(localStorage.getItem('hyj_sync_endpoint_v1') || 'null');
         if (ep && ep.userSyncApiUrl) return String(ep.userSyncApiUrl).trim();
       } catch (e) {}
       return '';
@@ -2799,11 +2812,17 @@
       const logs = Array.isArray(u.recentLogs) ? u.recentLogs : [];
       const logsHtml = logs.length === 0
         ? '<p style="color:#64748b;">尚無近期練題日誌</p>'
-        : `<div style="max-height:170px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:8px;background:#fff;">${logs.map(l => `
+        : `<div style="max-height:170px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:8px;background:#fff;">${logs.map(l => {
+            const correct = Number(l.correct !== undefined ? l.correct : l.correctCount) || 0;
+            const wrong = Number(l.wrong) || 0;
+            const total = l.answeredCount !== undefined ? (Number(l.answeredCount) || 0) : (correct + wrong);
+            const timeStr = l.time ? String(l.time) : formatDateTimeAdmin(l.timestamp);
+            return `
             <div style="padding:4px 0;border-bottom:1px solid #f1f5f9;font-size:12px;">
-              <strong>${escapeHtml(QUIZ_LABEL_MAP[l.quizId] || l.quizId)}</strong>｜${escapeHtml(l.scope || 'all')} (${escapeHtml(l.mode || 'quiz')})｜答對 ${Number(l.correctCount || 0)} / ${Number(l.answeredCount || 0)} 題｜${escapeHtml(formatDateTimeAdmin(l.timestamp))}
+              <strong>${escapeHtml(QUIZ_LABEL_MAP[l.quizId] || l.quizId)}</strong>｜${escapeHtml(l.scope || 'all')} (${escapeHtml(l.mode || 'quiz')})｜答對 ${correct} / ${total} 題｜${escapeHtml(timeStr)}
             </div>
-          `).join('')}</div>`;
+          `;
+          }).join('')}</div>`;
       document.getElementById('ud-modal-body').innerHTML = `
         <div class="coadmin-status-box">
           <div><strong>User ID：</strong><code>${escapeHtml(u.userId)}</code></div>
@@ -3142,7 +3161,7 @@
         const modeMap = { weighted: '自訂加權', right: '答對題數', answered: '作答數', time: '有效分鐘', accuracy: '正確率%' };
         box.innerHTML = adminLeaderboardsCache.map(lb => {
           const scopeNames = (lb.scopes || ['all']).map(s => s === 'all' ? '全站跨科' : (QUIZ_LABEL_MAP[s] || s)).join('、');
-          const top3 = (lb.top3 || []).map(r => `#${r.rank} ${escapeHtml(r.nickname)} (${r.score}${escapeHtml(lb.unit || '')})`).join(' ｜ ');
+          const top3 = (lb.top3 || []).map(r => `#${r.rank} ${escapeHtml(r.nickname)} (${r.score}${escapeHtml(lb.unitLabel || lb.unit || '')})`).join(' ｜ ');
           const full = Array.isArray(lb.fullRanking) ? lb.fullRanking : [];
           return `
             <div class="lb-card">
@@ -3801,6 +3820,7 @@
       document.getElementById('post-link-text').value = '';
       document.getElementById('post-link-url').value = '';
       document.getElementById('post-image').value = '';
+      document.getElementById('current-image-thumb').removeAttribute('src');
       document.getElementById('current-image-hint').style.display = 'none';
       document.getElementById('publish-btn').textContent = '發布文章';
       document.getElementById('cancel-edit-btn').style.display = 'none';
