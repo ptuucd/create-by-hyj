@@ -276,6 +276,7 @@
         <button type="button" class="admin-tab-btn" data-tab="notices" data-perm="manageNotices" onclick="switchAdminTab('notices')">📣 彈窗通知</button>
         <button type="button" class="admin-tab-btn" data-tab="leaderboards" data-perm="manageLeaderboards" onclick="switchAdminTab('leaderboards')">🏆 排行榜</button>
         <button type="button" class="admin-tab-btn" data-tab="suggestions" data-owner-only="1" onclick="switchAdminTab('suggestions')">💬 建議箱</button>
+        <button type="button" class="admin-tab-btn" data-tab="space" data-owner-only="1" onclick="switchAdminTab('space')">🔒 版主空間</button>
         <button type="button" class="admin-tab-btn" data-tab="cloud" data-owner-only="1" onclick="switchAdminTab('cloud')">🔌 雲端設定</button>
         <button type="button" class="admin-tab-btn" data-tab="posts" data-perm="managePosts" onclick="switchAdminTab('posts')">📝 公告文章</button>
         <button type="button" class="admin-tab-btn" data-tab="site" data-perm="manageSite" onclick="switchAdminTab('site')">⚙️ 網站設定</button>
@@ -418,6 +419,53 @@
       </h3>
       <div id="suggestion-list">
         <p style="color:#64748b; font-size:14px; margin:0;">載入中...</p>
+      </div>
+    </div>
+
+    <!-- 🔒 版主的小空間管理（總管理員專用；資料與影片檔案全存 Google 雲端硬碟，不存 GitHub） -->
+    <div class="panel" id="panel-owner-space" data-section="space" data-owner-only="1" style="display:none;">
+      <h3>
+        <span>🔒 版主的小空間（私人影音／檔案／筆記）</span>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-secondary" onclick="loadAdminOwnerSpaceSummary()">重新整理</button>
+          <a href="./space.html" class="btn btn-sm" style="background:#6d28d9;">🚀 進入版主的小空間</a>
+        </div>
+      </h3>
+      <p style="font-size:13px; color:#64748b; margin:0 0 14px;">
+        ✅ 所有貼文、授權名單與上傳檔案（含圖片、影片與任意檔案）均儲存於你的 <strong>Google 試算表與 Google 雲端硬碟</strong>（<code>HYJ_版主小空間</code>），<strong>完全不會寫入 GitHub</strong>。協管員除非被你明確勾選，否則無法看見入口或存取內容。
+      </p>
+      <div id="admin-space-status-box" class="coadmin-status-box">載入中...</div>
+      <div id="admin-space-controls" style="display:none;">
+        <div class="counter-grid" style="margin-bottom:14px;">
+          <div class="counter-stat-card">
+            <div class="cs-label">私密空間貼文總數</div>
+            <div class="cs-val" id="admin-space-post-count">0</div>
+          </div>
+          <div class="counter-stat-card">
+            <div class="cs-label">已授權可檢視成員</div>
+            <div class="cs-val" id="admin-space-allowed-count">0</div>
+          </div>
+          <div class="counter-stat-card">
+            <div class="cs-label">已綁定版主本人帳號</div>
+            <div class="cs-val" id="admin-space-owner-count">0</div>
+          </div>
+        </div>
+        <div style="margin-bottom:14px;">
+          <a id="admin-space-drive-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline" style="display:none;">📁 開啟 Google 雲端硬碟資料夾 (HYJ_版主小空間) ↗</a>
+        </div>
+        <div class="form-group">
+          <label>快速設定「誰可以看」白名單（勾選可進入版主小空間的註冊會員）</label>
+          <input type="text" id="admin-space-user-search" placeholder="🔎 搜尋會員暱稱或 Email..." oninput="renderAdminSpaceUserPickers()" style="margin-bottom:8px;" />
+          <div id="admin-space-allowed-picker" class="user-picker-box"></div>
+        </div>
+        <div class="form-group" style="padding-top:10px; border-top:1px dashed #cbd5e1;">
+          <label>👑 綁定版主本人的 Google / Email 會員帳號（綁定後在首頁登入該帳號即可直接看到入口並發文管理）</label>
+          <div id="admin-space-owner-picker" class="user-picker-box"></div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button type="button" id="admin-space-save-btn" class="btn btn-sm" onclick="saveAdminOwnerSpacePerms()">💾 儲存授權名單與綁定帳號</button>
+          <a href="./space.html" class="btn btn-sm btn-outline">前往發文 / 上傳影片與檔案 →</a>
+        </div>
       </div>
     </div>
 
@@ -948,7 +996,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=5"></script>
+  <script src="./hyj-sync.js?v=6"></script>
   <script>
     const CONFIG = {
       owner: 'ptuucd',
@@ -2539,6 +2587,9 @@
       if (adminSession.isOwner && activeToken && getUserSyncApiUrl()) {
         await ensureOwnerExchangeJwt();
       }
+      if (adminSession.isOwner && String(location.hash || '') === '#space') {
+        switchAdminTab('space');
+      }
       refreshPermittedAdminPanels();
       if (hasAdminPerm('managePosts')) checkLocalAutosave();
     }
@@ -2549,6 +2600,7 @@
       if (hasAdminPerm('viewUsers')) loadAdminUsers();
       if (hasAdminPerm('manageNotices')) loadAdminNotices();
       if (hasAdminPerm('manageLeaderboards')) loadAdminLeaderboards();
+      if (adminSession.isOwner) loadAdminOwnerSpaceSummary();
     }
 
     async function loadSiteData() {
@@ -3422,6 +3474,132 @@
       }
     }
 
+    let adminSpaceState = null;
+    let adminSpaceAllowedDraft = new Set();
+    let adminSpaceOwnerDraft = new Set();
+
+    async function loadAdminOwnerSpaceSummary() {
+      if (!adminSession.isOwner) return;
+      const box = document.getElementById('admin-space-status-box');
+      const ctrl = document.getElementById('admin-space-controls');
+      if (!box || !ctrl) return;
+      if (!getUserSyncApiUrl()) {
+        ctrl.style.display = 'none';
+        box.textContent = '尚未設定會員與全站系統 Apps Script 網址（請至「🔌 雲端設定」完成設定）。';
+        return;
+      }
+      box.textContent = '正在讀取版主的小空間設定...';
+      try {
+        if (!adminSession.ownerJwt && activeToken) {
+          await ensureOwnerExchangeJwt();
+        }
+        const data = await userSyncCall('ownerSpaceGetState');
+        adminSpaceState = data;
+        const cfg = data.config || {};
+        adminSpaceAllowedDraft = new Set((cfg.allowedUserIds || []).map(String));
+        adminSpaceOwnerDraft = new Set((cfg.spaceOwnerUserIds || []).map(String));
+        document.getElementById('admin-space-post-count').textContent = String((data.posts || []).length);
+        document.getElementById('admin-space-allowed-count').textContent = String(adminSpaceAllowedDraft.size);
+        document.getElementById('admin-space-owner-count').textContent = String(adminSpaceOwnerDraft.size);
+
+        const dLink = document.getElementById('admin-space-drive-link');
+        if (data.folderUrl && /^https:\/\/drive\.google\.com\//i.test(data.folderUrl)) {
+          dLink.href = data.folderUrl;
+          dLink.style.display = 'inline-flex';
+        } else {
+          dLink.style.display = 'none';
+        }
+
+        box.innerHTML = '✅ <strong>版主的小空間後端已連線！</strong>（若首次上傳檔案尚未授權雲端硬碟，請到 Apps Script 執行一次 <code>setupOwnerSpace</code> 並同意授權。）';
+        ctrl.style.display = 'block';
+        renderAdminSpaceUserPickers();
+      } catch (err) {
+        ctrl.style.display = 'none';
+        if (/未知的操作類型.*ownerSpaceGetState/.test(err.message || '')) {
+          box.innerHTML = '⚠️ <strong>Google Apps Script 尚未更新：</strong>請將最新 <code>create-by-hyj/gas/UserSyncBackend.gs</code> 完整貼回你的 Apps Script，先執行一次 <code>setupOwnerSpace</code> 同意雲端硬碟授權，再「部署 → 管理部署作業 → 編輯 → 建立新版本 → 部署」。';
+        } else {
+          box.textContent = '讀取失敗：' + (err.message || err);
+        }
+      }
+    }
+
+    function renderAdminSpaceUserPickers() {
+      if (!adminSpaceState) return;
+      const users = adminSpaceState.users || [];
+      const kw = (document.getElementById('admin-space-user-search').value || '').trim().toLowerCase();
+      document.getElementById('admin-space-allowed-count').textContent = String(adminSpaceAllowedDraft.size);
+      document.getElementById('admin-space-owner-count').textContent = String(adminSpaceOwnerDraft.size);
+
+      const filtered = users.filter(u => {
+        if (!kw) return true;
+        return `${u.nickname || ''} ${u.email || ''} ${u.userId || ''}`.toLowerCase().includes(kw);
+      });
+
+      const allowEl = document.getElementById('admin-space-allowed-picker');
+      const ownerEl = document.getElementById('admin-space-owner-picker');
+      if (allowEl) {
+        allowEl.innerHTML = filtered.length > 0 ? filtered.map(u => {
+          const isOwnerAcct = adminSpaceOwnerDraft.has(u.userId);
+          return `<label class="perm-chip" style="display:flex;justify-content:space-between;align-items:center;margin:2px 0;">
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+              <input type="checkbox" ${adminSpaceAllowedDraft.has(u.userId) || isOwnerAcct ? 'checked' : ''} ${isOwnerAcct ? 'disabled' : ''} data-adm-sp-allow="${escapeHtml(u.userId)}" />
+              <strong>${escapeHtml(u.nickname || '')}</strong>
+              <span style="color:#64748b;font-size:12px;">${escapeHtml(u.email || '')}</span>
+            </span>
+            <span style="font-size:11px;color:#475569;">${isOwnerAcct ? '版主本人' : (u.role === 'admin' ? '協管員' : '會員')}</span>
+          </label>`;
+        }).join('') : '<div style="padding:8px;color:#64748b;font-size:12.5px;">找不到符合的註冊會員</div>';
+        allowEl.querySelectorAll('input[data-adm-sp-allow]').forEach(chk => {
+          chk.addEventListener('change', () => {
+            if (chk.checked) adminSpaceAllowedDraft.add(chk.dataset.admSpAllow);
+            else adminSpaceAllowedDraft.delete(chk.dataset.admSpAllow);
+            document.getElementById('admin-space-allowed-count').textContent = String(adminSpaceAllowedDraft.size);
+          });
+        });
+      }
+      if (ownerEl) {
+        ownerEl.innerHTML = filtered.length > 0 ? filtered.map(u => `
+          <label class="perm-chip" style="display:flex;justify-content:space-between;align-items:center;margin:2px 0;">
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+              <input type="checkbox" ${adminSpaceOwnerDraft.has(u.userId) ? 'checked' : ''} data-adm-sp-owner="${escapeHtml(u.userId)}" />
+              <strong>${escapeHtml(u.nickname || '')}</strong>
+              <span style="color:#64748b;font-size:12px;">${escapeHtml(u.email || '')}</span>
+            </span>
+            <span style="font-size:11px;color:#6d28d9;">${adminSpaceOwnerDraft.has(u.userId) ? '已綁定版主' : '設為版主'}</span>
+          </label>
+        `).join('') : '<div style="padding:8px;color:#64748b;font-size:12.5px;">找不到符合的註冊會員</div>';
+        ownerEl.querySelectorAll('input[data-adm-sp-owner]').forEach(chk => {
+          chk.addEventListener('change', () => {
+            if (chk.checked) adminSpaceOwnerDraft.add(chk.dataset.admSpOwner);
+            else adminSpaceOwnerDraft.delete(chk.dataset.admSpOwner);
+            renderAdminSpaceUserPickers();
+          });
+        });
+      }
+    }
+
+    async function saveAdminOwnerSpacePerms() {
+      if (!adminSession.isOwner) return;
+      const btn = document.getElementById('admin-space-save-btn');
+      btn.disabled = true;
+      btn.textContent = '儲存中...';
+      try {
+        await userSyncCall('ownerSpaceSaveConfig', {
+          config: {
+            allowedUserIds: Array.from(adminSpaceAllowedDraft),
+            spaceOwnerUserIds: Array.from(adminSpaceOwnerDraft)
+          }
+        });
+        showToast('已儲存版主小空間授權名單與綁定帳號！');
+        await loadAdminOwnerSpaceSummary();
+      } catch (err) {
+        alert('儲存失敗：' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '💾 儲存授權名單與綁定帳號';
+      }
+    }
+
     // === 匿名小建議與會員同步設定 ===
     async function copySugKey() {
       try {
@@ -3489,7 +3667,7 @@
         const data = await res.json();
         if (!data.ok) throw new Error(data.error || '服務異常');
         statusEl.style.color = '#16a34a';
-        statusEl.textContent = `連線正常！Google 登入：${data.googleLoginReady ? '已就緒' : '後端未填 Client ID'}｜Gmail 驗證信：${data.emailOtpReady ? '可用' : '今日額度不足'}`;
+        statusEl.textContent = `連線正常！Google 登入：${data.googleLoginReady ? '已就緒' : '後端未填 Client ID'}｜Gmail 驗證信：${data.emailOtpReady ? '可用' : '今日額度不足'}｜版主空間：${data.ownerSpaceSupported ? '已支援' : '待更新部署 UserSyncBackend.gs'}`;
       } catch (err) {
         statusEl.style.color = '#dc2626';
         statusEl.textContent = '連線失敗：' + err.message;
