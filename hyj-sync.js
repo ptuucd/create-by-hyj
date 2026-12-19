@@ -54,6 +54,8 @@
     totalViews: 0,
     leaderboards: [],
     activeLeaderboardIdx: 0,
+    canAccessOwnerSpace: false,
+    canManageOwnerSpace: false,
     noticesQueue: [],
     shownNoticeIds: new Set(),
     platformInitDone: false,
@@ -204,6 +206,8 @@
     state.lastTouchTs = 0;
     state.confirmedMs = 0;
     state.session = null;
+    state.canAccessOwnerSpace = false;
+    state.canManageOwnerSpace = false;
     try { localStorage.removeItem(KEYS.SESSION); } catch (e) {}
 
     if (clearLocalUserData) {
@@ -1032,6 +1036,12 @@
         includeProgress: Boolean(includeProgress && state.session)
       });
 
+      if (typeof res.canAccessOwnerSpace === 'boolean') {
+        state.canAccessOwnerSpace = res.canAccessOwnerSpace;
+      }
+      if (typeof res.canManageOwnerSpace === 'boolean') {
+        state.canManageOwnerSpace = res.canManageOwnerSpace;
+      }
       if (typeof res.totalViews === 'number') {
         state.totalViews = res.totalViews;
         renderSiteCounterFooter(true);
@@ -2213,6 +2223,8 @@
     renderLeaderboardSection,
     getLeaderboards: () => state.leaderboards,
     getTotalViews: () => state.totalViews,
+    canAccessOwnerSpace: () => Boolean(state.canAccessOwnerSpace),
+    canManageOwnerSpace: () => Boolean(state.canManageOwnerSpace),
     fetchPlatformState,
     pullAllProgress,
     pushQuizProgress,
