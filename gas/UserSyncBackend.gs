@@ -11,7 +11,9 @@ const SHEET_NAMES = {
   STATS: 'UserStats',
   LEADERBOARDS: 'Leaderboards',
   NOTICES: 'Notices',
-  COUNTERS: 'SiteCounters'
+  COUNTERS: 'SiteCounters',
+  OWNER_SPACE_POSTS: 'OwnerSpacePosts',
+  OWNER_SPACE_CONFIG: 'OwnerSpaceConfig'
 };
 
 const GITHUB_OWNER_REPO = 'ptuucd/create-by-hyj';
@@ -65,6 +67,14 @@ function getSchemaMap_() {
     ],
     [SHEET_NAMES.COUNTERS]: [
       'pageId', 'count', 'updatedAt'
+    ],
+    [SHEET_NAMES.OWNER_SPACE_POSTS]: [
+      'itemId', 'title', 'content', 'category', 'pinned',
+      'visibility', 'allowedUserIdsJson', 'attachmentsJson',
+      'createdAt', 'updatedAt', 'createdBy'
+    ],
+    [SHEET_NAMES.OWNER_SPACE_CONFIG]: [
+      'configKey', 'valueJson', 'updatedAt'
     ]
   };
 }
@@ -82,6 +92,11 @@ function setupDatabase() {
 
   getOrCreateSecret_('TOKEN_SECRET');
   getOrCreateSecret_('SERVER_PEPPER');
+  try {
+    getOrCreateOwnerSpaceFolder_(ss, loadOwnerSpaceConfig_(ss));
+  } catch (e) {
+    Logger.log('版主小空間資料夾初始化略過（如需上傳檔案請執行 setupOwnerSpace 授權雲端硬碟）：' + (e.message || e));
+  }
   Logger.log('資料庫與安全密鑰初始化/升級完成！');
 }
 
@@ -142,7 +157,8 @@ function doGet(e) {
       service: 'hyj-user-sync-v2',
       googleLoginReady: hasClientId,
       emailOtpReady,
-      ownerGithubBound: Boolean(getPropCached_('COADMIN_GITHUB_TOKEN'))
+      ownerGithubBound: Boolean(getPropCached_('COADMIN_GITHUB_TOKEN')),
+      ownerSpaceSupported: true
     });
   }
   return jsonOut_({ ok: false, error: 'Unsupported GET action' });
@@ -213,6 +229,24 @@ function doPost(e) {
         return jsonOut_(handleAdminCommitDataJson_(body));
       case 'adminUploadImage':
         return jsonOut_(handleAdminUploadImage_(body));
+      case 'ownerSpaceGetState':
+        return jsonOut_(handleOwnerSpaceGetState_(body));
+      case 'ownerSpaceSavePost':
+        return jsonOut_(handleOwnerSpaceSavePost_(body));
+      case 'ownerSpaceDeletePost':
+        return jsonOut_(handleOwnerSpaceDeletePost_(body));
+      case 'ownerSpaceSaveConfig':
+        return jsonOut_(handleOwnerSpaceSaveConfig_(body));
+      case 'ownerSpaceUploadSmallFile':
+        return jsonOut_(handleOwnerSpaceUploadSmallFile_(body));
+      case 'ownerSpaceInitUpload':
+        return jsonOut_(handleOwnerSpaceInitUpload_(body));
+      case 'ownerSpaceUploadChunk':
+        return jsonOut_(handleOwnerSpaceUploadChunk_(body));
+      case 'ownerSpaceFinalizeUpload':
+        return jsonOut_(handleOwnerSpaceFinalizeUpload_(body));
+      case 'ownerSpaceTrashFiles':
+        return jsonOut_(handleOwnerSpaceTrashFiles_(body));
       default:
         return jsonOut_({ ok: false, error: '未知的操作類型：' + action });
     }
@@ -908,6 +942,8 @@ function handleGetPlatformState_(body) {
   let progress = null;
   let bookmarks = null;
   let dismissedSet = new Set();
+  let canAccessOwnerSpace = false;
+  let canManageOwnerSpace = false;
   if (session && session.uid && session.role !== 'owner') {
     const userRow = findRowByColumn_(getSheetSafe_(ss, SHEET_NAMES.USERS), 1, session.uid);
     if (userRow) {
@@ -920,7 +956,15 @@ function handleGetPlatformState_(body) {
         bookmarks = safeParseJson_(userRow.values[8], []);
         progress = loadUserProgressMap_(getSheetSafe_(ss, SHEET_NAMES.PROGRESS), session.uid);
       }
+      try {
+        const spCfg = readOwnerSpaceConfigLight_(ss);
+        canManageOwnerSpace = spCfg.spaceOwnerUserIds.indexOf(currentUserObj.userId) !== -1;
+        canAccessOwnerSpace = canManageOwnerSpace || spCfg.allowedUserIds.indexOf(currentUserObj.userId) !== -1;
+      } catch (e) {}
     }
+  } else if (session && session.role === 'owner') {
+    canAccessOwnerSpace = true;
+    canManageOwnerSpace = true;
   }
 
   const notices = computePendingNotices_(ss, session && session.role !== 'owner' ? session.uid : '', dismissedSet);
@@ -932,7 +976,9 @@ function handleGetPlatformState_(body) {
     pageViews,
     user: currentUserObj,
     notices,
-    leaderboards
+    leaderboards,
+    canAccessOwnerSpace,
+    canManageOwnerSpace
   };
   if (progress !== null) out.progress = progress;
   if (bookmarks !== null) out.bookmarks = bookmarks;
@@ -2069,4 +2115,844 @@ function jsonOut_(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ================= 9. 版主的小空間（私人貼文、白名單控管、Google 雲端硬碟影音與檔案上傳） =================
+
+const OWNER_SPACE_DEFAULT_FOLDER_NAME = 'HYJ_版主小空間';
+const OWNER_SPACE_ALLOWED_ORIGINS = ['https://ptuucd.github.io'];
+const OWNER_SPACE_MAX_SMALL_FILE_B64 = 6 * 1024 * 1024; // 約 4.5 MB 原檔
+const OWNER_SPACE_MAX_CHUNK_B64 = 4 * 1024 * 1024;      // 約 3 MB 單片
+const OWNER_SPACE_MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB 安全上限
+
+/**
+ * 【版主首次啟用執行】自動建立工作表並觸發 Google 雲端硬碟授權與建立專屬資料夾
+ */
+function setupOwnerSpace() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const schemas = getSchemaMap_();
+  ensureSheetSchema_(ss, SHEET_NAMES.OWNER_SPACE_POSTS, schemas[SHEET_NAMES.OWNER_SPACE_POSTS]);
+  ensureSheetSchema_(ss, SHEET_NAMES.OWNER_SPACE_CONFIG, schemas[SHEET_NAMES.OWNER_SPACE_CONFIG]);
+  const cfg = loadOwnerSpaceConfig_(ss);
+  const folder = getOrCreateOwnerSpaceFolder_(ss, cfg);
+  Logger.log('版主的小空間已就緒！Google 雲端硬碟資料夾：' + folder.getName() + ' (ID: ' + folder.getId() + ')');
+  return { folderId: folder.getId(), folderUrl: folder.getUrl() };
+}
+
+function getDefaultOwnerSpaceConfig_() {
+  return {
+    spaceTitle: '版主的小空間',
+    spaceSubtitle: '僅限版主與授權成員檢視的私密空間（檔案全數存於 Google 雲端硬碟，不存於 GitHub）',
+    spaceOwnerUserIds: [],
+    allowedUserIds: [],
+    categories: ['日常隨筆', '影音收藏', '檔案資料', '私密筆記'],
+    folderId: ''
+  };
+}
+
+function normalizeOwnerSpaceConfig_(raw) {
+  const def = getDefaultOwnerSpaceConfig_();
+  if (!raw || typeof raw !== 'object') return def;
+  const uniqStrs = (arr, max) => {
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set();
+    const out = [];
+    arr.forEach(v => {
+      const s = String(v || '').trim().slice(0, 64);
+      if (s && !seen.has(s) && out.length < (max || 500)) {
+        seen.add(s);
+        out.push(s);
+      }
+    });
+    return out;
+  };
+  const cats = uniqStrs(raw.categories, 30).map(c => c.slice(0, 24)).filter(Boolean);
+  return {
+    spaceTitle: String(raw.spaceTitle || def.spaceTitle).trim().slice(0, 40) || def.spaceTitle,
+    spaceSubtitle: String(raw.spaceSubtitle !== undefined ? raw.spaceSubtitle : def.spaceSubtitle).trim().slice(0, 200),
+    spaceOwnerUserIds: uniqStrs(raw.spaceOwnerUserIds, 20),
+    allowedUserIds: uniqStrs(raw.allowedUserIds, 500),
+    categories: cats.length > 0 ? cats : def.categories.slice(),
+    folderId: isValidDriveFileId_(raw.folderId) ? String(raw.folderId).trim() : ''
+  };
+}
+
+function readOwnerSpaceConfigLight_(ss) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.OWNER_SPACE_CONFIG);
+  if (!sheet) return getDefaultOwnerSpaceConfig_();
+  const row = findRowByColumn_(sheet, 1, 'main');
+  if (!row) return getDefaultOwnerSpaceConfig_();
+  return normalizeOwnerSpaceConfig_(safeParseJson_(row.values[1], {}));
+}
+
+function loadOwnerSpaceConfig_(ss) {
+  const sheet = getSheetSafe_(ss, SHEET_NAMES.OWNER_SPACE_CONFIG);
+  const row = findRowByColumn_(sheet, 1, 'main');
+  if (!row) return getDefaultOwnerSpaceConfig_();
+  return normalizeOwnerSpaceConfig_(safeParseJson_(row.values[1], {}));
+}
+
+function saveOwnerSpaceConfigObj_(ss, cfgObj) {
+  const clean = normalizeOwnerSpaceConfig_(cfgObj);
+  const sheet = getSheetSafe_(ss, SHEET_NAMES.OWNER_SPACE_CONFIG);
+  const existing = findRowByColumn_(sheet, 1, 'main');
+  const now = Date.now();
+  const jsonStr = JSON.stringify(clean);
+  if (jsonStr.length > 48000) {
+    throw new Error('設定資料過長，請精簡授權名單或分類數量');
+  }
+  if (existing) {
+    sheet.getRange(existing.rowIndex, 1, 1, 3).setValues([['main', jsonStr, now]]);
+  } else {
+    sheet.appendRow(['main', jsonStr, now]);
+  }
+  if (clean.folderId) {
+    PropertiesService.getScriptProperties().setProperty('OWNER_SPACE_FOLDER_ID', clean.folderId);
+    MEMO_PROPS_.OWNER_SPACE_FOLDER_ID = clean.folderId;
+  }
+  return clean;
+}
+
+function resolveOwnerSpaceAccess_(token, ss) {
+  const sess = verifyToken_(token);
+  const cfg = readOwnerSpaceConfigLight_(ss);
+  if (sess.role === 'owner') {
+    return {
+      isPrimaryOwner: true,
+      isSpaceOwner: true,
+      isAllowed: true,
+      uid: '_owner_',
+      nickname: '總管理員',
+      email: 'owner@hyj-admin',
+      config: cfg
+    };
+  }
+  const userRow = findRowByColumn_(getSheetSafe_(ss, SHEET_NAMES.USERS), 1, sess.uid);
+  if (!userRow) throw new Error('帳號不存在或已被移除，請重新登入');
+  const u = rowToUserObj_(userRow.values);
+  const isSpaceOwner = cfg.spaceOwnerUserIds.indexOf(u.userId) !== -1;
+  const isAllowed = isSpaceOwner || cfg.allowedUserIds.indexOf(u.userId) !== -1;
+  return {
+    isPrimaryOwner: false,
+    isSpaceOwner,
+    isAllowed,
+    uid: u.userId,
+    nickname: u.nickname,
+    email: u.email,
+    config: cfg
+  };
+}
+
+function wrapDriveError_(err) {
+  const msg = String((err && err.message) || err || '');
+  if (/permission|auth|DriveApp|scope|insufficient|403|401/i.test(msg)) {
+    return new Error('尚未完成 Google 雲端硬碟授權：請至 Apps Script 貼上最新版 UserSyncBackend.gs，先執行一次「setupOwnerSpace」並同意授權，再「部署 → 管理部署作業 → 建立新版本」重新部署。（原始訊息：' + msg + '）');
+  }
+  return err instanceof Error ? err : new Error(msg);
+}
+
+function getOrCreateOwnerSpaceFolder_(ss, cfg) {
+  const candidateId = (cfg && cfg.folderId) || getPropCached_('OWNER_SPACE_FOLDER_ID') || '';
+  if (candidateId && isValidDriveFileId_(candidateId)) {
+    try {
+      const f = DriveApp.getFolderById(candidateId);
+      if (f && !f.isTrashed()) {
+        if (cfg && cfg.folderId !== candidateId) {
+          cfg.folderId = candidateId;
+          saveOwnerSpaceConfigObj_(ss, cfg);
+        }
+        return f;
+      }
+    } catch (e) {
+      if (/permission|auth|scope/i.test(String(e && e.message || e))) {
+        throw wrapDriveError_(e);
+      }
+    }
+  }
+  try {
+    const folder = DriveApp.createFolder(OWNER_SPACE_DEFAULT_FOLDER_NAME);
+    const fid = folder.getId();
+    PropertiesService.getScriptProperties().setProperty('OWNER_SPACE_FOLDER_ID', fid);
+    MEMO_PROPS_.OWNER_SPACE_FOLDER_ID = fid;
+    const latestCfg = loadOwnerSpaceConfig_(ss);
+    latestCfg.folderId = fid;
+    saveOwnerSpaceConfigObj_(ss, latestCfg);
+    return folder;
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
+function isValidDriveFileId_(id) {
+  return /^[a-zA-Z0-9_-]{10,120}$/.test(String(id || '').trim());
+}
+
+function isFileInFolder_(file, folderId) {
+  if (!file || !folderId) return false;
+  const parents = file.getParents();
+  while (parents.hasNext()) {
+    const p = parents.next();
+    if (String(p.getId()) === String(folderId)) return true;
+  }
+  return false;
+}
+
+function sanitizeDriveFileName_(raw) {
+  const cleaned = String(raw || 'file')
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .trim();
+  return (cleaned || 'file').slice(0, 140);
+}
+
+function detectAttachmentKind_(mimeType, name) {
+  const m = String(mimeType || '').toLowerCase();
+  const n = String(name || '').toLowerCase();
+  if (m.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif|heic)$/.test(n)) return 'image';
+  if (m.startsWith('video/') || /\.(mp4|mov|webm|mkv|avi|m4v|3gp|ogv)$/.test(n)) return 'video';
+  if (m.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|flac|aac)$/.test(n)) return 'audio';
+  if (m === 'application/pdf' || /\.pdf$/.test(n)) return 'pdf';
+  if (/\.(zip|rar|7z|tar|gz)$/.test(n)) return 'archive';
+  if (/\.(docx?|pptx?|xlsx?|csv|txt|md)$/.test(n) || m.includes('document') || m.includes('presentation') || m.includes('spreadsheet') || m.startsWith('text/')) return 'doc';
+  return 'file';
+}
+
+function buildDriveAttachmentObj_(file, metaOverride) {
+  const fid = String(file.getId());
+  const name = sanitizeDriveFileName_((metaOverride && metaOverride.name) || file.getName() || 'file');
+  const mimeType = String((metaOverride && metaOverride.mimeType) || file.getMimeType() || 'application/octet-stream').slice(0, 120);
+  let size = 0;
+  try { size = Number(file.getSize()) || 0; } catch (e) {}
+  if (!size && metaOverride && Number(metaOverride.size) > 0) size = Number(metaOverride.size);
+  const kind = detectAttachmentKind_(mimeType, name);
+  return {
+    fileId: fid,
+    name,
+    mimeType,
+    size,
+    kind,
+    viewUrl: 'https://drive.google.com/file/d/' + fid + '/view',
+    previewUrl: 'https://drive.google.com/file/d/' + fid + '/preview',
+    downloadUrl: 'https://drive.google.com/uc?export=download&id=' + fid,
+    thumbUrl: kind === 'image' ? ('https://drive.google.com/thumbnail?id=' + fid + '&sz=w1600') : '',
+    uploadedAt: Date.now()
+  };
+}
+
+function normalizeOwnerSpaceAttachments_(rawArr) {
+  if (!Array.isArray(rawArr)) return [];
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < rawArr.length && out.length < 50; i++) {
+    const a = rawArr[i];
+    if (!a || typeof a !== 'object') continue;
+    const fid = String(a.fileId || '').trim();
+    if (!isValidDriveFileId_(fid) || seen.has(fid)) continue;
+    seen.add(fid);
+    const name = sanitizeDriveFileName_(a.name || 'file');
+    const mimeType = String(a.mimeType || 'application/octet-stream').slice(0, 120);
+    const kind = detectAttachmentKind_(mimeType, name);
+    out.push({
+      fileId: fid,
+      name,
+      mimeType,
+      size: Math.max(0, Number(a.size) || 0),
+      kind,
+      viewUrl: 'https://drive.google.com/file/d/' + fid + '/view',
+      previewUrl: 'https://drive.google.com/file/d/' + fid + '/preview',
+      downloadUrl: 'https://drive.google.com/uc?export=download&id=' + fid,
+      thumbUrl: kind === 'image' ? ('https://drive.google.com/thumbnail?id=' + fid + '&sz=w1600') : '',
+      uploadedAt: Math.max(0, Number(a.uploadedAt) || Date.now())
+    });
+  }
+  return out;
+}
+
+function sanitizeOwnerSpaceHtml_(raw) {
+  let str = String(raw || '');
+  str = str.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  str = str.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  str = str.replace(/<(iframe|object|embed|applet|form|base|meta|link)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  str = str.replace(/<(iframe|object|embed|applet|form|base|meta|link)\b[^>]*\/?>/gi, '');
+  str = str.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  str = str.replace(/(href|src)\s*=\s*(['"])\s*(javascript|vbscript):[^'"]*\2/gi, '$1="#"');
+  return str;
+}
+
+function extractDriveFileIdsFromPost_(post) {
+  const ids = new Set();
+  const addId = (id) => {
+    const clean = String(id || '').trim();
+    if (isValidDriveFileId_(clean)) ids.add(clean);
+  };
+  const scanUrl = (url) => {
+    const s = String(url || '');
+    if (!/drive\.google\.com|lh3\.googleusercontent\.com/i.test(s)) return;
+    let m = s.match(/[?&]id=([a-zA-Z0-9_-]{10,120})/);
+    if (m && m[1]) addId(m[1]);
+    m = s.match(/\/d\/([a-zA-Z0-9_-]{10,120})/);
+    if (m && m[1]) addId(m[1]);
+  };
+  if (post && Array.isArray(post.attachments)) {
+    post.attachments.forEach(a => {
+      if (a && a.fileId) addId(a.fileId);
+    });
+  }
+  const content = String((post && post.content) || '');
+  const matches = content.match(/https?:\/\/(?:drive\.google\.com|lh3\.googleusercontent\.com)\/[^\s"'<>)]+/gi) || [];
+  matches.forEach(scanUrl);
+  const attrMatches = content.match(/data-drive-id\s*=\s*["']([a-zA-Z0-9_-]{10,120})["']/gi) || [];
+  attrMatches.forEach(am => {
+    const m = am.match(/["']([a-zA-Z0-9_-]{10,120})["']/);
+    if (m && m[1]) addId(m[1]);
+  });
+  return Array.from(ids);
+}
+
+function rowToOwnerSpacePostObj_(row, includeAudience) {
+  const visibilityRaw = String(row[5] || 'all_allowed');
+  const visibility = ['owner_only', 'all_allowed', 'selected'].includes(visibilityRaw) ? visibilityRaw : 'all_allowed';
+  const obj = {
+    itemId: String(row[0] || ''),
+    title: String(row[1] || ''),
+    content: String(row[2] || ''),
+    category: String(row[3] || ''),
+    pinned: String(row[4]).toUpperCase() === 'TRUE',
+    visibility,
+    attachments: normalizeOwnerSpaceAttachments_(safeParseJson_(row[7], [])),
+    createdAt: Number(row[8]) || 0,
+    updatedAt: Number(row[9]) || 0,
+    createdBy: String(row[10] || '')
+  };
+  if (includeAudience) {
+    obj.allowedUserIds = safeParseJson_(row[6], []).map(String);
+  }
+  return obj;
+}
+
+function listOwnerSpaceUserDirectory_(ss) {
+  const rows = getSheetSafe_(ss, SHEET_NAMES.USERS).getDataRange().getValues();
+  const users = [];
+  for (let i = 1; i < rows.length; i++) {
+    const u = rowToUserObj_(rows[i]);
+    if (!u.userId) continue;
+    users.push({
+      userId: u.userId,
+      email: u.email,
+      nickname: u.nickname,
+      authProvider: u.authProvider,
+      role: u.role,
+      lastLoginAt: Number(rows[i][10]) || 0
+    });
+  }
+  users.sort((a, b) => (b.lastLoginAt || 0) - (a.lastLoginAt || 0));
+  return users;
+}
+
+function trashOwnerSpaceFileIds_(ss, candidateIds) {
+  const uniq = [];
+  const seen = new Set();
+  (candidateIds || []).forEach(id => {
+    const clean = String(id || '').trim();
+    if (isValidDriveFileId_(clean) && !seen.has(clean)) {
+      seen.add(clean);
+      uniq.push(clean);
+    }
+  });
+  if (uniq.length === 0) return { trashedCount: 0, skippedCount: 0 };
+
+  const cfg = loadOwnerSpaceConfig_(ss);
+  const folderId = cfg.folderId || getPropCached_('OWNER_SPACE_FOLDER_ID') || '';
+  if (!folderId) return { trashedCount: 0, skippedCount: uniq.length };
+
+  const postRows = getSheetSafe_(ss, SHEET_NAMES.OWNER_SPACE_POSTS).getDataRange().getValues();
+  const stillUsed = new Set();
+  for (let i = 1; i < postRows.length; i++) {
+    const p = rowToOwnerSpacePostObj_(postRows[i], false);
+    extractDriveFileIdsFromPost_(p).forEach(fid => stillUsed.add(fid));
+  }
+
+  let trashedCount = 0;
+  let skippedCount = 0;
+  uniq.forEach(fid => {
+    if (stillUsed.has(fid)) {
+      skippedCount++;
+      return;
+    }
+    try {
+      const f = DriveApp.getFileById(fid);
+      if (!isFileInFolder_(f, folderId)) {
+        skippedCount++;
+        return;
+      }
+      f.setTrashed(true);
+      trashedCount++;
+    } catch (e) {
+      skippedCount++;
+    }
+  });
+  return { trashedCount, skippedCount };
+}
+
+function handleOwnerSpaceGetState_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const access = resolveOwnerSpaceAccess_(body.token, ss);
+  if (!access.isAllowed) {
+    return {
+      ok: false,
+      code: 'FORBIDDEN',
+      error: '此空間僅限版主與授權成員檢視'
+    };
+  }
+
+  const postsSheet = getSheetSafe_(ss, SHEET_NAMES.OWNER_SPACE_POSTS);
+  const rows = postsSheet.getDataRange().getValues();
+  const posts = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r[0]) continue;
+    const item = rowToOwnerSpacePostObj_(r, access.isSpaceOwner);
+    if (!access.isSpaceOwner) {
+      if (item.visibility === 'owner_only') continue;
+      if (item.visibility === 'selected') {
+        const allowList = safeParseJson_(r[6], []).map(String);
+        if (allowList.indexOf(access.uid) === -1) continue;
+      }
+    }
+    posts.push(item);
+  }
+  posts.sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+  });
+
+  const cfgOut = {
+    spaceTitle: access.config.spaceTitle,
+    spaceSubtitle: access.config.spaceSubtitle,
+    categories: access.config.categories
+  };
+  const out = {
+    ok: true,
+    role: access.isPrimaryOwner ? 'primary_owner' : (access.isSpaceOwner ? 'space_owner' : 'viewer'),
+    isPrimaryOwner: access.isPrimaryOwner,
+    isSpaceOwner: access.isSpaceOwner,
+    me: {
+      userId: access.uid,
+      nickname: access.nickname,
+      email: access.email
+    },
+    config: cfgOut,
+    posts
+  };
+
+  if (access.isSpaceOwner) {
+    cfgOut.allowedUserIds = access.config.allowedUserIds;
+    if (access.isPrimaryOwner) {
+      cfgOut.spaceOwnerUserIds = access.config.spaceOwnerUserIds;
+      cfgOut.folderId = access.config.folderId || '';
+    }
+    out.folderUrl = access.config.folderId
+      ? ('https://drive.google.com/drive/folders/' + access.config.folderId)
+      : '';
+    out.totalPostCount = posts.length;
+    out.users = listOwnerSpaceUserDirectory_(ss);
+  }
+
+  return out;
+}
+
+function handleOwnerSpaceSavePost_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const access = resolveOwnerSpaceAccess_(body.token, ss);
+  if (!access.isSpaceOwner) {
+    throw new Error('僅限版主可新增或編輯小空間內容');
+  }
+  const raw = body.post || {};
+  const title = String(raw.title || '').trim().slice(0, 120);
+  const content = sanitizeOwnerSpaceHtml_(raw.content || '');
+  const category = String(raw.category || '').trim().slice(0, 24);
+  const pinned = raw.pinned ? 'TRUE' : 'FALSE';
+  const visibility = ['owner_only', 'all_allowed', 'selected'].includes(raw.visibility)
+    ? raw.visibility
+    : 'all_allowed';
+  const allowedUserIds = Array.isArray(raw.allowedUserIds)
+    ? Array.from(new Set(raw.allowedUserIds.map(x => String(x || '').trim()).filter(Boolean))).slice(0, 500)
+    : [];
+  const attachments = normalizeOwnerSpaceAttachments_(raw.attachments);
+
+  if (!title) throw new Error('請填寫標題');
+  const plainCheck = content.replace(/<[^>]*>/g, '').replace(/&nbsp;/gi, ' ').trim();
+  const hasInlineImg = /<img\b/i.test(content);
+  if (!plainCheck && !hasInlineImg && attachments.length === 0) {
+    throw new Error('請輸入內容文字，或至少上傳一張圖片／影片／檔案');
+  }
+  if (content.length > 45000) {
+    throw new Error('內文長度超過試算表單格上限（45,000 字元），請精簡文字或改用附件上傳');
+  }
+  const attachmentsJson = JSON.stringify(attachments);
+  if (attachmentsJson.length > 45000) {
+    throw new Error('附件資料過長，請減少單篇附件數量');
+  }
+
+  return withLock_(() => {
+    const sheet = getSheetSafe_(ss, SHEET_NAMES.OWNER_SPACE_POSTS);
+    const now = Date.now();
+    const editId = String(raw.itemId || '').trim();
+    const existing = editId ? findRowByColumn_(sheet, 1, editId) : null;
+    let removedFileIds = [];
+    let itemId = '';
+    let createdAt = now;
+    let updatedAt = now;
+    let createdBy = access.nickname || '版主';
+
+    if (existing) {
+      const prevPost = rowToOwnerSpacePostObj_(existing.values, true);
+      const prevIds = extractDriveFileIdsFromPost_(prevPost);
+      const nextIds = new Set(extractDriveFileIdsFromPost_({ content, attachments }));
+      removedFileIds = prevIds.filter(fid => !nextIds.has(fid));
+
+      itemId = prevPost.itemId;
+      createdAt = prevPost.createdAt || now;
+      updatedAt = now;
+      createdBy = prevPost.createdBy || createdBy;
+      const rowData = [
+        itemId,
+        safeCellStr_(title),
+        safeCellStr_(content),
+        safeCellStr_(category),
+        pinned,
+        visibility,
+        JSON.stringify(allowedUserIds),
+        attachmentsJson,
+        createdAt,
+        updatedAt,
+        safeCellStr_(createdBy)
+      ];
+      sheet.getRange(existing.rowIndex, 1, 1, rowData.length).setValues([rowData]);
+    } else {
+      itemId = 'sp_' + now + '_' + Math.floor(Math.random() * 10000);
+      const rowData = [
+        itemId,
+        safeCellStr_(title),
+        safeCellStr_(content),
+        safeCellStr_(category),
+        pinned,
+        visibility,
+        JSON.stringify(allowedUserIds),
+        attachmentsJson,
+        createdAt,
+        updatedAt,
+        safeCellStr_(createdBy)
+      ];
+      sheet.appendRow(rowData);
+    }
+
+    if (removedFileIds.length > 0) {
+      trashOwnerSpaceFileIds_(ss, removedFileIds);
+    }
+
+    return {
+      ok: true,
+      post: {
+        itemId,
+        title,
+        content,
+        category,
+        pinned: pinned === 'TRUE',
+        visibility,
+        allowedUserIds,
+        attachments,
+        createdAt,
+        updatedAt,
+        createdBy
+      }
+    };
+  });
+}
+
+function handleOwnerSpaceDeletePost_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const access = resolveOwnerSpaceAccess_(body.token, ss);
+  if (!access.isSpaceOwner) {
+    throw new Error('僅限版主可刪除小空間內容');
+  }
+  const itemId = String(body.itemId || '').trim();
+  if (!itemId) throw new Error('缺少 itemId');
+
+  return withLock_(() => {
+    const sheet = getSheetSafe_(ss, SHEET_NAMES.OWNER_SPACE_POSTS);
+    const existing = findRowByColumn_(sheet, 1, itemId);
+    if (!existing) return { ok: true, trashedCount: 0 };
+    const prevPost = rowToOwnerSpacePostObj_(existing.values, false);
+    const candidateIds = extractDriveFileIdsFromPost_(prevPost);
+    sheet.deleteRow(existing.rowIndex);
+    const trashRes = trashOwnerSpaceFileIds_(ss, candidateIds);
+    return { ok: true, trashedCount: trashRes.trashedCount };
+  });
+}
+
+function handleOwnerSpaceSaveConfig_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const access = resolveOwnerSpaceAccess_(body.token, ss);
+  if (!access.isSpaceOwner) {
+    throw new Error('僅限版主可修改小空間權限與設定');
+  }
+  const patch = body.config || {};
+
+  return withLock_(() => {
+    const cur = loadOwnerSpaceConfig_(ss);
+    const next = Object.assign({}, cur);
+    if (patch.spaceTitle !== undefined) next.spaceTitle = patch.spaceTitle;
+    if (patch.spaceSubtitle !== undefined) next.spaceSubtitle = patch.spaceSubtitle;
+    if (Array.isArray(patch.categories)) next.categories = patch.categories;
+    if (Array.isArray(patch.allowedUserIds)) next.allowedUserIds = patch.allowedUserIds;
+
+    // 只有透過 admin.html 總管密碼驗證的 primary owner 可以增減版主綁定帳號與資料夾 ID
+    if (patch.spaceOwnerUserIds !== undefined) {
+      if (!access.isPrimaryOwner) {
+        throw new Error('僅總管理員（admin.html 主密碼登入）可修改「版主綁定帳號」');
+      }
+      next.spaceOwnerUserIds = Array.isArray(patch.spaceOwnerUserIds) ? patch.spaceOwnerUserIds : [];
+    }
+    if (patch.folderId !== undefined) {
+      if (!access.isPrimaryOwner) {
+        throw new Error('僅總管理員（admin.html 主密碼登入）可變更雲端硬碟資料夾 ID');
+      }
+      const fid = String(patch.folderId || '').trim();
+      if (fid) {
+        if (!isValidDriveFileId_(fid)) throw new Error('Google 雲端硬碟資料夾 ID 格式不正確');
+        try {
+          const f = DriveApp.getFolderById(fid);
+          if (!f || f.isTrashed()) throw new Error('找不到該資料夾或已在垃圾桶');
+        } catch (e) {
+          throw wrapDriveError_(e);
+        }
+      }
+      next.folderId = fid;
+    }
+
+    const saved = saveOwnerSpaceConfigObj_(ss, next);
+    const outCfg = {
+      spaceTitle: saved.spaceTitle,
+      spaceSubtitle: saved.spaceSubtitle,
+      categories: saved.categories,
+      allowedUserIds: saved.allowedUserIds
+    };
+    if (access.isPrimaryOwner) {
+      outCfg.spaceOwnerUserIds = saved.spaceOwnerUserIds;
+      outCfg.folderId = saved.folderId;
+    }
+    return {
+      ok: true,
+      config: outCfg,
+      folderUrl: saved.folderId ? ('https://drive.google.com/drive/folders/' + saved.folderId) : ''
+    };
+  });
+}
+
+function handleOwnerSpaceUploadSmallFile_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const access = resolveOwnerSpaceAccess_(body.token, ss);
+  if (!access.isSpaceOwner) {
+    throw new Error('僅限版主可上傳檔案');
+  }
+  const base64 = String(body.base64 || '').trim();
+  if (!base64 || base64.length > OWNER_SPACE_MAX_SMALL_FILE_B64) {
+    throw new Error('檔案資料無效或超過小檔直傳上限（約 4.5 MB），大檔案與影片請使用斷點續傳模式');
+  }
+  const safeName = sanitizeDriveFileName_(body.fileName || 'upload');
+  const mimeType = String(body.mimeType || 'application/octet-stream').trim().slice(0, 120) || 'application/octet-stream';
+
+  try {
+    const cfg = loadOwnerSpaceConfig_(ss);
+    const folder = getOrCreateOwnerSpaceFolder_(ss, cfg);
+    const bytes = Utilities.base64Decode(base64);
+    const blob = Utilities.newBlob(bytes, mimeType, safeName);
+    const file = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return {
+      ok: true,
+      file: buildDriveAttachmentObj_(file, { name: safeName, mimeType, size: bytes.length })
+    };
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
+function handleOwnerSpaceInitUpload_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const access = resolveOwnerSpaceAccess_(body.token, ss);
+  if (!access.isSpaceOwner) {
+    throw new Error('僅限版主可上傳檔案');
+  }
+  const safeName = sanitizeDriveFileName_(body.fileName || 'upload');
+  const mimeType = String(body.mimeType || 'application/octet-stream').trim().slice(0, 120) || 'application/octet-stream';
+  const fileSize = Math.floor(Number(body.fileSize) || 0);
+  if (fileSize <= 0) throw new Error('無法上傳空檔案（0 位元組）');
+  if (fileSize > OWNER_SPACE_MAX_FILE_BYTES) {
+    throw new Error('單檔大小超過 2 GB 安全上限');
+  }
+
+  const reqMode = String(body.mode || 'direct');
+  const reqOrigin = String(body.origin || '').trim();
+  const safeOrigin = (reqMode !== 'proxy' && OWNER_SPACE_ALLOWED_ORIGINS.indexOf(reqOrigin) !== -1) ? reqOrigin : '';
+
+  try {
+    const cfg = loadOwnerSpaceConfig_(ss);
+    const folder = getOrCreateOwnerSpaceFolder_(ss, cfg);
+    const folderId = folder.getId();
+
+    const initHeaders = {
+      'Authorization': 'Bearer ' + ScriptApp.getOAuthToken(),
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': mimeType,
+      'X-Upload-Content-Length': String(fileSize)
+    };
+    if (safeOrigin) initHeaders['Origin'] = safeOrigin;
+
+    const initRes = UrlFetchApp.fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size',
+      {
+        method: 'post',
+        headers: initHeaders,
+        payload: JSON.stringify({
+          name: safeName,
+          parents: [folderId]
+        }),
+        muteHttpExceptions: true
+      }
+    );
+
+    const code = initRes.getResponseCode();
+    if (code < 200 || code >= 300) {
+      throw new Error('無法建立 Google 雲端硬碟上傳通道（HTTP ' + code + '）：' + initRes.getContentText().slice(0, 300));
+    }
+    const headers = initRes.getHeaders();
+    const uploadUrl = String(headers['Location'] || headers['location'] || '').trim();
+    if (!uploadUrl || !/^https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files\?uploadType=resumable(&|$)/.test(uploadUrl)) {
+      throw new Error('Google 雲端硬碟未回傳有效上傳網址');
+    }
+
+    return {
+      ok: true,
+      uploadUrl,
+      folderId,
+      originBound: Boolean(safeOrigin)
+    };
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
+function handleOwnerSpaceUploadChunk_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const access = resolveOwnerSpaceAccess_(body.token, ss);
+  if (!access.isSpaceOwner) {
+    throw new Error('僅限版主可上傳檔案');
+  }
+  const uploadUrl = String(body.uploadUrl || '').trim();
+  if (!/^https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files\?uploadType=resumable(&|$)/.test(uploadUrl)) {
+    throw new Error('無效的上傳通道網址');
+  }
+  const chunkBase64 = String(body.chunkBase64 || '').trim();
+  if (!chunkBase64 || chunkBase64.length > OWNER_SPACE_MAX_CHUNK_B64) {
+    throw new Error('分片資料無效或超過單片大小上限');
+  }
+  const contentRange = String(body.contentRange || '').trim();
+  if (!/^bytes\s+\d+-\d+\/\d+$/.test(contentRange)) {
+    throw new Error('分片範圍標頭格式錯誤');
+  }
+  const contentType = String(body.contentType || 'application/octet-stream').trim().slice(0, 120) || 'application/octet-stream';
+
+  try {
+    const bytes = Utilities.base64Decode(chunkBase64);
+    const putRes = UrlFetchApp.fetch(uploadUrl, {
+      method: 'put',
+      contentType,
+      headers: { 'Content-Range': contentRange },
+      payload: bytes,
+      muteHttpExceptions: true
+    });
+    const code = putRes.getResponseCode();
+    if (code === 308) {
+      const hdrs = putRes.getHeaders();
+      return {
+        ok: true,
+        status: 308,
+        range: String(hdrs['Range'] || hdrs['range'] || '')
+      };
+    }
+    if (code === 200 || code === 201) {
+      const meta = safeParseJson_(putRes.getContentText(), {});
+      if (!meta || !isValidDriveFileId_(meta.id)) {
+        throw new Error('上傳完成但未取得檔案 ID');
+      }
+      const cfg = loadOwnerSpaceConfig_(ss);
+      const folder = getOrCreateOwnerSpaceFolder_(ss, cfg);
+      const file = DriveApp.getFileById(String(meta.id));
+      if (!isFileInFolder_(file, folder.getId())) {
+        throw new Error('安全驗證失敗：檔案不在版主小空間資料夾內');
+      }
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      return {
+        ok: true,
+        status: code,
+        file: buildDriveAttachmentObj_(file, {
+          name: body.fileName || meta.name,
+          mimeType: contentType || meta.mimeType,
+          size: Number(meta.size) || Number(body.fileSize) || 0
+        })
+      };
+    }
+    throw new Error('雲端硬碟分片上傳失敗（HTTP ' + code + '）：' + putRes.getContentText().slice(0, 300));
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
+function handleOwnerSpaceFinalizeUpload_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const access = resolveOwnerSpaceAccess_(body.token, ss);
+  if (!access.isSpaceOwner) {
+    throw new Error('僅限版主可完成檔案上傳');
+  }
+  const fileId = String(body.fileId || '').trim();
+  if (!isValidDriveFileId_(fileId)) {
+    throw new Error('無效的雲端硬碟檔案 ID');
+  }
+  try {
+    const cfg = loadOwnerSpaceConfig_(ss);
+    const folder = getOrCreateOwnerSpaceFolder_(ss, cfg);
+    const file = DriveApp.getFileById(fileId);
+    if (!isFileInFolder_(file, folder.getId())) {
+      throw new Error('安全驗證失敗：此檔案不屬於版主小空間資料夾');
+    }
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return {
+      ok: true,
+      file: buildDriveAttachmentObj_(file, {
+        name: body.fileName,
+        mimeType: body.mimeType,
+        size: body.fileSize
+      })
+    };
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
+function handleOwnerSpaceTrashFiles_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const access = resolveOwnerSpaceAccess_(body.token, ss);
+  if (!access.isSpaceOwner) {
+    throw new Error('僅限版主可刪除檔案');
+  }
+  const fileIds = Array.isArray(body.fileIds) ? body.fileIds.slice(0, 50) : [];
+  try {
+    const res = withLock_(() => trashOwnerSpaceFileIds_(ss, fileIds));
+    return { ok: true, trashedCount: res.trashedCount, skippedCount: res.skippedCount };
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
 }
