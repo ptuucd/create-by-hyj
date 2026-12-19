@@ -34,6 +34,8 @@
     .header-btn-user:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
     .header-btn-admin { background: #0f766e; border-color: #14b8a6; color: #fff; font-weight: 700; }
     .header-btn-admin:hover { background: #115e59; border-color: #2dd4bf; }
+    .header-btn-space { background: #6d28d9; border-color: #a78bfa; color: #fff; font-weight: 700; }
+    .header-btn-space:hover { background: #5b21b6; border-color: #c4b5fd; }
 
     .portal-lb-card { background: var(--card); border: 1px solid #fde047; border-radius: 14px; padding: 16px 20px; margin-bottom: 20px; box-shadow: 0 3px 12px rgba(234,179,8,0.09); }
     .portal-lb-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
@@ -189,6 +191,7 @@
         <button type="button" id="user-auth-btn" class="header-btn header-btn-user" onclick="openUserAuthModal()">👤 登入同步錯題</button>
         <button type="button" id="portal-sync-now-btn" class="header-btn" onclick="syncPortalNow()">🔄 立即同步</button>
         <button type="button" class="header-btn header-btn-accent" onclick="openSuggestModal()">💬 給個小建議</button>
+        <a href="./space.html" id="portal-space-link" class="header-btn header-btn-space" style="display:none;">🔒 版主小空間</a>
         <a href="./admin.html" id="portal-admin-link" class="header-btn">管理員登入</a>
       </div>
     </div>
@@ -247,7 +250,7 @@
     </div>
   </div>
 
-  <script src="./hyj-sync.js?v=5"></script>
+  <script src="./hyj-sync.js?v=6"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -379,13 +382,22 @@
       }
     }
 
+    function hasOwnerTabSession() {
+      try { return Boolean(sessionStorage.getItem('hyj_owner_jwt')); } catch (e) { return false; }
+    }
+
     function updateUserAuthButton() {
       const btn = document.getElementById('user-auth-btn');
       const syncBtn = document.getElementById('portal-sync-now-btn');
       const adminLink = document.getElementById('portal-admin-link');
+      const spaceLink = document.getElementById('portal-space-link');
       if (!btn || !window.HYJ_SYNC) return;
       const user = window.HYJ_SYNC.getUser();
       if (syncBtn) syncBtn.style.display = 'inline-flex';
+      if (spaceLink) {
+        const canSpace = Boolean(window.HYJ_SYNC.canAccessOwnerSpace && window.HYJ_SYNC.canAccessOwnerSpace()) || hasOwnerTabSession();
+        spaceLink.style.display = canSpace ? 'inline-flex' : 'none';
+      }
       if (user) {
         btn.textContent = `☁️ ${user.nickname || '已登入'}`;
         if (adminLink) {
