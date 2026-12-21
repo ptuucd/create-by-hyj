@@ -996,7 +996,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=6"></script>
+  <script src="./hyj-sync.js?v=7"></script>
   <script>
     const CONFIG = {
       owner: 'ptuucd',
@@ -1300,7 +1300,7 @@
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
           const name = attr.name.toLowerCase();
-          if (name.startsWith('on') || name.startsWith('data-') || name === 'class' || name === 'id' || name === 'dir') {
+          if (name.startsWith('on') || name.startsWith('data-') || name === 'class' || name === 'id' || name === 'dir' || name === 'srcdoc' || name === 'formaction') {
             el.removeAttribute(attr.name);
           }
           if (name === 'style') {
@@ -1316,8 +1316,12 @@
             if (safeProps.length > 0) el.setAttribute('style', safeProps.join(';'));
             else el.removeAttribute('style');
           }
-          if (name === 'href' && /^\s*(javascript|vbscript|data):/i.test(attr.value)) {
+          if ((name === 'href' || name === 'xlink:href') && /^\s*(javascript|vbscript|data):/i.test(attr.value)) {
             el.removeAttribute(attr.name);
+          }
+          if (name === 'src') {
+            if (/^\s*(javascript|vbscript):/i.test(attr.value)) el.removeAttribute(attr.name);
+            if (/^\s*data:/i.test(attr.value) && !/^\s*data:image\/(png|jpe?g|gif|webp);/i.test(attr.value)) el.removeAttribute(attr.name);
           }
         });
       });
@@ -1335,7 +1339,7 @@
           if ((name === 'href' || name === 'xlink:href') && /^\s*(javascript|vbscript|data):/i.test(val)) el.removeAttribute(attr.name);
           if (name === 'src') {
             if (/^\s*(javascript|vbscript):/i.test(val)) el.removeAttribute(attr.name);
-            if (/^\s*data:/i.test(val) && !/^\s*data:image\//i.test(val)) el.removeAttribute(attr.name);
+            if (/^\s*data:/i.test(val) && !/^\s*data:image\/(png|jpe?g|gif|webp);/i.test(val)) el.removeAttribute(attr.name);
           }
         });
       });
@@ -2461,6 +2465,15 @@
       sessionStorage.removeItem('hyj_owner_jwt');
       sessionStorage.setItem('hyj_admin_logged_out', '1');
       activeToken = '';
+      suggestionReadKey = '';
+      adminUsersCache = [];
+      adminCounterCache = null;
+      adminNoticesCache = [];
+      adminLeaderboardsCache = [];
+      noticeSelectedUids.clear();
+      adminSpaceState = null;
+      adminSpaceAllowedDraft.clear();
+      adminSpaceOwnerDraft.clear();
       adminSession = { mode: 'owner', isOwner: false, ownerJwt: '', permissions: {}, nickname: '', activeTab: 'all' };
       const pill = document.getElementById('admin-role-pill');
       if (pill) pill.style.display = 'none';
@@ -3183,8 +3196,8 @@
       const cleaned = String(raw || '').replace(/×/g, '*').replace(/÷/g, '/').trim();
       if (!cleaned || cleaned.length > 160) return NaN;
       if (/[^a-zA-Z0-9_.\s()+\-*/]/.test(cleaned)) return NaN;
-      const tokens = cleaned.match(/[a-zA-Z_]+|\d+(?:\.\d+)?|[()+\-*/]/g);
-      if (!tokens) return NaN;
+      const tokens = cleaned.match(/[a-zA-Z_]+|(?:\d+(?:\.\d*)?|\.\d+)|[()+\-*/]/g);
+      if (!tokens || tokens.join('') !== cleaned.replace(/\s+/g, '')) return NaN;
       let pos = 0;
       const peek = () => tokens[pos];
       const consume = () => tokens[pos++];
@@ -3204,7 +3217,7 @@
           const key = tk.toLowerCase();
           return Object.prototype.hasOwnProperty.call(vars, key) ? Number(vars[key]) || 0 : NaN;
         }
-        if (tk && /^\d+(?:\.\d+)?$/.test(tk)) {
+        if (tk && /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(tk)) {
           consume();
           return parseFloat(tk);
         }
@@ -3746,7 +3759,7 @@
       try {
         siteData.siteTitle = document.getElementById('cfg-title').value.trim();
         siteData.siteSubtitle = document.getElementById('cfg-subtitle').value.replace(/\r\n/g, '\n').trim();
-        await commitDataJson('Update site title, subtitle, and theme');
+        await commitDataJson('Update site title, subtitle, and theme', false, 'site');
       } catch (err) {
         siteData.siteTitle = prevTitle;
         siteData.siteSubtitle = prevSub;
@@ -3793,7 +3806,7 @@
         siteData.categories.push(name);
         input.value = '';
         renderAdminCategories();
-        await commitDataJson(`Add category: ${name}`);
+        await commitDataJson(`Add category: ${name}`, false, 'site');
       } catch (err) {
         siteData.categories = prevCats;
         renderAdminCategories();
@@ -3814,7 +3827,7 @@
         try {
           siteData.categories.splice(idx, 1);
           renderAdminCategories();
-          await commitDataJson(`Delete category: ${target}`);
+          await commitDataJson(`Delete category: ${target}`, false, 'site');
         } catch (err) {
           siteData.categories = prevCats;
           renderAdminCategories();
@@ -4049,6 +4062,7 @@
       document.getElementById('post-link-text').value = '';
       document.getElementById('post-link-url').value = '';
       document.getElementById('post-image').value = '';
+      document.getElementById('remove-image-chk').checked = false;
       document.getElementById('current-image-thumb').removeAttribute('src');
       document.getElementById('current-image-hint').style.display = 'none';
       document.getElementById('publish-btn').textContent = '發布文章';
@@ -4067,7 +4081,7 @@
       post.pinned = !prev;
       renderAdminPosts();
       try {
-        await commitDataJson(`${post.pinned ? 'Pin' : 'Unpin'} post: ${post.title}`);
+        await commitDataJson(`${post.pinned ? 'Pin' : 'Unpin'} post: ${post.title}`, false, 'posts');
       } catch (err) {
         post.pinned = prev;
         renderAdminPosts();
@@ -4101,7 +4115,7 @@
       const btn = document.getElementById('save-order-btn');
       btn.disabled = true;
       try {
-        await commitDataJson('Reorder posts');
+        await commitDataJson('Reorder posts', false, 'posts');
         orderBackupSnapshot = null;
         document.getElementById('order-dirty-bar').style.display = 'none';
       } catch (err) {
@@ -4125,7 +4139,7 @@
         siteData.posts.splice(idx, 1);
         renderAdminCategories();
         renderAdminPosts();
-        await commitDataJson(`Delete post: ${title}`, true);
+        await commitDataJson(`Delete post: ${title}`, true, 'posts');
       } catch (err) {
         siteData.posts = prevPosts;
         renderAdminCategories();

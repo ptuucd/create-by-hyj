@@ -736,6 +736,7 @@
   async function flushQuizProgress(quizId, keepalive = false) {
     const pending = state.dirtyQueue[quizId];
     if (!pending || !state.session || !state.apiUrl) return true;
+    const reqToken = state.session.token;
     delete state.dirtyQueue[quizId];
     state.syncState = 'syncing';
     updateBadgeUI();
@@ -743,11 +744,11 @@
     try {
       const res = await callApi({
         action: 'syncProgress',
-        token: state.session.token,
+        token: reqToken,
         items: [pending]
       }, { keepalive });
 
-      if (res.saved && res.saved[quizId]) {
+      if (state.session && state.session.token === reqToken && res.saved && res.saved[quizId]) {
         const curLocal = state.progressMap[quizId];
         const noNewerLocal = !state.dirtyQueue[quizId] && (
           !curLocal ||
@@ -763,10 +764,10 @@
       notifyListeners();
       return true;
     } catch (e) {
-      if (!state.dirtyQueue[quizId]) {
+      if (state.session && state.session.token === reqToken && !state.dirtyQueue[quizId]) {
         state.dirtyQueue[quizId] = pending;
       }
-      state.syncState = 'error';
+      state.syncState = state.session ? 'error' : 'idle';
       updateBadgeUI();
       return false;
     }
@@ -871,22 +872,25 @@
     if (!state.session || !state.apiUrl) return;
     if (state.pendingEvents.length === 0 && state.pendingTimeSlices.length === 0) return;
 
+    const reqToken = state.session.token;
     const events = state.pendingEvents.splice(0, state.pendingEvents.length);
     const timeSlices = state.pendingTimeSlices.splice(0, state.pendingTimeSlices.length);
     try {
       const res = await callApi({
         action: 'syncActivity',
-        token: state.session.token,
+        token: reqToken,
         events,
         timeSlices
       }, { keepalive });
-      if (res.stats && state.session && state.session.user) {
+      if (res.stats && state.session && state.session.token === reqToken && state.session.user) {
         state.session.user.stats = res.stats;
         safeWriteJson(KEYS.SESSION, state.session);
       }
     } catch (e) {
-      state.pendingEvents = events.concat(state.pendingEvents).slice(-120);
-      state.pendingTimeSlices = timeSlices.concat(state.pendingTimeSlices).slice(-60);
+      if (state.session && state.session.token === reqToken) {
+        state.pendingEvents = events.concat(state.pendingEvents).slice(-120);
+        state.pendingTimeSlices = timeSlices.concat(state.pendingTimeSlices).slice(-60);
+      }
     }
   }
 
@@ -898,7 +902,10 @@
 
     const keys = Object.keys(state.dirtyQueue);
     if (keys.length === 0 || !state.session || !state.apiUrl) return;
-    const items = keys.map(k => state.dirtyQueue[k]);
+    const reqToken = state.session.token;
+    const sentByKey = {};
+    keys.forEach(k => { sentByKey[k] = state.dirtyQueue[k]; });
+    const items = keys.map(k => sentByKey[k]);
     state.dirtyQueue = {};
     keys.forEach(k => {
       if (state.debounceTimers[k]) {
@@ -908,9 +915,15 @@
     });
     callApi({
       action: 'syncProgress',
-      token: state.session.token,
+      token: reqToken,
       items
-    }, { keepalive: true }).catch(() => {});
+    }, { keepalive: true }).catch(() => {
+      if (state.session && state.session.token === reqToken) {
+        keys.forEach(k => {
+          if (!state.dirtyQueue[k]) state.dirtyQueue[k] = sentByKey[k];
+        });
+      }
+    });
   }
 
   async function syncNow(preferDirection = 'auto') {
@@ -1028,41 +1041,47 @@
 
   async function fetchPlatformState(countHit = false, includeProgress = false) {
     if (!state.apiUrl) return null;
+    const reqToken = state.session ? state.session.token : '';
     try {
       const res = await callApi({
         action: 'getPlatformState',
-        token: state.session ? state.session.token : '',
+        token: reqToken,
         hitPageId: countHit ? detectCounterPageId() : '',
-        includeProgress: Boolean(includeProgress && state.session)
+        includeProgress: Boolean(includeProgress && reqToken)
       });
 
-      if (typeof res.canAccessOwnerSpace === 'boolean') {
-        state.canAccessOwnerSpace = res.canAccessOwnerSpace;
-      }
-      if (typeof res.canManageOwnerSpace === 'boolean') {
-        state.canManageOwnerSpace = res.canManageOwnerSpace;
-      }
+      const curToken = state.session ? state.session.token : '';
+      const sameSession = curToken === reqToken;
+
       if (typeof res.totalViews === 'number') {
         state.totalViews = res.totalViews;
         renderSiteCounterFooter(true);
       }
-      if (Array.isArray(res.leaderboards)) {
+      if (Array.isArray(res.leaderboards) && (sameSession || !reqToken)) {
         state.leaderboards = res.leaderboards;
         renderLeaderboardModalBody();
       }
-      if (res.user && state.session) {
-        saveSession(state.session.token, res.user);
-      }
-      if (includeProgress && res.progress && state.session) {
-        if (Array.isArray(res.bookmarks)) {
-          applyBookmarksFromCloud(res.bookmarks, false);
+      if (sameSession) {
+        if (typeof res.canAccessOwnerSpace === 'boolean') {
+          state.canAccessOwnerSpace = res.canAccessOwnerSpace;
         }
-        applyCloudToLocalStorage(res.progress, true, false);
-        state.syncState = 'synced';
-        updateBadgeUI();
-      }
-      if (Array.isArray(res.notices) && res.notices.length > 0) {
-        queueAndShowNotices(res.notices);
+        if (typeof res.canManageOwnerSpace === 'boolean') {
+          state.canManageOwnerSpace = res.canManageOwnerSpace;
+        }
+        if (res.user && state.session) {
+          saveSession(state.session.token, res.user);
+        }
+        if (includeProgress && res.progress && state.session) {
+          if (Array.isArray(res.bookmarks)) {
+            applyBookmarksFromCloud(res.bookmarks, false);
+          }
+          applyCloudToLocalStorage(res.progress, true, false);
+          state.syncState = 'synced';
+          updateBadgeUI();
+        }
+        if (Array.isArray(res.notices) && res.notices.length > 0) {
+          queueAndShowNotices(res.notices);
+        }
       }
       notifyListeners();
       return res;
@@ -1902,7 +1921,11 @@
       if (verifyBox) {
         verifyBox.style.display = u.siteEmailVerified ? 'none' : 'block';
         const emailField = document.getElementById('hyj-prof-verify-email');
-        if (emailField && !emailField.value) emailField.value = u.email || '';
+        const curUid = String(u.userId || u.email || '');
+        if (emailField && (emailField.dataset.uid !== curUid || !emailField.value)) {
+          emailField.value = u.email || '';
+          emailField.dataset.uid = curUid;
+        }
       }
 
       const adminWrap = document.getElementById('hyj-prof-admin-wrap');
