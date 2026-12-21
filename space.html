@@ -687,7 +687,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=6"></script>
+  <script src="./hyj-sync.js?v=7"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -709,6 +709,7 @@
     let composerSelectedUids = new Set();
     let sessionUploadedIds = new Set(); // 本次編輯尚未存檔的新上傳檔案（取消時自動丟垃圾桶）
     let activeUploads = 0;
+    let composerSessionGen = 0;
     let savedRange = null;
     let draftCategories = [];
     let draftAllowedUids = new Set();
@@ -1258,6 +1259,7 @@
 
     function openComposerModal(editId) {
       if (!spaceState || !spaceState.isSpaceOwner) return;
+      composerSessionGen++;
       const existing = editId ? (spaceState.posts || []).find(p => p.itemId === editId) : null;
       const cats = (spaceState.config && spaceState.config.categories) || [];
 
@@ -1354,7 +1356,7 @@
         sessionUploadedIds.delete(removed.fileId);
         try {
           await callSpaceApi('ownerSpaceTrashFiles', { fileIds: [removed.fileId] });
-          showToast('已從 Google 雲端硬碟垃圾桶清理未發布附件');
+          showToast('已將未發布附件移至 Google 雲端硬碟垃圾桶');
         } catch (e) {}
       }
     }
@@ -1365,6 +1367,7 @@
         activeXhrs.forEach(xhr => { try { xhr.abort(); } catch (e) {} });
         activeXhrs.clear();
       }
+      composerSessionGen++;
       if (sessionUploadedIds.size > 0) {
         const ids = Array.from(sessionUploadedIds);
         sessionUploadedIds.clear();
@@ -1685,15 +1688,25 @@
     async function handleAttachmentFiles(fileList) {
       const files = Array.from(fileList || []);
       if (files.length === 0) return;
+      const gen = composerSessionGen;
       const saveBtn = document.getElementById('comp-save-btn');
       activeUploads += files.length;
       saveBtn.disabled = true;
       saveBtn.textContent = '檔案上傳中...';
 
       for (const file of files) {
+        if (gen !== composerSessionGen) {
+          activeUploads = Math.max(0, activeUploads - 1);
+          continue;
+        }
         const ui = createProgressRow(file.name);
         try {
           const uploaded = await uploadFileToDrive(file, (l, t, lbl) => ui.update(l, t, lbl));
+          if (gen !== composerSessionGen) {
+            callSpaceApi('ownerSpaceTrashFiles', { fileIds: [uploaded.fileId] }).catch(() => {});
+            ui.fail('已取消');
+            continue;
+          }
           composerAttachments.push(uploaded);
           sessionUploadedIds.add(uploaded.fileId);
           renderDraftAttachments();
@@ -1714,15 +1727,25 @@
     async function handleInlineImageFiles(fileList) {
       const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
       if (files.length === 0) return;
+      const gen = composerSessionGen;
       const saveBtn = document.getElementById('comp-save-btn');
       activeUploads += files.length;
       saveBtn.disabled = true;
       saveBtn.textContent = '圖片上傳中...';
 
       for (const file of files) {
+        if (gen !== composerSessionGen) {
+          activeUploads = Math.max(0, activeUploads - 1);
+          continue;
+        }
         const ui = createProgressRow(file.name || '截圖');
         try {
           const uploaded = await uploadFileToDrive(file, (l, t, lbl) => ui.update(l, t, lbl));
+          if (gen !== composerSessionGen) {
+            callSpaceApi('ownerSpaceTrashFiles', { fileIds: [uploaded.fileId] }).catch(() => {});
+            ui.fail('已取消');
+            continue;
+          }
           sessionUploadedIds.add(uploaded.fileId);
           restoreEditorSelection();
           const img = document.createElement('img');

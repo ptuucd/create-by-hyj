@@ -528,7 +528,7 @@ function handleGoogleLogin_(body) {
       updatedVals[4] = googleSub;
       if (!updatedVals[2]) updatedVals[2] = googleName;
       // 依規則 4.1=B：若舊紀錄尚未設 siteEmailVerified，Google-only 為 FALSE，曾透過 Email OTP 註冊的維持 TRUE
-      if (!updatedVals[11]) {
+      if (updatedVals[11] === '' || updatedVals[11] === null || updatedVals[11] === undefined) {
         const initSiteVer = existingProvider === 'email' || existingProvider === 'both' ? 'TRUE' : 'FALSE';
         updatedVals[11] = initSiteVer;
         userSheet.getRange(userRow.rowIndex, 12).setValue(initSiteVer);
@@ -770,8 +770,12 @@ function handleSyncActivity_(body) {
 
       // 規則 3.1：錯題本重作再寫、重複一直刷同一題／同幾題不予加分
       if (!qid || scope === 'wrong' || mode === 'wrong') return;
-      if (!scoredMap[quizId] || typeof scoredMap[quizId] !== 'object') scoredMap[quizId] = {};
-      if (scoredMap[quizId][qid] === undefined) {
+      if (quizId === '__proto__' || quizId === 'constructor' || quizId === 'prototype') return;
+      if (qid === '__proto__' || qid === 'constructor' || qid === 'prototype') return;
+      if (!Object.prototype.hasOwnProperty.call(scoredMap, quizId) || !scoredMap[quizId] || typeof scoredMap[quizId] !== 'object') {
+        scoredMap[quizId] = {};
+      }
+      if (!Object.prototype.hasOwnProperty.call(scoredMap[quizId], qid)) {
         scoredMap[quizId][qid] = [ts, isOk];
       }
     });
@@ -1257,8 +1261,8 @@ function parseAndEvalExpr_(raw, vars) {
   const cleaned = String(raw || '').replace(/×/g, '*').replace(/÷/g, '/').trim();
   if (!cleaned || cleaned.length > 160) return 0;
   if (/[^a-zA-Z0-9_.\s()+\-*/]/.test(cleaned)) return 0;
-  const tokens = cleaned.match(/[a-zA-Z_]+|\d+(?:\.\d+)?|[()+\-*/]/g);
-  if (!tokens) return 0;
+  const tokens = cleaned.match(/[a-zA-Z_]+|(?:\d+(?:\.\d*)?|\.\d+)|[()+\-*/]/g);
+  if (!tokens || tokens.join('') !== cleaned.replace(/\s+/g, '')) return 0;
   let pos = 0;
 
   function peek() { return tokens[pos]; }
@@ -1282,7 +1286,7 @@ function parseAndEvalExpr_(raw, vars) {
       return parsePrimary();
     }
     if (!tk) return NaN;
-    if (/^\d+(?:\.\d+)?$/.test(tk)) {
+    if (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(tk)) {
       consume();
       return Number(tk) || 0;
     }
@@ -1696,6 +1700,9 @@ function handleAdminLoadDataJson_(body) {
 function handleAdminCommitDataJson_(body) {
   const actor = verifyAdminPermission_(body.token, null, false);
   const mode = String(body.scope || 'posts');
+  if (mode !== 'posts' && mode !== 'site') {
+    throw new Error('無效的更新範圍：' + mode);
+  }
   if (!actor.isOwner) {
     if (mode === 'posts' && !actor.permissions.managePosts) throw new Error('未具備發布/編輯公告權限');
     if (mode === 'site' && !actor.permissions.manageSite) throw new Error('未具備修改網站設定與分類權限');
@@ -1807,7 +1814,9 @@ function rowToUserObj_(row) {
     ? normalizePermissions_(safeParseJson_(row[13], DEFAULT_PERMISSIONS))
     : Object.assign({}, DEFAULT_PERMISSIONS);
   const provider = String(row[3] || 'email');
-  const siteVerifiedRaw = String(row[11] || '').toUpperCase();
+  const siteVerifiedRaw = (row[11] === '' || row[11] === null || row[11] === undefined)
+    ? ''
+    : String(row[11]).toUpperCase();
   const siteEmailVerified = siteVerifiedRaw
     ? siteVerifiedRaw === 'TRUE'
     : (provider === 'email' || provider === 'both');
@@ -2252,35 +2261,52 @@ function wrapDriveError_(err) {
 }
 
 function getOrCreateOwnerSpaceFolder_(ss, cfg) {
-  const candidateId = (cfg && cfg.folderId) || getPropCached_('OWNER_SPACE_FOLDER_ID') || '';
-  if (candidateId && isValidDriveFileId_(candidateId)) {
+  const tryExistingFolder = (fid) => {
+    if (!fid || !isValidDriveFileId_(fid)) return null;
     try {
-      const f = DriveApp.getFolderById(candidateId);
-      if (f && !f.isTrashed()) {
-        if (cfg && cfg.folderId !== candidateId) {
-          cfg.folderId = candidateId;
-          saveOwnerSpaceConfigObj_(ss, cfg);
-        }
-        return f;
-      }
+      const f = DriveApp.getFolderById(fid);
+      if (f && !f.isTrashed()) return f;
     } catch (e) {
       if (/permission|auth|scope/i.test(String(e && e.message || e))) {
         throw wrapDriveError_(e);
       }
     }
+    return null;
+  };
+
+  const candidateId = (cfg && cfg.folderId) || getPropCached_('OWNER_SPACE_FOLDER_ID') || '';
+  const found = tryExistingFolder(candidateId);
+  if (found) {
+    if (cfg && cfg.folderId !== candidateId) {
+      cfg.folderId = candidateId;
+      saveOwnerSpaceConfigObj_(ss, cfg);
+    }
+    return found;
   }
-  try {
-    const folder = DriveApp.createFolder(OWNER_SPACE_DEFAULT_FOLDER_NAME);
-    const fid = folder.getId();
-    PropertiesService.getScriptProperties().setProperty('OWNER_SPACE_FOLDER_ID', fid);
-    MEMO_PROPS_.OWNER_SPACE_FOLDER_ID = fid;
+
+  return withLock_(() => {
     const latestCfg = loadOwnerSpaceConfig_(ss);
-    latestCfg.folderId = fid;
-    saveOwnerSpaceConfigObj_(ss, latestCfg);
-    return folder;
-  } catch (e) {
-    throw wrapDriveError_(e);
-  }
+    const lockedId = latestCfg.folderId || getPropCached_('OWNER_SPACE_FOLDER_ID') || '';
+    const lockedFound = tryExistingFolder(lockedId);
+    if (lockedFound) {
+      if (latestCfg.folderId !== lockedId) {
+        latestCfg.folderId = lockedId;
+        saveOwnerSpaceConfigObj_(ss, latestCfg);
+      }
+      return lockedFound;
+    }
+    try {
+      const folder = DriveApp.createFolder(OWNER_SPACE_DEFAULT_FOLDER_NAME);
+      const fid = folder.getId();
+      PropertiesService.getScriptProperties().setProperty('OWNER_SPACE_FOLDER_ID', fid);
+      MEMO_PROPS_.OWNER_SPACE_FOLDER_ID = fid;
+      latestCfg.folderId = fid;
+      saveOwnerSpaceConfigObj_(ss, latestCfg);
+      return folder;
+    } catch (e) {
+      throw wrapDriveError_(e);
+    }
+  });
 }
 
 function isValidDriveFileId_(id) {
@@ -2372,10 +2398,12 @@ function sanitizeOwnerSpaceHtml_(raw) {
   let str = String(raw || '');
   str = str.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
   str = str.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
-  str = str.replace(/<(iframe|object|embed|applet|form|base|meta|link)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
-  str = str.replace(/<(iframe|object|embed|applet|form|base|meta|link)\b[^>]*\/?>/gi, '');
-  str = str.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  str = str.replace(/(href|src)\s*=\s*(['"])\s*(javascript|vbscript):[^'"]*\2/gi, '$1="#"');
+  str = str.replace(/<(iframe|object|embed|applet|form|base|meta|link|template|svg|math)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  str = str.replace(/<(iframe|object|embed|applet|form|base|meta|link|template|svg|math)\b[^>]*\/?>/gi, '');
+  str = str.replace(/\s(on[a-z]+|srcdoc|formaction)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  str = str.replace(/\b(href|xlink:href)\s*=\s*("(?:\s*(?:javascript|vbscript|data):[^"]*)"|'(?:\s*(?:javascript|vbscript|data):[^']*)'|(?:javascript|vbscript|data):[^\s>]+)/gi, '$1="#"');
+  str = str.replace(/\bsrc\s*=\s*("(?:\s*(?:javascript|vbscript):[^"]*)"|'(?:\s*(?:javascript|vbscript):[^']*)'|(?:javascript|vbscript):[^\s>]+)/gi, 'src=""');
+  str = str.replace(/\bsrc\s*=\s*("(\s*data:(?!image\/(?:png|jpe?g|gif|webp);)[^"]*)"|'(\s*data:(?!image\/(?:png|jpe?g|gif|webp);)[^']*)'|data:(?!image\/(?:png|jpe?g|gif|webp);)[^\s>]+)/gi, 'src=""');
   return str;
 }
 
@@ -2757,7 +2785,7 @@ function handleOwnerSpaceUploadSmallFile_(body) {
   if (!access.isSpaceOwner) {
     throw new Error('僅限版主可上傳檔案');
   }
-  const base64 = String(body.base64 || '').trim();
+  const base64 = String(body.base64 || '').replace(/\s+/g, '');
   if (!base64 || base64.length > OWNER_SPACE_MAX_SMALL_FILE_B64) {
     throw new Error('檔案資料無效或超過小檔直傳上限（約 4.5 MB），大檔案與影片請使用斷點續傳模式');
   }
@@ -2855,7 +2883,7 @@ function handleOwnerSpaceUploadChunk_(body) {
   if (!/^https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files\?uploadType=resumable(&|$)/.test(uploadUrl)) {
     throw new Error('無效的上傳通道網址');
   }
-  const chunkBase64 = String(body.chunkBase64 || '').trim();
+  const chunkBase64 = String(body.chunkBase64 || '').replace(/\s+/g, '');
   if (!chunkBase64 || chunkBase64.length > OWNER_SPACE_MAX_CHUNK_B64) {
     throw new Error('分片資料無效或超過單片大小上限');
   }
