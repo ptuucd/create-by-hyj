@@ -34,8 +34,14 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🛠️", "#DBEAFE", "修正已知錯誤",
-                    "提升整體執行穩定度、提醒排程準確性與連線安全防護。"}
+            {"✍️", "#DBEAFE", "全新懸浮手寫草稿紙／算式板",
+                    "從底部「工具」即可直接在題目上拉出半透明算式板！支援透視題目、卡諾圖方格紙、四色平滑筆跡、復原／清空，收起時自動保留算式。"},
+            {"🔥", "#FEF3C7", "每日刷題打卡＆連續學習天數（Streak）",
+                    "自動累計每日刷題時間與連續打卡天數，點擊工具列打卡卡片還可檢視 28 天學習熱力圖與本週學習統計。"},
+            {"📲", "#DCFCE7", "App 內一鍵下載更新並自動喚起安裝",
+                    "檢查更新卡片直接內建即時下載進度條，下載完畢自動開啟系統安裝畫面，不用再跳瀏覽器找 APK 檔案。"},
+            {"🌙", "#EDE9FE", "自訂提醒頁與全彈窗深色模式統一",
+                    "自訂提醒管理頁、新增／編輯提醒表單、日期時間選擇器與刪除確認視窗現已全面同步護眼深色介面。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -46,7 +52,7 @@ public final class WhatsNewDialog {
             {"🔄", "#DCFCE7", "原生下拉重新整理與跨題庫流暢切換",
                     "頁面頂端下拉即可重整，所有站內題庫直接在 App 內無縫切換，保留登入狀態與雲端同步。"},
             {"📲", "#EDE9FE", "內建版本自動檢查與一鍵更新",
-                    "發佈新版本時自動提醒下載安裝，不用每次重新找載點。"}
+                    "發佈新版本時自動提醒，App 內直接下載並喚起安裝，不用每次重新找載點。"}
     };
 
     private WhatsNewDialog() {
@@ -73,7 +79,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 11L;
+        return 12L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

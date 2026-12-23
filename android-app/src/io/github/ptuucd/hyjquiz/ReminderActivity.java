@@ -54,6 +54,8 @@ public class ReminderActivity extends Activity {
 
     private static final int REQ_POST_NOTIFICATIONS = 3001;
     private static final String PERM_POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
+    private static final String PREFS_UI = "hyj_app_ui_prefs";
+    private static final String KEY_DARK_MODE = "dark_mode_enabled";
     private static final String[] QUICK_TITLE_PRESETS = {
             "數位邏輯", "工業配線", "體育題庫", "全民國防", "健康習作", "錯題本複習"
     };
@@ -62,6 +64,7 @@ public class ReminderActivity extends Activity {
     private static final int[] WEEKDAY_BITS_ORDER = {1, 2, 3, 4, 5, 6, 0};
     private static final String[] WEEKDAY_NAMES_ORDER = {"一", "二", "三", "四", "五", "六", "日"};
 
+    private boolean darkMode = false;
     private LinearLayout rootLayout;
     private View topInsetSpacer;
     private View bottomInsetSpacer;
@@ -80,11 +83,21 @@ public class ReminderActivity extends Activity {
         }
     };
 
+    private boolean loadDarkModePref() {
+        try {
+            return getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_DARK_MODE, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         try {
+            darkMode = loadDarkModePref();
             ReminderManager.ensureNotificationChannel(this);
             buildUi();
             configureSystemBars();
@@ -134,12 +147,15 @@ public class ReminderActivity extends Activity {
     }
 
     private void buildUi() {
+        int topColor = Color.parseColor(darkMode ? "#0E1525" : "#0B132B");
+        int bodyColor = Color.parseColor(darkMode ? "#0B0F1A" : "#F1F5F9");
+
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(Color.parseColor("#0B132B"));
+        rootLayout.setBackgroundColor(topColor);
 
         topInsetSpacer = new View(this);
-        topInsetSpacer.setBackgroundColor(Color.parseColor("#0B132B"));
+        topInsetSpacer.setBackgroundColor(topColor);
         rootLayout.addView(topInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
@@ -148,7 +164,9 @@ public class ReminderActivity extends Activity {
         heroHeader.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable heroBg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.parseColor("#0B132B"), Color.parseColor("#16285A")}
+                darkMode
+                        ? new int[]{Color.parseColor("#0E1525"), Color.parseColor("#18294A")}
+                        : new int[]{Color.parseColor("#0B132B"), Color.parseColor("#16285A")}
         );
         heroHeader.setBackground(heroBg);
         heroHeader.setPadding(dp(16), dp(12), dp(16), dp(18));
@@ -219,7 +237,7 @@ public class ReminderActivity extends Activity {
 
         // ===== Main Body Surface + Floating Add Button =====
         FrameLayout bodyFrame = new FrameLayout(this);
-        bodyFrame.setBackgroundColor(Color.parseColor("#F1F5F9"));
+        bodyFrame.setBackgroundColor(bodyColor);
 
         ScrollView scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
@@ -263,7 +281,7 @@ public class ReminderActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         bottomInsetSpacer = new View(this);
-        bottomInsetSpacer.setBackgroundColor(Color.parseColor("#F1F5F9"));
+        bottomInsetSpacer.setBackgroundColor(bodyColor);
         rootLayout.addView(bottomInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
@@ -326,14 +344,18 @@ public class ReminderActivity extends Activity {
         permissionBannerSlot.removeAllViews();
 
         if (!hasNotificationPermission()) {
-            permissionBannerSlot.addView(createBannerCard("#FFFBEB", "#F59E0B",
+            permissionBannerSlot.addView(createBannerCard(
+                    darkMode ? "#262015" : "#FFFBEB",
+                    darkMode ? "#B45309" : "#F59E0B",
                     "🔔 尚未開啟通知權限，提醒時間到時將無法顯示通知。",
                     "開啟通知權限", "#D97706",
                     v -> requestNotificationPermissionIfNeeded(true)));
         }
 
         if (Build.VERSION.SDK_INT >= 31 && !ReminderManager.canScheduleExactAlarms(this)) {
-            permissionBannerSlot.addView(createBannerCard("#EFF6FF", "#60A5FA",
+            permissionBannerSlot.addView(createBannerCard(
+                    darkMode ? "#13223D" : "#EFF6FF",
+                    darkMode ? "#2563EB" : "#60A5FA",
                     "⏱ 若希望每幾分鐘準時提醒（不受系統省電延遲），建議開啟「鬧鐘與提醒」權限。",
                     "前往開啟精準定時", "#2563EB",
                     v -> openExactAlarmSettings()));
@@ -353,7 +375,7 @@ public class ReminderActivity extends Activity {
 
         TextView tv = new TextView(this);
         tv.setText(msg);
-        tv.setTextColor(Color.parseColor("#1E293B"));
+        tv.setTextColor(Color.parseColor(darkMode ? "#E2E8F0" : "#1E293B"));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         card.addView(tv);
 
@@ -382,9 +404,9 @@ public class ReminderActivity extends Activity {
             emptyBox.setGravity(Gravity.CENTER);
             emptyBox.setPadding(dp(24), dp(42), dp(24), dp(42));
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.WHITE);
+            bg.setColor(Color.parseColor(darkMode ? "#131B2E" : "#FFFFFF"));
             bg.setCornerRadius(dp(20));
-            bg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
+            bg.setStroke(dp(1), darkMode ? Color.argb(28, 255, 255, 255) : Color.parseColor("#E2E8F0"));
             emptyBox.setBackground(bg);
             emptyBox.setElevation(dp(2));
 
@@ -399,7 +421,7 @@ public class ReminderActivity extends Activity {
 
             TextView title = new TextView(this);
             title.setText("還沒有建立任何提醒");
-            title.setTextColor(Color.parseColor("#0F172A"));
+            title.setTextColor(Color.parseColor(darkMode ? "#F1F5F9" : "#0F172A"));
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
             title.setTypeface(Typeface.DEFAULT_BOLD);
             title.setGravity(Gravity.CENTER);
@@ -407,7 +429,7 @@ public class ReminderActivity extends Activity {
 
             TextView sub = new TextView(this);
             sub.setText("點右下角「＋ 新增自訂提醒」\n自由設定日期、星期、通知標題與訊息模板，未完成會持續再提醒！");
-            sub.setTextColor(Color.parseColor("#64748B"));
+            sub.setTextColor(Color.parseColor(darkMode ? "#94A3B8" : "#64748B"));
             sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             sub.setLineSpacing(dp(3), 1.0f);
             sub.setGravity(Gravity.CENTER);
@@ -432,16 +454,18 @@ public class ReminderActivity extends Activity {
         String accentHex;
         if (isPending) accentHex = "#F59E0B";
         else if (isDone) accentHex = "#10B981";
-        else if (item.enabled) accentHex = "#2563EB";
-        else accentHex = "#CBD5E1";
+        else if (item.enabled) accentHex = "#3B82F6";
+        else accentHex = darkMode ? "#475569" : "#CBD5E1";
 
         // Outer horizontal wrapper with colored vertical accent bar
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.HORIZONTAL);
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.WHITE);
+        cardBg.setColor(Color.parseColor(darkMode ? "#131B2E" : "#FFFFFF"));
         cardBg.setCornerRadius(dp(18));
-        cardBg.setStroke(dp(1), Color.parseColor(isPending ? "#FCD34D" : "#E2E8F0"));
+        cardBg.setStroke(dp(1), isPending
+                ? Color.parseColor(darkMode ? "#B45309" : "#FCD34D")
+                : (darkMode ? Color.argb(26, 255, 255, 255) : Color.parseColor("#E2E8F0")));
         outer.setBackground(cardBg);
         outer.setElevation(dp(3));
 
@@ -467,7 +491,9 @@ public class ReminderActivity extends Activity {
 
         TextView titleTv = new TextView(this);
         titleTv.setText(ReminderManager.formatNotificationTitle(item));
-        titleTv.setTextColor(item.enabled ? Color.parseColor("#0F172A") : Color.parseColor("#94A3B8"));
+        titleTv.setTextColor(item.enabled
+                ? Color.parseColor(darkMode ? "#F1F5F9" : "#0F172A")
+                : Color.parseColor(darkMode ? "#64748B" : "#94A3B8"));
         titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         topRow.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
@@ -491,20 +517,25 @@ public class ReminderActivity extends Activity {
         pillsRow.setOrientation(LinearLayout.HORIZONTAL);
 
         if (isPending) {
-            pillsRow.addView(createStatusPill("🔔 第 " + Math.max(1, item.snoozeCount) + " 次提醒中", "#FEF3C7", "#B45309"));
+            pillsRow.addView(createStatusPill("🔔 第 " + Math.max(1, item.snoozeCount) + " 次提醒中",
+                    darkMode ? "#332614" : "#FEF3C7", darkMode ? "#FCD34D" : "#B45309"));
         } else if (isDone) {
             pillsRow.addView(createStatusPill(
                     item.scheduleMode == ReminderManager.MODE_ONCE ? "✅ 已完成" : "✅ 今日已完成",
-                    "#DCFCE7", "#15803D"));
+                    darkMode ? "#112D24" : "#DCFCE7", darkMode ? "#6EE7B7" : "#15803D"));
         } else if (!item.enabled) {
-            pillsRow.addView(createStatusPill("⏸ 已暫停", "#F1F5F9", "#64748B"));
+            pillsRow.addView(createStatusPill("⏸ 已暫停",
+                    darkMode ? "#1E293B" : "#F1F5F9", darkMode ? "#94A3B8" : "#64748B"));
         }
 
-        pillsRow.addView(createStatusPill("🕒 " + item.formatScheduleSummary(), "#EFF6FF", "#1D4ED8"));
+        pillsRow.addView(createStatusPill("🕒 " + item.formatScheduleSummary(),
+                darkMode ? "#172542" : "#EFF6FF", darkMode ? "#93C5FD" : "#1D4ED8"));
         if (item.repeatIntervalMinutes > 0) {
-            pillsRow.addView(createStatusPill("🔁 每 " + item.repeatIntervalMinutes + " 分再提醒", "#F5F3FF", "#6D28D9"));
+            pillsRow.addView(createStatusPill("🔁 每 " + item.repeatIntervalMinutes + " 分再提醒",
+                    darkMode ? "#261E42" : "#F5F3FF", darkMode ? "#C4B5FD" : "#6D28D9"));
         } else {
-            pillsRow.addView(createStatusPill("單次通知", "#F1F5F9", "#475569"));
+            pillsRow.addView(createStatusPill("單次通知",
+                    darkMode ? "#1E293B" : "#F1F5F9", darkMode ? "#CBD5E1" : "#475569"));
         }
 
         pillsScroll.addView(pillsRow);
@@ -516,14 +547,14 @@ public class ReminderActivity extends Activity {
         // Row 3: Soft Tinted Message Preview Box
         TextView msgPreview = new TextView(this);
         msgPreview.setText(ReminderManager.formatNotificationBody(item));
-        msgPreview.setTextColor(Color.parseColor("#334155"));
+        msgPreview.setTextColor(Color.parseColor(darkMode ? "#CBD5E1" : "#334155"));
         msgPreview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         msgPreview.setLineSpacing(dp(2), 1.0f);
         msgPreview.setPadding(dp(12), dp(9), dp(12), dp(9));
         GradientDrawable msgBg = new GradientDrawable();
-        msgBg.setColor(Color.parseColor("#F8FAFC"));
+        msgBg.setColor(Color.parseColor(darkMode ? "#0E1525" : "#F8FAFC"));
         msgBg.setCornerRadius(dp(10));
-        msgBg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
+        msgBg.setStroke(dp(1), darkMode ? Color.argb(24, 255, 255, 255) : Color.parseColor("#E2E8F0"));
         msgPreview.setBackground(msgBg);
         LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -548,7 +579,10 @@ public class ReminderActivity extends Activity {
             addWithRightMargin(actionsRow, doneBtn, dp(8));
         } else if (isDone) {
             String resetLabel = item.scheduleMode == ReminderManager.MODE_ONCE ? "重新啟用" : "重設今日";
-            Button resetBtn = createPillButton(resetLabel, "#F1F5F9", "#334155", "#CBD5E1");
+            Button resetBtn = createPillButton(resetLabel,
+                    darkMode ? "#1E293B" : "#F1F5F9",
+                    darkMode ? "#CBD5E1" : "#334155",
+                    darkMode ? "#334155" : "#CBD5E1");
             resetBtn.setOnClickListener(v -> {
                 ReminderManager.resetCompletion(this, item.id);
                 Toast.makeText(this, "已重設「" + item.title + "」狀態", Toast.LENGTH_SHORT).show();
@@ -557,11 +591,17 @@ public class ReminderActivity extends Activity {
             addWithRightMargin(actionsRow, resetBtn, dp(8));
         }
 
-        Button editBtn = createPillButton("編輯", "#EFF6FF", "#1D4ED8", "#BFDBFE");
+        Button editBtn = createPillButton("編輯",
+                darkMode ? "#172542" : "#EFF6FF",
+                darkMode ? "#93C5FD" : "#1D4ED8",
+                darkMode ? "#263D6B" : "#BFDBFE");
         editBtn.setOnClickListener(v -> showEditReminderSheet(item));
         addWithRightMargin(actionsRow, editBtn, dp(8));
 
-        Button testBtn = createPillButton("測試", "#F8FAFC", "#334155", "#CBD5E1");
+        Button testBtn = createPillButton("測試",
+                darkMode ? "#1E293B" : "#F8FAFC",
+                darkMode ? "#E2E8F0" : "#334155",
+                darkMode ? "#334155" : "#CBD5E1");
         testBtn.setOnClickListener(v -> {
             if (!hasNotificationPermission()) {
                 requestNotificationPermissionIfNeeded(true);
@@ -573,7 +613,10 @@ public class ReminderActivity extends Activity {
         });
         addWithRightMargin(actionsRow, testBtn, dp(8));
 
-        Button delBtn = createPillButton("刪除", "#FEF2F2", "#DC2626", "#FECACA");
+        Button delBtn = createPillButton("刪除",
+                darkMode ? "#2E151B" : "#FEF2F2",
+                darkMode ? "#FCA5A5" : "#DC2626",
+                darkMode ? "#5C212A" : "#FECACA");
         delBtn.setOnClickListener(v -> showDeleteConfirmDialog(item));
         actionsRow.addView(delBtn);
 
@@ -611,27 +654,31 @@ public class ReminderActivity extends Activity {
 
     private void showDeleteConfirmDialog(final ReminderManager.ReminderItem item) {
         try {
-            final Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_Dialog);
+            final Dialog dialog = new Dialog(this,
+                    darkMode ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
             box.setPadding(dp(22), dp(22), dp(22), dp(18));
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.WHITE);
+            bg.setColor(Color.parseColor(darkMode ? "#131B2E" : "#FFFFFF"));
             bg.setCornerRadius(dp(22));
+            if (darkMode) {
+                bg.setStroke(dp(1), Color.argb(36, 226, 232, 240));
+            }
             box.setBackground(bg);
 
             TextView title = new TextView(this);
             title.setText("刪除提醒");
-            title.setTextColor(Color.parseColor("#0F172A"));
+            title.setTextColor(Color.parseColor(darkMode ? "#F1F5F9" : "#0F172A"));
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
             title.setTypeface(Typeface.DEFAULT_BOLD);
             box.addView(title);
 
             TextView msg = new TextView(this);
             msg.setText("確定要刪除「" + ReminderManager.formatNotificationTitle(item) + "」嗎？刪除後將停止所有排程提醒。");
-            msg.setTextColor(Color.parseColor("#475569"));
+            msg.setTextColor(Color.parseColor(darkMode ? "#94A3B8" : "#475569"));
             msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             msg.setLineSpacing(dp(3), 1.0f);
             LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
@@ -644,7 +691,10 @@ public class ReminderActivity extends Activity {
             btnRow.setOrientation(LinearLayout.HORIZONTAL);
             btnRow.setGravity(Gravity.END);
 
-            Button cancelBtn = createPillButton("取消", "#F1F5F9", "#475569", "#E2E8F0");
+            Button cancelBtn = createPillButton("取消",
+                    darkMode ? "#1E293B" : "#F1F5F9",
+                    darkMode ? "#CBD5E1" : "#475569",
+                    darkMode ? "#334155" : "#E2E8F0");
             cancelBtn.setPadding(dp(18), dp(10), dp(18), dp(10));
             cancelBtn.setOnClickListener(v -> dialog.dismiss());
             addWithRightMargin(btnRow, cancelBtn, dp(10));
@@ -687,21 +737,29 @@ public class ReminderActivity extends Activity {
         final int[] weekdaysState = {draft.weekdaysMask == 0 ? ReminderManager.WORKDAYS_MASK : draft.weekdaysMask};
         final String[] templateState = {draft.templateId != null ? draft.templateId : "custom"};
 
-        final Dialog sheet = new Dialog(this, android.R.style.Theme_Material_Light_Dialog);
+        final int pickerTheme = darkMode
+                ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert;
+
+        final Dialog sheet = new Dialog(this,
+                darkMode ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
         sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         LinearLayout sheetRoot = new LinearLayout(this);
         sheetRoot.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable sheetBg = new GradientDrawable();
-        sheetBg.setColor(Color.WHITE);
+        sheetBg.setColor(Color.parseColor(darkMode ? "#111827" : "#FFFFFF"));
         float topR = dp(24);
         sheetBg.setCornerRadii(new float[]{topR, topR, topR, topR, 0, 0, 0, 0});
+        if (darkMode) {
+            sheetBg.setStroke(dp(1), Color.argb(34, 226, 232, 240));
+        }
         sheetRoot.setBackground(sheetBg);
 
         // Drag Handle Pill
         View handle = new View(this);
         GradientDrawable handleBg = new GradientDrawable();
-        handleBg.setColor(Color.parseColor("#CBD5E1"));
+        handleBg.setColor(Color.parseColor(darkMode ? "#475569" : "#CBD5E1"));
         handleBg.setCornerRadius(dp(99));
         handle.setBackground(handleBg);
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
@@ -718,12 +776,15 @@ public class ReminderActivity extends Activity {
 
         TextView sheetTitle = new TextView(this);
         sheetTitle.setText(isNew ? "新增自訂提醒" : "編輯提醒");
-        sheetTitle.setTextColor(Color.parseColor("#0F172A"));
+        sheetTitle.setTextColor(Color.parseColor(darkMode ? "#F1F5F9" : "#0F172A"));
         sheetTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
         sheetTitle.setTypeface(Typeface.DEFAULT_BOLD);
         sheetHeader.addView(sheetTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button closeX = createPillButton("✕", "#F1F5F9", "#475569", "#E2E8F0");
+        Button closeX = createPillButton("✕",
+                darkMode ? "#1E293B" : "#F1F5F9",
+                darkMode ? "#CBD5E1" : "#475569",
+                darkMode ? "#334155" : "#E2E8F0");
         closeX.setPadding(dp(11), dp(5), dp(11), dp(5));
         closeX.setOnClickListener(v -> sheet.dismiss());
         sheetHeader.addView(closeX);
@@ -731,7 +792,7 @@ public class ReminderActivity extends Activity {
 
         // Divider
         View div = new View(this);
-        div.setBackgroundColor(Color.parseColor("#F1F5F9"));
+        div.setBackgroundColor(Color.parseColor(darkMode ? "#1E293B" : "#F1F5F9"));
         sheetRoot.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         // Scrollable Form
@@ -758,7 +819,10 @@ public class ReminderActivity extends Activity {
         LinearLayout presetsRow = new LinearLayout(this);
         presetsRow.setOrientation(LinearLayout.HORIZONTAL);
         for (final String preset : QUICK_TITLE_PRESETS) {
-            Button chip = createPillButton(preset, "#EFF6FF", "#1D4ED8", "#DBEAFE");
+            Button chip = createPillButton(preset,
+                    darkMode ? "#172542" : "#EFF6FF",
+                    darkMode ? "#93C5FD" : "#1D4ED8",
+                    darkMode ? "#263D6B" : "#DBEAFE");
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             chip.setPadding(dp(11), dp(5), dp(11), dp(5));
             chip.setOnClickListener(v -> {
@@ -781,7 +845,7 @@ public class ReminderActivity extends Activity {
         segWrap.setOrientation(LinearLayout.HORIZONTAL);
         segWrap.setPadding(dp(4), dp(4), dp(4), dp(4));
         GradientDrawable segWrapBg = new GradientDrawable();
-        segWrapBg.setColor(Color.parseColor("#F1F5F9"));
+        segWrapBg.setColor(Color.parseColor(darkMode ? "#0E1525" : "#F1F5F9"));
         segWrapBg.setCornerRadius(dp(12));
         segWrap.setBackground(segWrapBg);
 
@@ -805,9 +869,9 @@ public class ReminderActivity extends Activity {
         scheduleCard.setOrientation(LinearLayout.VERTICAL);
         scheduleCard.setPadding(dp(14), dp(12), dp(14), dp(12));
         GradientDrawable schCardBg = new GradientDrawable();
-        schCardBg.setColor(Color.parseColor("#F8FAFC"));
+        schCardBg.setColor(Color.parseColor(darkMode ? "#131B2E" : "#F8FAFC"));
         schCardBg.setCornerRadius(dp(14));
-        schCardBg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
+        schCardBg.setStroke(dp(1), darkMode ? Color.argb(26, 255, 255, 255) : Color.parseColor("#E2E8F0"));
         scheduleCard.setBackground(schCardBg);
 
         // --- 2a. One-time Date Section ---
@@ -820,14 +884,18 @@ public class ReminderActivity extends Activity {
 
         final TextView dateDisplay = new TextView(this);
         dateDisplay.setText("📅 " + String.format(Locale.US, "%04d/%02d/%02d", yearState[0], monthState[0], dayState[0]));
-        dateDisplay.setTextColor(Color.parseColor("#0F172A"));
+        dateDisplay.setTextColor(Color.parseColor(darkMode ? "#F1F5F9" : "#0F172A"));
         dateDisplay.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         dateDisplay.setTypeface(Typeface.DEFAULT_BOLD);
         dateRow.addView(dateDisplay, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button pickDateBtn = createPillButton("選擇日期", "#FFFFFF", "#1D4ED8", "#BFDBFE");
+        Button pickDateBtn = createPillButton("選擇日期",
+                darkMode ? "#172542" : "#FFFFFF",
+                darkMode ? "#93C5FD" : "#1D4ED8",
+                darkMode ? "#263D6B" : "#BFDBFE");
         pickDateBtn.setOnClickListener(v -> new DatePickerDialog(
                 this,
+                pickerTheme,
                 (view, y, mZero, d) -> {
                     yearState[0] = y;
                     monthState[0] = mZero + 1;
@@ -846,7 +914,10 @@ public class ReminderActivity extends Activity {
         String[] dayChipLabels = {"今天", "明天", "後天"};
         for (int offset = 0; offset < dayChipLabels.length; offset++) {
             final int addDays = offset;
-            Button c = createPillButton(dayChipLabels[offset], "#FFFFFF", "#334155", "#E2E8F0");
+            Button c = createPillButton(dayChipLabels[offset],
+                    darkMode ? "#1E293B" : "#FFFFFF",
+                    darkMode ? "#CBD5E1" : "#334155",
+                    darkMode ? "#334155" : "#E2E8F0");
             c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             c.setPadding(dp(11), dp(4), dp(11), dp(4));
             c.setOnClickListener(v -> {
@@ -901,7 +972,10 @@ public class ReminderActivity extends Activity {
 
         LinearLayout quickWeekRow = new LinearLayout(this);
         quickWeekRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button workdaysChip = createPillButton("週一至週五", "#FFFFFF", "#334155", "#E2E8F0");
+        Button workdaysChip = createPillButton("週一至週五",
+                darkMode ? "#1E293B" : "#FFFFFF",
+                darkMode ? "#CBD5E1" : "#334155",
+                darkMode ? "#334155" : "#E2E8F0");
         workdaysChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         workdaysChip.setPadding(dp(11), dp(4), dp(11), dp(4));
         workdaysChip.setOnClickListener(v -> {
@@ -910,7 +984,10 @@ public class ReminderActivity extends Activity {
         });
         addWithRightMargin(quickWeekRow, workdaysChip, dp(6));
 
-        Button weekendChip = createPillButton("週末六日", "#FFFFFF", "#334155", "#E2E8F0");
+        Button weekendChip = createPillButton("週末六日",
+                darkMode ? "#1E293B" : "#FFFFFF",
+                darkMode ? "#CBD5E1" : "#334155",
+                darkMode ? "#334155" : "#E2E8F0");
         weekendChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         weekendChip.setPadding(dp(11), dp(4), dp(11), dp(4));
         weekendChip.setOnClickListener(v -> {
@@ -934,14 +1011,18 @@ public class ReminderActivity extends Activity {
 
         final TextView timeDisplay = new TextView(this);
         timeDisplay.setText("⏰ " + String.format(Locale.US, "%02d:%02d", hourState[0], minuteState[0]));
-        timeDisplay.setTextColor(Color.parseColor("#2563EB"));
+        timeDisplay.setTextColor(Color.parseColor(darkMode ? "#60A5FA" : "#2563EB"));
         timeDisplay.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         timeDisplay.setTypeface(Typeface.DEFAULT_BOLD);
         timeRow.addView(timeDisplay, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button pickTimeBtn = createPillButton("選擇時間", "#FFFFFF", "#1D4ED8", "#BFDBFE");
+        Button pickTimeBtn = createPillButton("選擇時間",
+                darkMode ? "#172542" : "#FFFFFF",
+                darkMode ? "#93C5FD" : "#1D4ED8",
+                darkMode ? "#263D6B" : "#BFDBFE");
         pickTimeBtn.setOnClickListener(v -> new TimePickerDialog(
                 this,
+                pickerTheme,
                 (view, h, m) -> {
                     hourState[0] = h;
                     minuteState[0] = m;
@@ -963,7 +1044,10 @@ public class ReminderActivity extends Activity {
         String[] relLabels = {"+5 分鐘", "+15 分鐘", "+30 分鐘", "+1 小時"};
         for (int i = 0; i < relMins.length; i++) {
             final int addMin = relMins[i];
-            Button rc = createPillButton(relLabels[i], "#EFF6FF", "#1D4ED8", "#BFDBFE");
+            Button rc = createPillButton(relLabels[i],
+                    darkMode ? "#172542" : "#EFF6FF",
+                    darkMode ? "#93C5FD" : "#1D4ED8",
+                    darkMode ? "#263D6B" : "#BFDBFE");
             rc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             rc.setPadding(dp(11), dp(4), dp(11), dp(4));
             rc.setOnClickListener(v -> {
@@ -1027,7 +1111,10 @@ public class ReminderActivity extends Activity {
         messageInput.setText(draft.customMessage != null ? draft.customMessage : "");
 
         for (final String[] tpl : ReminderManager.MESSAGE_TEMPLATES) {
-            Button tBtn = createPillButton(tpl[1], "#EFF6FF", "#1D4ED8", "#DBEAFE");
+            Button tBtn = createPillButton(tpl[1],
+                    darkMode ? "#172542" : "#EFF6FF",
+                    darkMode ? "#93C5FD" : "#1D4ED8",
+                    darkMode ? "#263D6B" : "#DBEAFE");
             tBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             tBtn.setPadding(dp(11), dp(5), dp(11), dp(5));
             tBtn.setOnClickListener(v -> {
@@ -1038,7 +1125,10 @@ public class ReminderActivity extends Activity {
             addWithRightMargin(tplRow, tBtn, dp(6));
         }
 
-        Button clearTplBtn = createPillButton("✏️ 清空自訂", "#F1F5F9", "#334155", "#E2E8F0");
+        Button clearTplBtn = createPillButton("✏️ 清空自訂",
+                darkMode ? "#1E293B" : "#F1F5F9",
+                darkMode ? "#CBD5E1" : "#334155",
+                darkMode ? "#334155" : "#E2E8F0");
         clearTplBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         clearTplBtn.setPadding(dp(11), dp(5), dp(11), dp(5));
         clearTplBtn.setOnClickListener(v -> {
@@ -1078,7 +1168,10 @@ public class ReminderActivity extends Activity {
         intervalRow.setOrientation(LinearLayout.HORIZONTAL);
         for (final int mins : QUICK_INTERVAL_PRESETS) {
             String label = mins == 0 ? "不重複" : (mins + " 分鐘");
-            Button chip = createPillButton(label, "#F8FAFC", "#334155", "#E2E8F0");
+            Button chip = createPillButton(label,
+                    darkMode ? "#1E293B" : "#F8FAFC",
+                    darkMode ? "#CBD5E1" : "#334155",
+                    darkMode ? "#334155" : "#E2E8F0");
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             chip.setPadding(dp(11), dp(5), dp(11), dp(5));
             chip.setOnClickListener(v -> {
@@ -1202,11 +1295,14 @@ public class ReminderActivity extends Activity {
         // Sticky Bottom CTA Bar
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setBackgroundColor(Color.WHITE);
+        footer.setBackgroundColor(Color.parseColor(darkMode ? "#131B2E" : "#FFFFFF"));
         footer.setPadding(dp(20), dp(12), dp(20), dp(16));
         footer.setElevation(dp(8));
 
-        Button cancelBtn = createPillButton("取消", "#F1F5F9", "#475569", "#E2E8F0");
+        Button cancelBtn = createPillButton("取消",
+                darkMode ? "#1E293B" : "#F1F5F9",
+                darkMode ? "#CBD5E1" : "#475569",
+                darkMode ? "#334155" : "#E2E8F0");
         cancelBtn.setPadding(dp(20), dp(12), dp(20), dp(12));
         cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         cancelBtn.setOnClickListener(v -> sheet.dismiss());
@@ -1297,8 +1393,8 @@ public class ReminderActivity extends Activity {
     private EditText createRoundedInput(String hint, boolean multiline) {
         EditText et = new EditText(this);
         et.setHint(hint);
-        et.setHintTextColor(Color.parseColor("#94A3B8"));
-        et.setTextColor(Color.parseColor("#0F172A"));
+        et.setHintTextColor(Color.parseColor(darkMode ? "#64748B" : "#94A3B8"));
+        et.setTextColor(Color.parseColor(darkMode ? "#F8FAFC" : "#0F172A"));
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         et.setPadding(dp(14), dp(11), dp(14), dp(11));
         if (multiline) {
@@ -1315,16 +1411,21 @@ public class ReminderActivity extends Activity {
 
     private void styleInputBorder(EditText et, boolean focused) {
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(focused ? Color.WHITE : Color.parseColor("#F8FAFC"));
+        if (darkMode) {
+            bg.setColor(Color.parseColor(focused ? "#131B2E" : "#0E1525"));
+            bg.setStroke(dp(focused ? 2 : 1), Color.parseColor(focused ? "#3B82F6" : "#334155"));
+        } else {
+            bg.setColor(focused ? Color.WHITE : Color.parseColor("#F8FAFC"));
+            bg.setStroke(dp(focused ? 2 : 1), Color.parseColor(focused ? "#2563EB" : "#CBD5E1"));
+        }
         bg.setCornerRadius(dp(12));
-        bg.setStroke(dp(focused ? 2 : 1), Color.parseColor(focused ? "#2563EB" : "#CBD5E1"));
         et.setBackground(bg);
     }
 
     private TextView createSectionLabel(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextColor(Color.parseColor("#334155"));
+        tv.setTextColor(Color.parseColor(darkMode ? "#CBD5E1" : "#334155"));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         return tv;
@@ -1334,12 +1435,12 @@ public class ReminderActivity extends Activity {
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(9));
         if (selected) {
-            bg.setColor(Color.WHITE);
-            btn.setTextColor(Color.parseColor("#2563EB"));
+            bg.setColor(Color.parseColor(darkMode ? "#1E293B" : "#FFFFFF"));
+            btn.setTextColor(Color.parseColor(darkMode ? "#93C5FD" : "#2563EB"));
             btn.setElevation(dp(2));
         } else {
             bg.setColor(Color.TRANSPARENT);
-            btn.setTextColor(Color.parseColor("#64748B"));
+            btn.setTextColor(Color.parseColor(darkMode ? "#94A3B8" : "#64748B"));
             btn.setElevation(0f);
         }
         btn.setBackground(bg);
@@ -1352,9 +1453,9 @@ public class ReminderActivity extends Activity {
             bg.setColor(Color.parseColor("#2563EB"));
             btn.setTextColor(Color.WHITE);
         } else {
-            bg.setColor(Color.WHITE);
-            bg.setStroke(dp(1), Color.parseColor("#CBD5E1"));
-            btn.setTextColor(Color.parseColor("#475569"));
+            bg.setColor(Color.parseColor(darkMode ? "#1E293B" : "#FFFFFF"));
+            bg.setStroke(dp(1), Color.parseColor(darkMode ? "#334155" : "#CBD5E1"));
+            btn.setTextColor(Color.parseColor(darkMode ? "#CBD5E1" : "#475569"));
         }
         btn.setBackground(bg);
     }
@@ -1439,15 +1540,19 @@ public class ReminderActivity extends Activity {
             if (decorView == null) return;
 
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setStatusBarColor(Color.parseColor("#0B132B"));
-            window.setNavigationBarColor(Color.parseColor("#F1F5F9"));
+            window.setStatusBarColor(Color.parseColor(darkMode ? "#0E1525" : "#0B132B"));
+            window.setNavigationBarColor(Color.parseColor(darkMode ? "#0B0F1A" : "#F1F5F9"));
 
             if (Build.VERSION.SDK_INT >= 30) {
-                Api30Helper.configureSystemBars(window, decorView);
+                Api30Helper.configureSystemBars(window, decorView, !darkMode);
             } else if (Build.VERSION.SDK_INT >= 26) {
                 int flags = decorView.getSystemUiVisibility();
                 flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                if (darkMode) {
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                } else {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
                 decorView.setSystemUiVisibility(flags);
             }
         } catch (Throwable ignored) {
@@ -1519,22 +1624,23 @@ public class ReminderActivity extends Activity {
     }
 
     private static final class Api30Helper {
-        static void configureSystemBars(Window window, View decorView) {
+        static void configureSystemBars(Window window, View decorView, boolean lightNavIcons) {
             window.setDecorFitsSystemWindows(false);
-            applyAppearance(window);
+            applyAppearance(window, lightNavIcons);
             decorView.post(() -> {
                 try {
-                    applyAppearance(window);
+                    applyAppearance(window, lightNavIcons);
                 } catch (Throwable ignored) {
                 }
             });
         }
 
-        private static void applyAppearance(Window window) {
+        private static void applyAppearance(Window window, boolean lightNavIcons) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
+                int appearance = lightNavIcons ? WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0;
                 controller.setSystemBarsAppearance(
-                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                        appearance,
                         WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
                 );

@@ -86,7 +86,9 @@ public class MainActivity extends Activity {
     private LinearLayout errorOverlay;
     private TextView errorDetailText;
     private NativeNavBarView nativeNavBar;
+    private ScratchpadOverlayView scratchpadOverlay;
     private volatile boolean innerContainerScrolled = false;
+    private boolean firstCheckInTodayPending = false;
 
     // App appearance & study preferences
     private boolean darkModeEnabled = false;
@@ -127,6 +129,7 @@ public class MainActivity extends Activity {
 
         try {
             loadUserPreferences();
+            ApkFileProvider.cleanupCachedApk(this);
             boolean showSplash = (savedInstanceState == null);
 
             // 1. Build UI and call setContentView() FIRST so DecorView is initialized
@@ -285,6 +288,7 @@ public class MainActivity extends Activity {
         pullToRefreshLayout.setCanScrollUpCallback(() ->
                 webView == null
                         || customView != null
+                        || (scratchpadOverlay != null && scratchpadOverlay.getVisibility() == View.VISIBLE)
                         || (splashOverlay != null && splashOverlay.getVisibility() == View.VISIBLE)
                         || (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE)
                         || innerContainerScrolled
@@ -334,6 +338,14 @@ public class MainActivity extends Activity {
         navLp.rightMargin = dp(16);
         navLp.bottomMargin = dp(12);
         contentFrame.addView(nativeNavBar, navLp);
+
+        // Translucent Floating Finger-Drawing Scratchpad Overlay for Calculations / Karnaugh Maps
+        scratchpadOverlay = new ScratchpadOverlayView(this);
+        scratchpadOverlay.setDarkMode(darkModeEnabled);
+        scratchpadOverlay.setVisibility(View.GONE);
+        scratchpadOverlay.setOnCloseListener(this::hideScratchpad);
+        contentFrame.addView(scratchpadOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Fullscreen container for HTML5 video
         fullscreenContainer = new FrameLayout(this);
@@ -408,6 +420,52 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void showScratchpad() {
+        if (scratchpadOverlay == null) return;
+        scratchpadOverlay.setDarkMode(darkModeEnabled);
+        scratchpadOverlay.animate().cancel();
+        scratchpadOverlay.setAlpha(0f);
+        scratchpadOverlay.setVisibility(View.VISIBLE);
+        scratchpadOverlay.animate()
+                .alpha(1f)
+                .setDuration(180)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+        if (nativeNavBar != null) {
+            nativeNavBar.setVisibility(View.GONE);
+        }
+    }
+
+    private void hideScratchpad() {
+        if (scratchpadOverlay == null || scratchpadOverlay.getVisibility() != View.VISIBLE) return;
+        scratchpadOverlay.animate().cancel();
+        scratchpadOverlay.animate()
+                .alpha(0f)
+                .setDuration(150)
+                .withEndAction(() -> {
+                    if (scratchpadOverlay != null) {
+                        scratchpadOverlay.setVisibility(View.GONE);
+                    }
+                    if (nativeNavBar != null && customView == null && splashDismissed) {
+                        nativeNavBar.setVisibility(View.VISIBLE);
+                    }
+                })
+                .start();
+    }
+
+    private void maybeShowDailyCheckInToast() {
+        if (!firstCheckInTodayPending || !splashDismissed) return;
+        firstCheckInTodayPending = false;
+        try {
+            StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(this);
+            String msg = stats.currentStreak > 1
+                    ? ("🔥 今日打卡成功！已連續刷題 " + stats.currentStreak + " 天")
+                    : "🔥 今日刷題打卡成功！開始今天的高效練習吧";
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void scheduleDismissSplash() {
         if (splashDismissed || splashOverlay == null) return;
         long elapsed = SystemClock.uptimeMillis() - splashStartMs;
@@ -454,6 +512,7 @@ public class MainActivity extends Activity {
                     }
                     splashOverlay = null;
                     WhatsNewDialog.showIfNeeded(MainActivity.this, MainActivity.this::openReminderManager);
+                    mainHandler.postDelayed(MainActivity.this::maybeShowDailyCheckInToast, 400L);
                 })
                 .start();
     }
@@ -470,6 +529,7 @@ public class MainActivity extends Activity {
         }
         if (webView != null) webView.setBackgroundColor(pageBg);
         if (nativeNavBar != null) nativeNavBar.setDarkMode(darkModeEnabled);
+        if (scratchpadOverlay != null) scratchpadOverlay.setDarkMode(darkModeEnabled);
         if (bottomInsetSpacer != null && splashDismissed) {
             bottomInsetSpacer.setBackgroundColor(pageBg);
         }
@@ -486,9 +546,8 @@ public class MainActivity extends Activity {
             sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
             final boolean dark = darkModeEnabled;
-            LinearLayout root = new LinearLayout(this);
-            root.setOrientation(LinearLayout.VERTICAL);
-            root.setPadding(dp(20), dp(12), dp(20), dp(22));
+            LinearLayout outerRoot = new LinearLayout(this);
+            outerRoot.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.parseColor(dark ? "#131B2E" : "#FFFFFF"));
             float r = dp(24);
@@ -496,7 +555,12 @@ public class MainActivity extends Activity {
             if (dark) {
                 bg.setStroke(dp(1), Color.argb(38, 226, 232, 240));
             }
-            root.setBackground(bg);
+            outerRoot.setBackground(bg);
+
+            // Top handle & fixed title header
+            LinearLayout topHead = new LinearLayout(this);
+            topHead.setOrientation(LinearLayout.VERTICAL);
+            topHead.setPadding(dp(20), dp(12), dp(20), dp(10));
 
             View handle = new View(this);
             GradientDrawable hBg = new GradientDrawable();
@@ -505,18 +569,15 @@ public class MainActivity extends Activity {
             handle.setBackground(hBg);
             LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
             hLp.gravity = Gravity.CENTER_HORIZONTAL;
-            hLp.bottomMargin = dp(14);
-            root.addView(handle, hLp);
+            hLp.bottomMargin = dp(12);
+            topHead.addView(handle, hLp);
 
             LinearLayout headerRow = new LinearLayout(this);
             headerRow.setOrientation(LinearLayout.HORIZONTAL);
             headerRow.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams hrLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            hrLp.bottomMargin = dp(14);
 
             TextView title = new TextView(this);
-            title.setText("App 工具與外觀設定");
+            title.setText("App 工具與學習紀錄");
             title.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
             title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -533,10 +594,34 @@ public class MainActivity extends Activity {
             vbBg.setCornerRadius(dp(999));
             verBadge.setBackground(vbBg);
             headerRow.addView(verBadge);
-            root.addView(headerRow, hrLp);
+            topHead.addView(headerRow);
+            outerRoot.addView(topHead);
+
+            // Scrollable Tools Content
+            ScrollView scroll = new ScrollView(this);
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(dp(20), dp(4), dp(20), dp(22));
+
+            // 1. Hero Study Streak Card (tap for full 28-day heatmap)
+            addStudyStreakBanner(root, dark, v -> {
+                sheet.dismiss();
+                StudyStatsManager.showStudyStatsSheet(this, darkModeEnabled);
+            });
+
+            // 2. Highlighted Quick Action: Floating Scratchpad / Calculation Board
+            boolean hasDraft = scratchpadOverlay != null && scratchpadOverlay.hasStrokes();
+            addQuickToolItem(root,
+                    hasDraft ? "✍️ 繼續手寫算式板（已保留算式）" : "✍️ 開啟手寫草稿紙／算式板",
+                    "直接在題目上寫算式或畫卡諾圖，支援透視題目與方格紙",
+                    dark,
+                    v -> {
+                        sheet.dismiss();
+                        showScratchpad();
+                    });
 
             // Toggle 1: Dark Eye-Care Mode
-            addToolsSwitchRow(root, "🌙 護眼深色模式", "夜間刷題不刺眼，自動切換深色介面", darkModeEnabled, dark, checked -> {
+            addToolsSwitchRow(root, "🌙 護眼深色模式", "夜間刷題不刺眼，全站與提醒頁同步深色", darkModeEnabled, dark, checked -> {
                 darkModeEnabled = checked;
                 saveUserPreferences();
                 applyAppearanceMode();
@@ -565,7 +650,7 @@ public class MainActivity extends Activity {
                 sheet.dismiss();
                 WhatsNewDialog.showManual(this, this::openReminderManager);
             });
-            addQuickToolItem(root, "⬆️ 檢查最新版本", "比對 GitHub Releases 並下載更新", dark, v -> {
+            addQuickToolItem(root, "⬆️ 檢查最新版本", "App 內一鍵下載並自動開啟更新安裝", dark, v -> {
                 sheet.dismiss();
                 UpdateChecker.checkForUpdate(this, true, hasUpdate -> {
                     if (nativeNavBar != null) {
@@ -574,7 +659,11 @@ public class MainActivity extends Activity {
                 });
             });
 
-            sheet.setContentView(root);
+            scroll.addView(root);
+            outerRoot.addView(scroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            sheet.setContentView(outerRoot);
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -584,6 +673,113 @@ public class MainActivity extends Activity {
             sheet.show();
         } catch (Throwable ignored) {
         }
+    }
+
+    private void addStudyStreakBanner(LinearLayout parent, boolean dark, View.OnClickListener onClick) {
+        StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(this);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(15), dp(13), dp(15), dp(13));
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                dark
+                        ? new int[]{Color.parseColor("#162340"), Color.parseColor("#1F2A56")}
+                        : new int[]{Color.parseColor("#0F1D45"), Color.parseColor("#1E3A8A")}
+        );
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), Color.argb(65, 147, 197, 253));
+        card.setBackground(bg);
+        card.setOnClickListener(onClick);
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout leftCol = new LinearLayout(this);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView streakTv = new TextView(this);
+        streakTv.setText("🔥 連續刷題 " + stats.currentStreak + " 天");
+        streakTv.setTextColor(Color.WHITE);
+        streakTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        streakTv.setTypeface(Typeface.DEFAULT_BOLD);
+        leftCol.addView(streakTv);
+
+        TextView subTv = new TextView(this);
+        subTv.setText("今日已學 " + StudyStatsManager.formatDurationLabel(stats.todayMinutes, stats.todaySeconds)
+                + "  •  最佳 " + stats.bestStreak + " 天");
+        subTv.setTextColor(Color.parseColor("#BFDBFE"));
+        subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(2);
+        leftCol.addView(subTv, sLp);
+
+        topRow.addView(leftCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView detailPill = new TextView(this);
+        detailPill.setText("熱力圖 ›");
+        detailPill.setTextColor(Color.parseColor("#FEF08A"));
+        detailPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        detailPill.setTypeface(Typeface.DEFAULT_BOLD);
+        detailPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable dpBg = new GradientDrawable();
+        dpBg.setColor(Color.argb(40, 250, 204, 21));
+        dpBg.setCornerRadius(dp(999));
+        dpBg.setStroke(dp(1), Color.argb(95, 250, 204, 21));
+        detailPill.setBackground(dpBg);
+        topRow.addView(detailPill);
+        card.addView(topRow);
+
+        // 7-day mini visual check-in strip
+        LinearLayout strip = new LinearLayout(this);
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams stripLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stripLp.topMargin = dp(11);
+
+        for (int i = 0; i < stats.last7Days.size(); i++) {
+            StudyStatsManager.DayRecord d = stats.last7Days.get(i);
+            LinearLayout dayCol = new LinearLayout(this);
+            dayCol.setOrientation(LinearLayout.VERTICAL);
+            dayCol.setGravity(Gravity.CENTER);
+
+            TextView dot = new TextView(this);
+            dot.setText(d.checkedIn ? "✓" : "·");
+            dot.setGravity(Gravity.CENTER);
+            dot.setTextSize(TypedValue.COMPLEX_UNIT_SP, d.checkedIn ? 11.5f : 13f);
+            dot.setTypeface(Typeface.DEFAULT_BOLD);
+            dot.setTextColor(d.checkedIn ? Color.WHITE : Color.argb(120, 203, 213, 225));
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(d.checkedIn
+                    ? (d.isToday ? Color.parseColor("#2563EB") : Color.argb(150, 59, 130, 246))
+                    : Color.argb(30, 255, 255, 255));
+            if (d.isToday) {
+                dotBg.setStroke(dp(1), Color.parseColor("#FACC15"));
+            }
+            dot.setBackground(dotBg);
+            dayCol.addView(dot, new LinearLayout.LayoutParams(dp(24), dp(24)));
+
+            TextView wLbl = new TextView(this);
+            wLbl.setText(d.isToday ? "今" : d.weekdayLabel);
+            wLbl.setTextColor(d.isToday ? Color.parseColor("#FEF08A") : Color.parseColor("#94A3B8"));
+            wLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            wLbl.setTypeface(d.isToday ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            LinearLayout.LayoutParams wlLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            wlLp.topMargin = dp(3);
+            dayCol.addView(wLbl, wlLp);
+
+            strip.addView(dayCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        card.addView(strip, stripLp);
+
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.bottomMargin = dp(10);
+        parent.addView(card, cLp);
     }
 
     private interface BooleanToggleCallback {
@@ -1602,7 +1798,8 @@ public class MainActivity extends Activity {
         if (customView == null) return;
         fullscreenContainer.removeView(customView);
         fullscreenContainer.setVisibility(View.GONE);
-        if (nativeNavBar != null && splashDismissed) {
+        if (nativeNavBar != null && splashDismissed
+                && (scratchpadOverlay == null || scratchpadOverlay.getVisibility() != View.VISIBLE)) {
             nativeNavBar.setVisibility(View.VISIBLE);
         }
         if (webView != null) {
@@ -1633,6 +1830,10 @@ public class MainActivity extends Activity {
     private void handleBackNavigation() {
         if (customView != null) {
             exitFullscreenView();
+            return;
+        }
+        if (scratchpadOverlay != null && scratchpadOverlay.getVisibility() == View.VISIBLE) {
+            hideScratchpad();
             return;
         }
         if (popupDialog != null && popupDialog.isShowing()) {
@@ -1695,6 +1896,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (StudyStatsManager.onSessionResume(this)) {
+            firstCheckInTodayPending = true;
+        }
+        maybeShowDailyCheckInToast();
         updateReminderBadge();
         if (nativeNavBar != null) {
             nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
@@ -1706,6 +1911,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        StudyStatsManager.onSessionPause(this);
         flushCookiesSafely();
         if (webView != null) {
             webView.onPause();
@@ -1723,6 +1929,9 @@ public class MainActivity extends Activity {
         }
         if (nativeNavBar != null) {
             nativeNavBar.animate().cancel();
+        }
+        if (scratchpadOverlay != null) {
+            scratchpadOverlay.animate().cancel();
         }
         if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
             try {

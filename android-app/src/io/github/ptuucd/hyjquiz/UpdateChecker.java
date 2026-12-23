@@ -8,11 +8,15 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -21,6 +25,7 @@ import android.view.Window;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -28,7 +33,11 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
@@ -37,12 +46,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Checks GitHub Releases (ptuucd/create-by-hyj) for newer APK versions and presents
- * a sleek, theme-aware bottom sheet with parsed highlight cards (no raw Markdown walls).
+ * Checks GitHub Releases (ptuucd/create-by-hyj) for newer APK versions, presents a sleek
+ * theme-aware bottom sheet with parsed highlight cards, and supports 1-tap in-app APK
+ * download with live progress bar + automatic Android PackageInstaller handoff.
  */
 public final class UpdateChecker {
 
@@ -56,6 +67,8 @@ public final class UpdateChecker {
     private static final String KEY_LAST_CHECK_MS = "last_check_ms";
     private static final String KEY_SKIPPED_TAG = "skipped_tag";
     private static final long AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L; // 6 hours
+    private static final int MAX_REDIRECTS = 5;
+    private static final long MAX_APK_BYTES = 50L * 1024L * 1024L; // 50 MB safety cap
 
     private static final Pattern APK_URL_PATTERN =
             Pattern.compile("https://[^\\s\"'()<>]+\\.apk");
@@ -96,7 +109,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.3.4";
+        return "1.4.0";
     }
 
     public interface UpdateStatusCallback {
@@ -232,6 +245,12 @@ public final class UpdateChecker {
         }
     }
 
+    private static boolean isDirectApkUrl(String url) {
+        if (!isTrustedDownloadUrl(url)) return false;
+        String clean = url.split("\\?")[0].split("#")[0].toLowerCase(Locale.ROOT);
+        return clean.endsWith(".apk");
+    }
+
     private static String resolveApkDownloadUrl(JSONObject json, String tagName, String body, String htmlUrl) {
         JSONArray assets = json.optJSONArray("assets");
         if (assets != null) {
@@ -257,10 +276,6 @@ public final class UpdateChecker {
         return isTrustedDownloadUrl(htmlUrl) ? htmlUrl : RELEASES_PAGE_URL;
     }
 
-    /**
-     * Extracts clean subtitle from GitHub release titles like
-     * "HYJ 刷題 Android App v1.3.1（液態玻璃導覽列＋深色模式與內頁修復）".
-     */
     static String extractReleaseSubtitle(String releaseTitle) {
         if (releaseTitle == null || releaseTitle.trim().isEmpty()) {
             return "立即下載最新功能與介面優化";
@@ -280,10 +295,6 @@ public final class UpdateChecker {
         return t.isEmpty() ? "立即下載最新功能與介面優化" : t;
     }
 
-    /**
-     * Parses GitHub Release Markdown into clean structured cards, stripping download URLs,
-     * blockquotes, and raw Markdown syntax.
-     */
     static List<ReleaseHighlight> parseReleaseHighlights(String body) {
         List<ReleaseHighlight> items = new ArrayList<>();
         if (body == null || body.trim().isEmpty()) {
@@ -301,7 +312,6 @@ public final class UpdateChecker {
             String trimmed = raw.trim();
             if (trimmed.isEmpty() || trimmed.equals("---")) continue;
 
-            // Section headings
             if (trimmed.startsWith("#")) {
                 String headingText = trimmed.replaceFirst("^#+\\s*", "").trim();
                 if (headingText.contains("下載") || headingText.contains("安裝")
@@ -315,7 +325,6 @@ public final class UpdateChecker {
             }
 
             if (skipSection) continue;
-            // Skip blockquotes, install hints, and raw URLs / APK link lines
             if (trimmed.startsWith(">") || trimmed.startsWith("👉")) continue;
             if (trimmed.contains("http://") || trimmed.contains("https://") || trimmed.contains(".apk")) continue;
 
@@ -355,7 +364,6 @@ public final class UpdateChecker {
                 continue;
             }
 
-            // Plain text paragraph line
             String clean = stripMarkdown(trimmed);
             if (!clean.isEmpty()) {
                 if (current != null) {
@@ -389,8 +397,7 @@ public final class UpdateChecker {
 
     private static boolean hasLeadingEmoji(String text) {
         if (text == null || text.isEmpty()) return false;
-        int cp = text.codePointAt(0);
-        return isEmojiCodePoint(cp);
+        return isEmojiCodePoint(text.codePointAt(0));
     }
 
     private static String[] splitLeadingEmoji(String text) {
@@ -402,7 +409,6 @@ public final class UpdateChecker {
             return new String[]{"✨", text};
         }
         int idx = Character.charCount(cp);
-        // Consume optional variation selector (U+FE0F) or ZWJ sequence
         while (idx < text.length()) {
             int nextCp = text.codePointAt(idx);
             if (nextCp == 0xFE0F || nextCp == 0xFE0E || nextCp == 0x200D) {
@@ -452,7 +458,12 @@ public final class UpdateChecker {
                     dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
             sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-            String displayTag = tagName.startsWith("v") || tagName.startsWith("V") ? tagName : ("v" + tagName);
+            final String displayTag = tagName.startsWith("v") || tagName.startsWith("V") ? tagName : ("v" + tagName);
+            final boolean directApk = isDirectApkUrl(downloadUrl);
+            final AtomicBoolean cancelled = new AtomicBoolean(false);
+            final AtomicBoolean downloading = new AtomicBoolean(false);
+            final AtomicBoolean readyToInstall = new AtomicBoolean(false);
+            final Handler mainHandler = new Handler(Looper.getMainLooper());
             float corner = dp(activity, 26);
 
             LinearLayout root = new LinearLayout(activity);
@@ -478,7 +489,6 @@ public final class UpdateChecker {
             hero.setBackground(heroBg);
             hero.setPadding(dp(activity, 20), dp(activity, 12), dp(activity, 20), dp(activity, 18));
 
-            // Drag handle
             View handle = new View(activity);
             GradientDrawable hBg = new GradientDrawable();
             hBg.setColor(Color.argb(90, 255, 255, 255));
@@ -493,7 +503,6 @@ public final class UpdateChecker {
             heroRow.setOrientation(LinearLayout.HORIZONTAL);
             heroRow.setGravity(Gravity.CENTER_VERTICAL);
 
-            // App logo icon
             ImageView logo = new ImageView(activity);
             try {
                 logo.setImageResource(R.drawable.splash_logo);
@@ -513,7 +522,6 @@ public final class UpdateChecker {
             mainTitle.setTypeface(Typeface.DEFAULT_BOLD);
             titleCol.addView(mainTitle);
 
-            // Version upgrade pills: [v1.3.0] -> [v1.3.1 最新]
             LinearLayout verRow = new LinearLayout(activity);
             verRow.setOrientation(LinearLayout.HORIZONTAL);
             verRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -592,9 +600,8 @@ public final class UpdateChecker {
                 idx++;
             }
 
-            // Reassurance note about seamless in-place upgrade
             TextView note = new TextView(activity);
-            note.setText("💡 直接覆蓋安裝即可，登入狀態、刷題紀錄與提醒設定都會完整保留。");
+            note.setText("💡 支援 App 內直接下載並喚起安裝，登入狀態、刷題紀錄與提醒設定都會完整保留。");
             note.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
             note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             note.setLineSpacing(dp(activity, 2), 1.0f);
@@ -608,18 +615,62 @@ public final class UpdateChecker {
             root.addView(scroll, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-            // Footer Actions
+            // Footer with inline live download progress panel
             LinearLayout footer = new LinearLayout(activity);
             footer.setOrientation(LinearLayout.VERTICAL);
             footer.setBackgroundColor(Color.parseColor(dark ? "#131B2E" : "#FFFFFF"));
             footer.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 16));
             footer.setElevation(dp(activity, 8));
 
+            // Inline Download Progress Panel (hidden until download starts)
+            final LinearLayout progressPanel = new LinearLayout(activity);
+            progressPanel.setOrientation(LinearLayout.VERTICAL);
+            progressPanel.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+            GradientDrawable ppBg = new GradientDrawable();
+            ppBg.setColor(Color.parseColor(dark ? "#1A243C" : "#F8FAFC"));
+            ppBg.setCornerRadius(dp(activity, 14));
+            ppBg.setStroke(dp(activity, 1), dark ? Color.argb(30, 147, 197, 253) : Color.parseColor("#DBEAFE"));
+            progressPanel.setBackground(ppBg);
+            progressPanel.setVisibility(View.GONE);
+
+            LinearLayout progressHead = new LinearLayout(activity);
+            progressHead.setOrientation(LinearLayout.HORIZONTAL);
+            progressHead.setGravity(Gravity.CENTER_VERTICAL);
+
+            final TextView progressStatusTv = new TextView(activity);
+            progressStatusTv.setText("準備下載...");
+            progressStatusTv.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#1E293B"));
+            progressStatusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            progressStatusTv.setTypeface(Typeface.DEFAULT_BOLD);
+            progressHead.addView(progressStatusTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final TextView progressPctTv = new TextView(activity);
+            progressPctTv.setText("0%");
+            progressPctTv.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#2563EB"));
+            progressPctTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            progressPctTv.setTypeface(Typeface.DEFAULT_BOLD);
+            progressHead.addView(progressPctTv);
+            progressPanel.addView(progressHead);
+
+            final ProgressBar dlBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+            dlBar.setMax(100);
+            dlBar.setProgress(0);
+            dlBar.setProgressDrawable(createRoundedProgressDrawable(activity, dark));
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 7));
+            barLp.topMargin = dp(activity, 8);
+            progressPanel.addView(dlBar, barLp);
+
+            LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ppLp.bottomMargin = dp(activity, 10);
+            footer.addView(progressPanel, ppLp);
+
             LinearLayout btnRow = new LinearLayout(activity);
             btnRow.setOrientation(LinearLayout.HORIZONTAL);
             btnRow.setGravity(Gravity.CENTER_VERTICAL);
 
-            Button laterBtn = new Button(activity);
+            final Button laterBtn = new Button(activity);
             laterBtn.setText("稍後再說");
             laterBtn.setAllCaps(false);
             laterBtn.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#475569"));
@@ -636,40 +687,153 @@ public final class UpdateChecker {
                 lBg.setStroke(dp(activity, 1), Color.argb(30, 255, 255, 255));
             }
             laterBtn.setBackground(lBg);
-            laterBtn.setOnClickListener(v -> sheet.dismiss());
+            laterBtn.setOnClickListener(v -> {
+                cancelled.set(true);
+                sheet.dismiss();
+            });
             LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lLp.rightMargin = dp(activity, 10);
             btnRow.addView(laterBtn, lLp);
 
-            Button downloadBtn = new Button(activity);
-            downloadBtn.setText("⬇ 立即下載更新");
-            downloadBtn.setAllCaps(false);
-            downloadBtn.setTextColor(Color.WHITE);
-            downloadBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-            downloadBtn.setTypeface(Typeface.DEFAULT_BOLD);
-            downloadBtn.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 12));
-            downloadBtn.setMinHeight(0);
-            downloadBtn.setMinimumHeight(0);
-            downloadBtn.setStateListAnimator(null);
+            final Button actionBtn = new Button(activity);
+            actionBtn.setText(directApk ? "⬇ 立即下載並安裝" : "⬇ 前往下載更新");
+            actionBtn.setAllCaps(false);
+            actionBtn.setTextColor(Color.WHITE);
+            actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            actionBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            actionBtn.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 12));
+            actionBtn.setMinHeight(0);
+            actionBtn.setMinimumHeight(0);
+            actionBtn.setStateListAnimator(null);
             GradientDrawable dBg = new GradientDrawable(
                     GradientDrawable.Orientation.LEFT_RIGHT,
                     new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")}
             );
             dBg.setCornerRadius(dp(activity, 999));
-            downloadBtn.setBackground(dBg);
-            downloadBtn.setOnClickListener(v -> {
+            actionBtn.setBackground(dBg);
+
+            final TextView fallbackLink = new TextView(activity);
+            fallbackLink.setText("若無法安裝，改用瀏覽器下載");
+            fallbackLink.setTextColor(Color.parseColor(dark ? "#64748B" : "#94A3B8"));
+            fallbackLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            fallbackLink.setGravity(Gravity.CENTER);
+            fallbackLink.setPadding(dp(activity, 8), dp(activity, 8), dp(activity, 8), dp(activity, 2));
+            fallbackLink.setVisibility(View.GONE);
+            fallbackLink.setOnClickListener(v -> {
+                cancelled.set(true);
                 sheet.dismiss();
-                try {
-                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    activity.startActivity(intent);
-                } catch (Throwable e) {
-                    showToastSafe(activity, "無法開啟下載連結");
-                }
+                openInBrowserFallback(activity, downloadUrl);
             });
-            btnRow.addView(downloadBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            final Runnable launchInstaller = () -> {
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (Build.VERSION.SDK_INT >= 26 && !Api26InstallHelper.canRequestPackageInstalls(activity)) {
+                    progressStatusTv.setText("請先允許「安裝未知應用程式」權限，授權後再點下方按鈕安裝");
+                    actionBtn.setEnabled(true);
+                    actionBtn.setAlpha(1f);
+                    actionBtn.setText("⚙️ 開啟安裝權限");
+                    fallbackLink.setVisibility(View.VISIBLE);
+                    Api26InstallHelper.openUnknownSourcesSettings(activity);
+                    return;
+                }
+                boolean launched = triggerPackageInstaller(activity);
+                if (launched) {
+                    progressStatusTv.setText("已開啟系統安裝程式，請點「更新」完成安裝！");
+                    actionBtn.setEnabled(true);
+                    actionBtn.setAlpha(1f);
+                    actionBtn.setText("📦 重新開啟安裝畫面");
+                    fallbackLink.setVisibility(View.VISIBLE);
+                } else {
+                    progressStatusTv.setText("無法直接喚起安裝程式，請改用瀏覽器下載");
+                    actionBtn.setEnabled(true);
+                    actionBtn.setAlpha(1f);
+                    actionBtn.setText("🌐 改用瀏覽器下載");
+                    fallbackLink.setVisibility(View.GONE);
+                    readyToInstall.set(false);
+                }
+            };
+
+            actionBtn.setOnClickListener(v -> {
+                if (!directApk || "🌐 改用瀏覽器下載".contentEquals(actionBtn.getText())) {
+                    sheet.dismiss();
+                    openInBrowserFallback(activity, downloadUrl);
+                    return;
+                }
+                if (readyToInstall.get()) {
+                    launchInstaller.run();
+                    return;
+                }
+                if (downloading.get()) return;
+
+                downloading.set(true);
+                cancelled.set(false);
+                progressPanel.setVisibility(View.VISIBLE);
+                progressStatusTv.setText("正在連線至 GitHub 下載 " + displayTag + "...");
+                progressPctTv.setText("0%");
+                dlBar.setIndeterminate(true);
+                laterBtn.setText("取消");
+                actionBtn.setEnabled(false);
+                actionBtn.setAlpha(0.65f);
+                actionBtn.setText("正在下載中...");
+
+                final WeakReference<Activity> actRef = new WeakReference<>(activity);
+                Thread dlThread = new Thread(() -> downloadApkInApp(
+                        actRef,
+                        activity.getApplicationContext(),
+                        downloadUrl,
+                        cancelled,
+                        mainHandler,
+                        (percent, downloadedBytes, totalBytes) -> {
+                            if (cancelled.get()) return;
+                            if (totalBytes > 0) {
+                                dlBar.setIndeterminate(false);
+                                dlBar.setProgress(percent);
+                                progressPctTv.setText(percent + "%");
+                                progressStatusTv.setText(String.format(Locale.US,
+                                        "下載中 %s / %s",
+                                        formatKb(downloadedBytes), formatKb(totalBytes)));
+                            } else {
+                                dlBar.setIndeterminate(true);
+                                progressPctTv.setText(formatKb(downloadedBytes));
+                                progressStatusTv.setText("下載更新檔中...");
+                            }
+                        },
+                        (success, errMsg) -> {
+                            downloading.set(false);
+                            if (cancelled.get()) return;
+                            Activity act = actRef.get();
+                            if (act == null || act.isFinishing() || act.isDestroyed()) return;
+                            laterBtn.setText("關閉");
+                            if (success) {
+                                readyToInstall.set(true);
+                                dlBar.setIndeterminate(false);
+                                dlBar.setProgress(100);
+                                progressPctTv.setText("100%");
+                                progressPctTv.setTextColor(Color.parseColor("#10B981"));
+                                progressStatusTv.setText("下載完成，正在開啟安裝畫面...");
+                                launchInstaller.run();
+                            } else {
+                                dlBar.setIndeterminate(false);
+                                dlBar.setProgress(0);
+                                progressPctTv.setText("失敗");
+                                progressPctTv.setTextColor(Color.parseColor("#EF4444"));
+                                progressStatusTv.setText(errMsg != null ? errMsg : "下載失敗，請稍後重試");
+                                actionBtn.setEnabled(true);
+                                actionBtn.setAlpha(1f);
+                                actionBtn.setText("🔄 重新下載");
+                                fallbackLink.setVisibility(View.VISIBLE);
+                            }
+                        }
+                ), "hyj-apk-downloader");
+                dlThread.setDaemon(true);
+                dlThread.start();
+            });
+
+            btnRow.addView(actionBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             footer.addView(btnRow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            footer.addView(fallbackLink, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             if (!manual) {
@@ -680,6 +844,7 @@ public final class UpdateChecker {
                 skipLink.setGravity(Gravity.CENTER);
                 skipLink.setPadding(dp(activity, 8), dp(activity, 10), dp(activity, 8), dp(activity, 2));
                 skipLink.setOnClickListener(v -> {
+                    cancelled.set(true);
                     prefs.edit().putString(KEY_SKIPPED_TAG, tagName).apply();
                     sheet.dismiss();
                 });
@@ -690,17 +855,211 @@ public final class UpdateChecker {
             root.addView(footer, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+            sheet.setOnDismissListener(d -> cancelled.set(true));
             sheet.setContentView(root);
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 w.setGravity(Gravity.BOTTOM);
-                int maxHeight = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.78f);
+                int maxHeight = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.80f);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxHeight);
             }
             sheet.show();
         } catch (Throwable ignored) {
         }
+    }
+
+    private interface DownloadProgressCallback {
+        void onProgress(int percent, long downloadedBytes, long totalBytes);
+    }
+
+    private interface DownloadCompleteCallback {
+        void onComplete(boolean success, String errorMessage);
+    }
+
+    private static void downloadApkInApp(WeakReference<Activity> actRef,
+                                         Context appContext,
+                                         String startUrl,
+                                         AtomicBoolean cancelled,
+                                         Handler mainHandler,
+                                         DownloadProgressCallback progressCb,
+                                         DownloadCompleteCallback completeCb) {
+        HttpURLConnection conn = null;
+        File finalApk = ApkFileProvider.getUpdateApkFile(appContext);
+        File partFile = new File(finalApk.getParentFile(), finalApk.getName() + ".part");
+        try {
+            if (partFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                partFile.delete();
+            }
+
+            String currentUrl = startUrl;
+            int redirects = 0;
+            while (true) {
+                if (cancelled.get()) return;
+                if (!isTrustedDownloadUrl(currentUrl)) {
+                    mainHandler.post(() -> completeCb.onComplete(false, "已阻擋不受信任的下載來源"));
+                    return;
+                }
+                URL url = new URL(currentUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(12000);
+                conn.setReadTimeout(20000);
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android/" + getCurrentVersionName(appContext));
+
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307 || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.isEmpty() || ++redirects > MAX_REDIRECTS) {
+                        mainHandler.post(() -> completeCb.onComplete(false, "下載重新導向異常"));
+                        return;
+                    }
+                    currentUrl = new URL(url, location).toString();
+                    continue;
+                }
+                if (code != 200) {
+                    final int finalCode = code;
+                    mainHandler.post(() -> completeCb.onComplete(false, "下載失敗（HTTP " + finalCode + "）"));
+                    return;
+                }
+                break;
+            }
+
+            long total = conn.getContentLengthLong();
+            if (total > MAX_APK_BYTES) {
+                mainHandler.post(() -> completeCb.onComplete(false, "更新檔大小異常，已取消下載"));
+                return;
+            }
+
+            long downloaded = 0L;
+            byte[] header = new byte[4];
+            int headerRead = 0;
+            long lastUiUpdate = 0L;
+
+            try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                 FileOutputStream out = new FileOutputStream(partFile)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (cancelled.get()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        partFile.delete();
+                        return;
+                    }
+                    if (headerRead < 4) {
+                        int take = Math.min(4 - headerRead, n);
+                        System.arraycopy(buf, 0, header, headerRead, take);
+                        headerRead += take;
+                    }
+                    out.write(buf, 0, n);
+                    downloaded += n;
+                    if (downloaded > MAX_APK_BYTES) {
+                        //noinspection ResultOfMethodCallIgnored
+                        partFile.delete();
+                        mainHandler.post(() -> completeCb.onComplete(false, "更新檔超出安全上限"));
+                        return;
+                    }
+                    long now = System.currentTimeMillis();
+                    if (now - lastUiUpdate >= 60L || (total > 0 && downloaded >= total)) {
+                        lastUiUpdate = now;
+                        final long dlSnap = downloaded;
+                        final long totSnap = total;
+                        final int pct = total > 0 ? (int) Math.min(100L, (dlSnap * 100L) / totSnap) : 0;
+                        mainHandler.post(() -> progressCb.onProgress(pct, dlSnap, totSnap));
+                    }
+                }
+                out.flush();
+            }
+
+            // Verify valid ZIP/APK magic header (PK\x03\x04)
+            boolean validApkHeader = headerRead == 4
+                    && header[0] == 0x50 && header[1] == 0x4B
+                    && header[2] == 0x03 && header[3] == 0x04;
+            if (!validApkHeader || downloaded < 10_000L) {
+                //noinspection ResultOfMethodCallIgnored
+                partFile.delete();
+                mainHandler.post(() -> completeCb.onComplete(false, "下載檔案格式驗證失敗，請重試"));
+                return;
+            }
+
+            if (finalApk.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                finalApk.delete();
+            }
+            if (!partFile.renameTo(finalApk)) {
+                mainHandler.post(() -> completeCb.onComplete(false, "無法寫入暫存更新檔"));
+                return;
+            }
+
+            mainHandler.post(() -> completeCb.onComplete(true, null));
+        } catch (Throwable e) {
+            //noinspection ResultOfMethodCallIgnored
+            partFile.delete();
+            mainHandler.post(() -> completeCb.onComplete(false, "網路連線中斷，請確認網路後重試"));
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private static boolean triggerPackageInstaller(Activity activity) {
+        try {
+            File apk = ApkFileProvider.getUpdateApkFile(activity);
+            if (!apk.exists() || apk.length() <= 0L) return false;
+            Uri contentUri = ApkFileProvider.getUpdateApkUri(activity);
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(contentUri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(install);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void openInBrowserFallback(Activity activity, String downloadUrl) {
+        try {
+            String safeUrl = isTrustedDownloadUrl(downloadUrl) ? downloadUrl : RELEASES_PAGE_URL;
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(intent);
+        } catch (Throwable e) {
+            showToastSafe(activity, "無法開啟下載連結");
+        }
+    }
+
+    private static LayerDrawable createRoundedProgressDrawable(Context ctx, boolean dark) {
+        float r = dp(ctx, 999);
+        GradientDrawable track = new GradientDrawable();
+        track.setColor(dark ? Color.argb(36, 255, 255, 255) : Color.parseColor("#E2E8F0"));
+        track.setCornerRadius(r);
+
+        GradientDrawable fill = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#2563EB"), Color.parseColor("#6366F1")}
+        );
+        fill.setCornerRadius(r);
+        ClipDrawable clip = new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL);
+
+        LayerDrawable layer = new LayerDrawable(new android.graphics.drawable.Drawable[]{track, clip});
+        layer.setId(0, android.R.id.background);
+        layer.setId(1, android.R.id.progress);
+        return layer;
+    }
+
+    private static String formatKb(long bytes) {
+        if (bytes >= 1024L * 1024L) {
+            return String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0));
+        }
+        return Math.max(1L, bytes / 1024L) + " KB";
     }
 
     private static LinearLayout createHighlightCard(Context ctx, ReleaseHighlight item, int index, boolean dark) {
@@ -772,7 +1131,7 @@ public final class UpdateChecker {
     }
 
     /**
-     * Compares semantic version strings like "v1.3.2" and "1.3.1".
+     * Compares semantic version strings like "v1.4.0" and "1.3.4".
      * Returns > 0 if remote > current, 0 if equal, < 0 if remote < current.
      */
     static int compareVersions(String remote, String current) {
@@ -809,5 +1168,27 @@ public final class UpdateChecker {
             }
         }
         return nums;
+    }
+
+    /**
+     * Isolated API 26+ (Android 8.0+) package-install permission helper.
+     */
+    private static final class Api26InstallHelper {
+        static boolean canRequestPackageInstalls(Context ctx) {
+            try {
+                return ctx.getPackageManager().canRequestPackageInstalls();
+            } catch (Throwable ignored) {
+                return true;
+            }
+        }
+
+        static void openUnknownSourcesSettings(Activity activity) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                intent.setData(Uri.parse("package:" + activity.getPackageName()));
+                activity.startActivity(intent);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 }
