@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="home"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_home_short"
+        android:shortcutLongLabel="@string/shortcut_home_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.ptuucd.hyjquiz"
+            android:targetClass="io.github.ptuucd.hyjquiz.MainActivity"
+            android:data="https://ptuucd.github.io/create-by-hyj/" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="space"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_space_short"
+        android:shortcutLongLabel="@string/shortcut_space_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.ptuucd.hyjquiz"
+            android:targetClass="io.github.ptuucd.hyjquiz.MainActivity"
+            android:data="https://ptuucd.github.io/create-by-hyj/space.html" />
+    </shortcut>
+</shortcuts>

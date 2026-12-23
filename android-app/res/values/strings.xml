@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HYJ 刷題</string>
+    <string name="shortcut_home_short">首頁</string>
+    <string name="shortcut_home_long">HYJ 刷題網站首頁</string>
+    <string name="shortcut_space_short">版主小空間</string>
+    <string name="shortcut_space_long">開啟版主小空間</string>
+</resources>
