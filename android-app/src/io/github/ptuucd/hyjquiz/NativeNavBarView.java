@@ -3,24 +3,31 @@ package io.github.ptuucd.hyjquiz;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Modern Material-3-style native bottom navigation bar with custom vector-drawn icons,
- * active pill indicator, reminder pending count badge, update dot indicator, and dark mode support.
+ * Floating translucent Liquid-Glass bottom navigation dock with:
+ * - Translucent frosted glass capsule body (content subtly shows through as you scroll!)
+ * - Directional light-refracting glass rim stroke & upper specular sheen highlight
+ * - Glossy active inner glass lens pill + custom crisp vector Canvas icons
+ * - Reminder pending counter badge & update availability dot
  */
-public class NativeNavBarView extends LinearLayout {
+public class NativeNavBarView extends FrameLayout {
 
     public static final int TAB_HOME = 0;
     public static final int TAB_REMINDERS = 1;
@@ -31,13 +38,19 @@ public class NativeNavBarView extends LinearLayout {
         void onTabSelected(int tabIndex);
     }
 
-    private final View topDivider;
     private final LinearLayout tabsRow;
-    private final FrameLayout[] iconPills = new FrameLayout[4];
+    private final LinearLayout[] tabContainers = new LinearLayout[4];
     private final NavIconView[] iconViews = new NavIconView[4];
     private final TextView[] labelViews = new TextView[4];
     private final TextView reminderBadge;
     private final View updateDot;
+
+    // Pre-allocated glass surface paints
+    private final Paint glassFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glassSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glassBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF capsuleRect = new RectF();
+    private final RectF sheenRect = new RectF();
 
     private int activeTab = TAB_HOME;
     private boolean darkMode = false;
@@ -47,17 +60,30 @@ public class NativeNavBarView extends LinearLayout {
 
     public NativeNavBarView(Context context) {
         super(context);
-        setOrientation(VERTICAL);
-        setElevation(dp(10));
+        setWillNotDraw(false);
+        setClipChildren(false);
+        setClipToPadding(false);
+        setElevation(dp(12));
 
-        topDivider = new View(context);
-        addView(topDivider, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+        glassFillPaint.setStyle(Paint.Style.FILL);
+        glassSheenPaint.setStyle(Paint.Style.FILL);
+        glassBorderPaint.setStyle(Paint.Style.STROKE);
+        glassBorderPaint.setStrokeWidth(dpf(1.2f));
+
+        setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                int r = view.getHeight() / 2;
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
+                outline.setAlpha(0.55f);
+            }
+        });
 
         tabsRow = new LinearLayout(context);
-        tabsRow.setOrientation(HORIZONTAL);
+        tabsRow.setOrientation(LinearLayout.HORIZONTAL);
         tabsRow.setGravity(Gravity.CENTER_VERTICAL);
-        tabsRow.setPadding(dp(6), dp(6), dp(6), dp(6));
-        addView(tabsRow, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60)));
+        tabsRow.setPadding(dp(8), dp(6), dp(8), dp(6));
+        addView(tabsRow, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(62)));
 
         TextView remBadgeRef = null;
         View updDotRef = null;
@@ -65,30 +91,30 @@ public class NativeNavBarView extends LinearLayout {
         for (int i = 0; i < 4; i++) {
             final int tabIdx = i;
             LinearLayout tabItem = new LinearLayout(context);
-            tabItem.setOrientation(VERTICAL);
+            tabItem.setOrientation(LinearLayout.VERTICAL);
             tabItem.setGravity(Gravity.CENTER);
             tabItem.setClickable(true);
             tabItem.setFocusable(true);
+            tabItem.setPadding(dp(4), dp(5), dp(4), dp(5));
             tabItem.setOnClickListener(v -> {
                 v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(75).withEndAction(() ->
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(110).start()).start();
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()).start();
                 if (listener != null) {
                     listener.onTabSelected(tabIdx);
                 }
             });
 
-            FrameLayout pill = new FrameLayout(context);
-            pill.setClipChildren(false);
-            pill.setClipToPadding(false);
+            FrameLayout iconBox = new FrameLayout(context);
+            iconBox.setClipChildren(false);
+            iconBox.setClipToPadding(false);
 
             NavIconView icon = new NavIconView(context, tabIdx);
-            FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER);
-            pill.addView(icon, iconLp);
+            iconBox.addView(icon, new LayoutParams(dp(21), dp(21), Gravity.CENTER));
 
             if (tabIdx == TAB_REMINDERS) {
                 remBadgeRef = new TextView(context);
                 remBadgeRef.setTextColor(Color.WHITE);
-                remBadgeRef.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+                remBadgeRef.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
                 remBadgeRef.setTypeface(Typeface.DEFAULT_BOLD);
                 remBadgeRef.setGravity(Gravity.CENTER);
                 remBadgeRef.setPadding(dp(4), 0, dp(4), 0);
@@ -97,11 +123,11 @@ public class NativeNavBarView extends LinearLayout {
                 bg.setCornerRadius(dp(999));
                 remBadgeRef.setBackground(bg);
                 remBadgeRef.setVisibility(GONE);
-                FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(16), Gravity.TOP | Gravity.END);
-                bLp.topMargin = -dp(2);
-                bLp.rightMargin = dp(4);
-                pill.addView(remBadgeRef, bLp);
+                LayoutParams bLp = new LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(15), Gravity.TOP | Gravity.END);
+                bLp.topMargin = -dp(3);
+                bLp.rightMargin = dp(2);
+                iconBox.addView(remBadgeRef, bLp);
             } else if (tabIdx == TAB_UPDATE) {
                 updDotRef = new View(context);
                 GradientDrawable dBg = new GradientDrawable();
@@ -110,28 +136,31 @@ public class NativeNavBarView extends LinearLayout {
                 dBg.setStroke(dp(1), Color.WHITE);
                 updDotRef.setBackground(dBg);
                 updDotRef.setVisibility(GONE);
-                FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(
-                        dp(9), dp(9), Gravity.TOP | Gravity.END);
-                dLp.topMargin = dp(1);
-                dLp.rightMargin = dp(11);
-                pill.addView(updDotRef, dLp);
+                LayoutParams dLp = new LayoutParams(
+                        dp(8), dp(8), Gravity.TOP | Gravity.END);
+                dLp.topMargin = -dp(1);
+                dLp.rightMargin = dp(8);
+                iconBox.addView(updDotRef, dLp);
             }
 
-            iconPills[i] = pill;
             iconViews[i] = icon;
-            tabItem.addView(pill, new LayoutParams(dp(56), dp(30)));
+            tabItem.addView(iconBox, new LinearLayout.LayoutParams(dp(44), dp(24)));
 
             TextView lbl = new TextView(context);
             lbl.setText(TAB_LABELS[i]);
-            lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
             lbl.setGravity(Gravity.CENTER);
-            LayoutParams lLp = new LayoutParams(
+            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lLp.topMargin = dp(2);
             tabItem.addView(lbl, lLp);
             labelViews[i] = lbl;
+            tabContainers[i] = tabItem;
 
-            tabsRow.addView(tabItem, new LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            if (i < 3) itemLp.rightMargin = dp(2);
+            tabsRow.addView(tabItem, itemLp);
         }
 
         reminderBadge = remBadgeRef;
@@ -151,7 +180,9 @@ public class NativeNavBarView extends LinearLayout {
 
     public void setDarkMode(boolean dark) {
         this.darkMode = dark;
+        updateGlassShaders(getWidth(), getHeight());
         applyStyle();
+        invalidate();
     }
 
     public void setReminderBadgeCount(int count) {
@@ -170,20 +201,124 @@ public class NativeNavBarView extends LinearLayout {
         }
     }
 
-    private void applyStyle() {
-        setBackgroundColor(Color.parseColor(darkMode ? "#0F172A" : "#FFFFFF"));
-        topDivider.setBackgroundColor(Color.parseColor(darkMode ? "#1E293B" : "#E2E8F0"));
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        updateGlassShaders(w, h);
+    }
 
-        int activePillColor = Color.parseColor(darkMode ? "#1E3A8A" : "#DBEAFE");
+    private void updateGlassShaders(int w, int h) {
+        if (w <= 0 || h <= 0) return;
+
+        if (darkMode) {
+            // Smoked translucent obsidian liquid-glass gradient
+            glassFillPaint.setShader(new LinearGradient(
+                    0f, 0f, 0f, h,
+                    new int[]{
+                            Color.argb(205, 22, 32, 54),  // Translucent frosted midnight top
+                            Color.argb(226, 12, 18, 34)   // Deep smoked glass base
+                    },
+                    null,
+                    Shader.TileMode.CLAMP
+            ));
+            // Subtle top specular light reflection across glass
+            glassSheenPaint.setShader(new LinearGradient(
+                    0f, 0f, 0f, h * 0.48f,
+                    new int[]{
+                            Color.argb(46, 255, 255, 255),
+                            Color.argb(0, 255, 255, 255)
+                    },
+                    null,
+                    Shader.TileMode.CLAMP
+            ));
+            // Luminous frosted rim (brighter along top-left light catch, softer at bottom)
+            glassBorderPaint.setShader(new LinearGradient(
+                    0f, 0f, w * 0.25f, h,
+                    new int[]{
+                            Color.argb(110, 226, 232, 240),
+                            Color.argb(42, 148, 163, 184),
+                            Color.argb(65, 96, 165, 250)
+                    },
+                    new float[]{0f, 0.55f, 1f},
+                    Shader.TileMode.CLAMP
+            ));
+        } else {
+            // Frosted ice-white translucent liquid-glass gradient
+            glassFillPaint.setShader(new LinearGradient(
+                    0f, 0f, 0f, h,
+                    new int[]{
+                            Color.argb(224, 255, 255, 255),
+                            Color.argb(204, 241, 245, 249)
+                    },
+                    null,
+                    Shader.TileMode.CLAMP
+            ));
+            glassSheenPaint.setShader(new LinearGradient(
+                    0f, 0f, 0f, h * 0.45f,
+                    new int[]{
+                            Color.argb(140, 255, 255, 255),
+                            Color.argb(0, 255, 255, 255)
+                    },
+                    null,
+                    Shader.TileMode.CLAMP
+            ));
+            glassBorderPaint.setShader(new LinearGradient(
+                    0f, 0f, 0f, h,
+                    new int[]{
+                            Color.argb(235, 255, 255, 255),
+                            Color.argb(48, 15, 23, 42)
+                    },
+                    null,
+                    Shader.TileMode.CLAMP
+            ));
+        }
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) return;
+
+        float inset = dpf(0.8f);
+        float radius = h * 0.5f;
+        capsuleRect.set(inset, inset, w - inset, h - inset);
+
+        // 1. Translucent frosted glass body
+        canvas.drawRoundRect(capsuleRect, radius, radius, glassFillPaint);
+
+        // 2. Top glossy specular glass reflection band
+        float sheenPad = dp(3);
+        sheenRect.set(sheenPad, dpf(1.5f), w - sheenPad, h * 0.46f);
+        canvas.drawRoundRect(sheenRect, radius * 0.7f, radius * 0.7f, glassSheenPaint);
+
+        // 3. Light-catching glass border rim
+        canvas.drawRoundRect(capsuleRect, radius, radius, glassBorderPaint);
+
+        super.onDraw(canvas);
+    }
+
+    private void applyStyle() {
         int activeTint = Color.parseColor(darkMode ? "#93C5FD" : "#2563EB");
         int inactiveTint = Color.parseColor(darkMode ? "#94A3B8" : "#64748B");
 
         for (int i = 0; i < 4; i++) {
             boolean isActive = (i == activeTab);
-            GradientDrawable pillBg = new GradientDrawable();
-            pillBg.setCornerRadius(dp(999));
-            pillBg.setColor(isActive ? activePillColor : Color.TRANSPARENT);
-            iconPills[i].setBackground(pillBg);
+            if (isActive) {
+                GradientDrawable lensBg = new GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        darkMode
+                                ? new int[]{Color.argb(66, 96, 165, 250), Color.argb(38, 37, 99, 235)}
+                                : new int[]{Color.argb(46, 37, 99, 235), Color.argb(26, 79, 70, 229)}
+                );
+                lensBg.setCornerRadius(dp(999));
+                lensBg.setStroke(dp(1), darkMode
+                        ? Color.argb(85, 147, 197, 253)
+                        : Color.argb(55, 37, 99, 235));
+                tabContainers[i].setBackground(lensBg);
+            } else {
+                tabContainers[i].setBackground(null);
+            }
 
             iconViews[i].setIconState(isActive ? activeTint : inactiveTint, isActive);
             labelViews[i].setTextColor(isActive ? activeTint : inactiveTint);
@@ -196,9 +331,11 @@ public class NativeNavBarView extends LinearLayout {
                 TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
     }
 
-    /**
-     * Crisp vector Canvas icons for all 4 tabs (zero blurry bitmaps, zero generic emojis).
-     */
+    private float dpf(float value) {
+        return TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
+    }
+
     private static final class NavIconView extends View {
         private final int tabType;
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -211,7 +348,7 @@ public class NativeNavBarView extends LinearLayout {
             super(context);
             this.tabType = tabType;
             float stroke = TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_DIP, 1.9f, context.getResources().getDisplayMetrics());
+                    TypedValue.COMPLEX_UNIT_DIP, 1.85f, context.getResources().getDisplayMetrics());
             strokePaint.setStyle(Paint.Style.STROKE);
             strokePaint.setStrokeWidth(stroke);
             strokePaint.setStrokeCap(Paint.Cap.ROUND);
@@ -263,7 +400,7 @@ public class NativeNavBarView extends LinearLayout {
             path.lineTo(w * 0.14f, h * 0.86f);
             path.close();
             if (active) {
-                fillPaint.setAlpha(48);
+                fillPaint.setAlpha(45);
                 c.drawPath(path, fillPaint);
                 fillPaint.setAlpha(255);
             }
@@ -286,7 +423,7 @@ public class NativeNavBarView extends LinearLayout {
             path.lineTo(w * 0.16f, h * 0.76f);
             path.close();
             if (active) {
-                fillPaint.setAlpha(48);
+                fillPaint.setAlpha(45);
                 c.drawPath(path, fillPaint);
                 fillPaint.setAlpha(255);
             }
@@ -297,16 +434,14 @@ public class NativeNavBarView extends LinearLayout {
         }
 
         private void drawUpdateArrow(Canvas c, float w, float h) {
-            // Circular badge + upward arrow
             rect.set(w * 0.14f, h * 0.14f, w * 0.86f, h * 0.86f);
             if (active) {
-                fillPaint.setAlpha(42);
+                fillPaint.setAlpha(40);
                 c.drawOval(rect, fillPaint);
                 fillPaint.setAlpha(255);
             }
             c.drawOval(rect, strokePaint);
 
-            // Up arrow inside circle
             c.drawLine(w * 0.50f, h * 0.68f, w * 0.50f, h * 0.33f, strokePaint);
             path.reset();
             path.moveTo(w * 0.35f, h * 0.47f);
@@ -326,7 +461,7 @@ public class NativeNavBarView extends LinearLayout {
             for (float[] b : boxes) {
                 rect.set(w * b[0], h * b[1], w * b[2], h * b[3]);
                 if (active) {
-                    fillPaint.setAlpha(48);
+                    fillPaint.setAlpha(45);
                     c.drawRoundRect(rect, r, r, fillPaint);
                     fillPaint.setAlpha(255);
                 }

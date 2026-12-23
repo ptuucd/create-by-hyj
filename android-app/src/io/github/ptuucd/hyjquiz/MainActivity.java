@@ -234,9 +234,10 @@ public class MainActivity extends Activity {
             View decorView = window.getDecorView();
             if (decorView == null) return;
 
-            int navBg = Color.parseColor(darkModeEnabled ? "#0F172A" : "#FFFFFF");
+            int navBg = Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7");
+            int statusBg = Color.parseColor(darkModeEnabled ? "#0E1525" : "#090F24");
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setStatusBarColor(Color.parseColor("#090F24"));
+            window.setStatusBarColor(statusBg);
             window.setNavigationBarColor(navBg);
 
             if (Build.VERSION.SDK_INT >= 30) {
@@ -258,24 +259,27 @@ public class MainActivity extends Activity {
     private void buildUi(boolean showSplash) {
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(Color.parseColor("#090F24"));
+        rootLayout.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0E1525" : "#090F24"));
 
         topInsetSpacer = new View(this);
-        topInsetSpacer.setBackgroundColor(Color.parseColor(showSplash ? "#070C1D" : "#090F24"));
+        topInsetSpacer.setBackgroundColor(Color.parseColor(showSplash
+                ? "#070C1D"
+                : (darkModeEnabled ? "#0E1525" : "#090F24")));
         rootLayout.addView(topInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
         contentFrame = new FrameLayout(this);
-        contentFrame.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B1220" : "#EEF2F7"));
+        contentFrame.setClipChildren(false);
+        contentFrame.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7"));
         LinearLayout.LayoutParams contentParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
         rootLayout.addView(contentFrame, contentParams);
 
         pullToRefreshLayout = new PullToRefreshLayout(this);
-        pullToRefreshLayout.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B1220" : "#EEF2F7"));
+        pullToRefreshLayout.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7"));
 
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B1220" : "#EEF2F7"));
+        webView.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7"));
         pullToRefreshLayout.setContentView(webView);
         pullToRefreshLayout.setCanScrollUpCallback(() ->
                 webView == null
@@ -316,6 +320,20 @@ public class MainActivity extends Activity {
         contentFrame.addView(errorOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Floating Translucent Liquid-Glass Bottom Navigation Dock (floats over WebView!)
+        nativeNavBar = new NativeNavBarView(this);
+        nativeNavBar.setDarkMode(darkModeEnabled);
+        nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
+        nativeNavBar.setVisibility(showSplash ? View.GONE : View.VISIBLE);
+        nativeNavBar.setOnTabSelectedListener(this::handleBottomTabSelected);
+        FrameLayout.LayoutParams navLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        navLp.leftMargin = dp(16);
+        navLp.rightMargin = dp(16);
+        navLp.bottomMargin = dp(12);
+        contentFrame.addView(nativeNavBar, navLp);
+
         // Fullscreen container for HTML5 video
         fullscreenContainer = new FrameLayout(this);
         fullscreenContainer.setBackgroundColor(Color.BLACK);
@@ -346,19 +364,10 @@ public class MainActivity extends Activity {
             splashDismissed = true;
         }
 
-        // Modern Material-3 Native Bottom Navigation Bar (sits cleanly below WebView; never covers cards!)
-        nativeNavBar = new NativeNavBarView(this);
-        nativeNavBar.setDarkMode(darkModeEnabled);
-        nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
-        nativeNavBar.setVisibility(showSplash ? View.GONE : View.VISIBLE);
-        nativeNavBar.setOnTabSelectedListener(this::handleBottomTabSelected);
-        rootLayout.addView(nativeNavBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
         bottomInsetSpacer = new View(this);
         bottomInsetSpacer.setBackgroundColor(showSplash
                 ? Color.parseColor("#070C1D")
-                : Color.parseColor(darkModeEnabled ? "#0F172A" : "#FFFFFF"));
+                : Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7"));
         rootLayout.addView(bottomInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
@@ -415,13 +424,21 @@ public class MainActivity extends Activity {
         splashDismissed = true;
         mainHandler.removeCallbacks(splashForceHideRunnable);
         if (topInsetSpacer != null) {
-            topInsetSpacer.setBackgroundColor(Color.parseColor("#090F24"));
+            topInsetSpacer.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0E1525" : "#090F24"));
         }
         if (nativeNavBar != null && customView == null) {
+            nativeNavBar.setTranslationY(dp(28));
+            nativeNavBar.setAlpha(0f);
             nativeNavBar.setVisibility(View.VISIBLE);
+            nativeNavBar.animate()
+                    .translationY(0f)
+                    .alpha(1f)
+                    .setDuration(280)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
         }
         if (bottomInsetSpacer != null) {
-            bottomInsetSpacer.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0F172A" : "#FFFFFF"));
+            bottomInsetSpacer.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7"));
         }
         final SplashAnimationView target = splashOverlay;
         target.animate()
@@ -441,14 +458,16 @@ public class MainActivity extends Activity {
     }
 
     private void applyAppearanceMode() {
-        int pageBg = Color.parseColor(darkModeEnabled ? "#0B1220" : "#EEF2F7");
-        int barBg = Color.parseColor(darkModeEnabled ? "#0F172A" : "#FFFFFF");
+        int pageBg = Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7");
+        int topBg = Color.parseColor(darkModeEnabled ? "#0E1525" : "#090F24");
+        if (rootLayout != null) rootLayout.setBackgroundColor(topBg);
+        if (topInsetSpacer != null && splashDismissed) topInsetSpacer.setBackgroundColor(topBg);
         if (contentFrame != null) contentFrame.setBackgroundColor(pageBg);
         if (pullToRefreshLayout != null) pullToRefreshLayout.setBackgroundColor(pageBg);
         if (webView != null) webView.setBackgroundColor(pageBg);
         if (nativeNavBar != null) nativeNavBar.setDarkMode(darkModeEnabled);
         if (bottomInsetSpacer != null && splashDismissed) {
-            bottomInsetSpacer.setBackgroundColor(barBg);
+            bottomInsetSpacer.setBackgroundColor(pageBg);
         }
         configureSystemBars();
         if (webView != null) {
@@ -458,21 +477,26 @@ public class MainActivity extends Activity {
 
     private void showToolsSheet() {
         try {
-            Dialog sheet = new Dialog(this, android.R.style.Theme_Material_Light_Dialog);
+            Dialog sheet = new Dialog(this,
+                    darkModeEnabled ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
             sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
+            final boolean dark = darkModeEnabled;
             LinearLayout root = new LinearLayout(this);
             root.setOrientation(LinearLayout.VERTICAL);
             root.setPadding(dp(20), dp(12), dp(20), dp(22));
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.WHITE);
+            bg.setColor(Color.parseColor(dark ? "#131B2E" : "#FFFFFF"));
             float r = dp(24);
             bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+            if (dark) {
+                bg.setStroke(dp(1), Color.argb(38, 226, 232, 240));
+            }
             root.setBackground(bg);
 
             View handle = new View(this);
             GradientDrawable hBg = new GradientDrawable();
-            hBg.setColor(Color.parseColor("#CBD5E1"));
+            hBg.setColor(Color.parseColor(dark ? "#475569" : "#CBD5E1"));
             hBg.setCornerRadius(dp(99));
             handle.setBackground(hBg);
             LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
@@ -489,33 +513,35 @@ public class MainActivity extends Activity {
 
             TextView title = new TextView(this);
             title.setText("App 工具與外觀設定");
-            title.setTextColor(Color.parseColor("#0F172A"));
+            title.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
             title.setTypeface(Typeface.DEFAULT_BOLD);
             headerRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView verBadge = new TextView(this);
             verBadge.setText("v" + UpdateChecker.getCurrentVersionName(this));
-            verBadge.setTextColor(Color.parseColor("#1D4ED8"));
+            verBadge.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#1D4ED8"));
             verBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             verBadge.setTypeface(Typeface.DEFAULT_BOLD);
             verBadge.setPadding(dp(9), dp(4), dp(9), dp(4));
             GradientDrawable vbBg = new GradientDrawable();
-            vbBg.setColor(Color.parseColor("#DBEAFE"));
+            vbBg.setColor(dark ? Color.argb(46, 59, 130, 246) : Color.parseColor("#DBEAFE"));
             vbBg.setCornerRadius(dp(999));
             verBadge.setBackground(vbBg);
             headerRow.addView(verBadge);
             root.addView(headerRow, hrLp);
 
             // Toggle 1: Dark Eye-Care Mode
-            addToolsSwitchRow(root, "🌙 護眼深色模式", "夜間刷題不刺眼，自動切換深色介面", darkModeEnabled, checked -> {
+            addToolsSwitchRow(root, "🌙 護眼深色模式", "夜間刷題不刺眼，自動切換深色介面", darkModeEnabled, dark, checked -> {
                 darkModeEnabled = checked;
                 saveUserPreferences();
                 applyAppearanceMode();
+                sheet.dismiss();
+                mainHandler.post(this::showToolsSheet);
             });
 
             // Toggle 2: Keep Screen On
-            addToolsSwitchRow(root, "💡 刷題螢幕常亮", "看詳解與重點整理時保持螢幕不熄滅", keepScreenOnEnabled, checked -> {
+            addToolsSwitchRow(root, "💡 刷題螢幕常亮", "看詳解與重點整理時保持螢幕不熄滅", keepScreenOnEnabled, dark, checked -> {
                 keepScreenOnEnabled = checked;
                 saveUserPreferences();
                 applyKeepScreenOn();
@@ -523,7 +549,7 @@ public class MainActivity extends Activity {
             });
 
             // Quick Actions
-            addQuickToolItem(root, "🔄 重新整理目前頁面", "立即載入網站最新題庫與公告", v -> {
+            addQuickToolItem(root, "🔄 重新整理目前頁面", "立即載入網站最新題庫與公告", dark, v -> {
                 sheet.dismiss();
                 if (webView != null) {
                     hideErrorOverlay();
@@ -531,11 +557,11 @@ public class MainActivity extends Activity {
                     webView.reload();
                 }
             });
-            addQuickToolItem(root, "✨ 更新內容與 App 專屬特色", "查看本版亮點與 App 版額外機能", v -> {
+            addQuickToolItem(root, "✨ 更新內容與 App 專屬特色", "查看本版亮點與 App 版額外機能", dark, v -> {
                 sheet.dismiss();
                 WhatsNewDialog.showManual(this, this::openReminderManager);
             });
-            addQuickToolItem(root, "⬆️ 檢查最新版本", "比對 GitHub Releases 並下載更新", v -> {
+            addQuickToolItem(root, "⬆️ 檢查最新版本", "比對 GitHub Releases 並下載更新", dark, v -> {
                 sheet.dismiss();
                 UpdateChecker.checkForUpdate(this, true, hasUpdate -> {
                     if (nativeNavBar != null) {
@@ -561,15 +587,15 @@ public class MainActivity extends Activity {
     }
 
     private void addToolsSwitchRow(LinearLayout parent, String titleText, String subText,
-                                   boolean initialChecked, BooleanToggleCallback callback) {
+                                   boolean initialChecked, boolean dark, BooleanToggleCallback callback) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(12), dp(14), dp(12));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#F8FAFC"));
+        bg.setColor(dark ? Color.parseColor("#1A243C") : Color.parseColor("#F8FAFC"));
         bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
+        bg.setStroke(dp(1), dark ? Color.argb(28, 255, 255, 255) : Color.parseColor("#E2E8F0"));
         row.setBackground(bg);
 
         LinearLayout col = new LinearLayout(this);
@@ -577,14 +603,14 @@ public class MainActivity extends Activity {
 
         TextView tv1 = new TextView(this);
         tv1.setText(titleText);
-        tv1.setTextColor(Color.parseColor("#0F172A"));
+        tv1.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
         tv1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         tv1.setTypeface(Typeface.DEFAULT_BOLD);
         col.addView(tv1);
 
         TextView tv2 = new TextView(this);
         tv2.setText(subText);
-        tv2.setTextColor(Color.parseColor("#64748B"));
+        tv2.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
         tv2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -604,27 +630,28 @@ public class MainActivity extends Activity {
         parent.addView(row, rLp);
     }
 
-    private void addQuickToolItem(LinearLayout parent, String titleText, String subText, View.OnClickListener click) {
+    private void addQuickToolItem(LinearLayout parent, String titleText, String subText,
+                                  boolean dark, View.OnClickListener click) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(dp(14), dp(12), dp(14), dp(12));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#F8FAFC"));
+        bg.setColor(dark ? Color.parseColor("#1A243C") : Color.parseColor("#F8FAFC"));
         bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
+        bg.setStroke(dp(1), dark ? Color.argb(28, 255, 255, 255) : Color.parseColor("#E2E8F0"));
         row.setBackground(bg);
         row.setOnClickListener(click);
 
         TextView tv1 = new TextView(this);
         tv1.setText(titleText);
-        tv1.setTextColor(Color.parseColor("#0F172A"));
+        tv1.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
         tv1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         tv1.setTypeface(Typeface.DEFAULT_BOLD);
         row.addView(tv1);
 
         TextView tv2 = new TextView(this);
         tv2.setText(subText);
-        tv2.setTextColor(Color.parseColor("#64748B"));
+        tv2.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
         tv2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -921,42 +948,53 @@ public class MainActivity extends Activity {
             if (!isInternalHost(uri.getHost())) return;
             boolean onHome = isHomeUrl(url);
 
-            String css =
-                    "html,body{overscroll-behavior-y:none;-webkit-tap-highlight-color:rgba(37,99,235,0.12);scroll-behavior:smooth;background:#EEF2F7 !important;}"
-                    + "button,.btn,.cat-btn,.header-btn,.bookmark-btn{-webkit-user-select:none;user-select:none;transition:transform 0.14s cubic-bezier(.2,.8,.2,1),opacity 0.14s ease,box-shadow 0.18s ease !important;}"
-                    + "button:active,.btn:active,.cat-btn:active,.header-btn:active,.post-card:active{transform:scale(0.975) !important;}"
-                    + "header{position:relative !important;overflow:hidden !important;background:linear-gradient(155deg,#090F24 0%,#132557 58%,#1E3A8A 100%) !important;border-radius:0 0 26px 26px !important;padding:18px 18px 20px !important;box-shadow:0 12px 30px rgba(9,15,36,0.22) !important;}"
-                    + "header::before{content:'';position:absolute;top:-54px;right:-36px;width:190px;height:190px;border-radius:50%;background:radial-gradient(circle,rgba(56,189,248,0.24) 0%,rgba(250,204,21,0.10) 45%,transparent 72%);pointer-events:none;}"
-                    + ".header-inner{position:relative;z-index:1;gap:12px !important;}"
-                    + ".header-inner>div:first-child{width:100% !important;}"
-                    + "header h1{display:flex !important;align-items:center !important;gap:9px !important;font-size:24px !important;font-weight:800 !important;letter-spacing:0.02em !important;}"
-                    + "#site-title::before{content:'⚡ EE';display:inline-flex;align-items:center;justify-content:center;padding:3px 10px;border-radius:999px;background:linear-gradient(135deg,#FACC15,#F59E0B);color:#0B132B;font-size:11.5px;font-weight:900;letter-spacing:0.04em;box-shadow:0 2px 10px rgba(250,204,21,0.42);}"
-                    + "header p{margin:10px 0 0 !important;padding:10px 13px !important;background:rgba(255,255,255,0.08) !important;border:1px solid rgba(255,255,255,0.13) !important;border-radius:13px !important;color:#CBD5E1 !important;font-size:12.5px !important;line-height:1.55 !important;backdrop-filter:blur(8px);}"
-                    + ".header-actions{display:flex !important;flex-wrap:nowrap !important;overflow-x:auto !important;-webkit-overflow-scrolling:touch;gap:8px !important;width:100% !important;padding:2px 0 4px !important;scrollbar-width:none;}"
-                    + ".header-actions::-webkit-scrollbar{display:none;}"
-                    + ".header-btn{border-radius:999px !important;padding:8px 14px !important;font-size:13px !important;font-weight:600 !important;white-space:nowrap !important;flex-shrink:0 !important;background:rgba(255,255,255,0.11) !important;border:1px solid rgba(255,255,255,0.18) !important;color:#F8FAFC !important;backdrop-filter:blur(8px);}"
-                    + ".header-btn-user{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-color:rgba(147,197,253,0.45) !important;box-shadow:0 4px 12px rgba(37,99,235,0.35) !important;}"
-                    + ".header-btn-admin{background:linear-gradient(135deg,#0D9488,#0F766E) !important;border-color:rgba(94,234,212,0.40) !important;}"
-                    + ".header-btn-space{background:linear-gradient(135deg,#7C3AED,#6D28D9) !important;border-color:rgba(196,181,253,0.40) !important;}"
-                    + ".container{margin:16px auto 28px !important;padding:0 15px !important;}"
-                    + ".category-bar{display:flex !important;flex-wrap:nowrap !important;overflow-x:auto !important;-webkit-overflow-scrolling:touch;gap:8px !important;padding:2px 2px 8px !important;margin-bottom:14px !important;scrollbar-width:none;}"
-                    + ".category-bar::-webkit-scrollbar{display:none;}"
-                    + ".cat-btn{white-space:nowrap !important;flex-shrink:0 !important;border-radius:999px !important;padding:8px 14px !important;font-size:13px !important;font-weight:600 !important;border:1px solid #E2E8F0 !important;box-shadow:0 2px 8px rgba(15,23,42,0.04) !important;}"
-                    + ".cat-btn.active{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-color:transparent !important;color:#FFF !important;box-shadow:0 6px 14px rgba(37,99,235,0.30) !important;}"
-                    + ".post-grid{gap:16px !important;}"
-                    + ".post-card,.portal-lb-card,.timeline-item{border-radius:20px !important;border:1px solid rgba(226,232,240,0.95) !important;box-shadow:0 8px 24px rgba(15,23,42,0.06),0 1px 3px rgba(15,23,42,0.03) !important;}"
-                    + ".post-card.is-pinned{border-color:rgba(226,232,240,0.95) !important;border-top:4px solid #F59E0B !important;box-shadow:0 10px 26px rgba(245,158,11,0.11),0 2px 6px rgba(15,23,42,0.04) !important;}"
-                    + ".post-body{padding:18px 18px 16px !important;}"
-                    + ".post-title{font-size:17.5px !important;font-weight:800 !important;letter-spacing:-0.01em !important;}"
-                    + ".post-footer{padding-top:12px !important;border-top:1px solid #F1F5F9 !important;}"
-                    + ".read-hint{display:inline-flex !important;align-items:center !important;background:#EFF6FF !important;color:#1D4ED8 !important;padding:6px 13px !important;border-radius:999px !important;font-size:12.5px !important;font-weight:700 !important;}"
-                    + ".btn{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-radius:11px !important;padding:8px 16px !important;font-weight:600 !important;box-shadow:0 4px 12px rgba(37,99,235,0.24) !important;}"
-                    + ".quiz-progress-box{border-radius:12px !important;background:#F8FAFC !important;border:1px solid #E2E8F0 !important;}"
-                    + ".quiz-progress-fill{background:linear-gradient(90deg,#2563EB,#6366F1) !important;}"
-                    + ".modal{border-radius:22px !important;box-shadow:0 24px 48px rgba(15,23,42,0.28) !important;}"
-                    + ".modal-backdrop{backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);}";
+            StringBuilder css = new StringBuilder();
+            // Shared mobile polish across ALL ptuucd.github.io pages (portal + quiz sub-pages)
+            css.append("html,body{overscroll-behavior-y:none;-webkit-tap-highlight-color:rgba(37,99,235,0.12);scroll-behavior:smooth;}")
+               .append("body{padding-bottom:96px !important;}")
+               .append("body.hyj-has-dock{padding-bottom:148px !important;}")
+               .append(".hyj-sync-dock{bottom:84px !important;right:12px !important;}")
+               .append(".hyj-sync-toast{bottom:138px !important;right:12px !important;}")
+               .append("button,.btn,.cat-btn,.header-btn,.bookmark-btn{-webkit-user-select:none;user-select:none;}");
 
-            String escapedCss = css.replace("\\", "\\\\").replace("'", "\\'");
+            // Portal homepage ONLY — never hijack quiz sub-page headers (.app-header) or semantic .btn variants!
+            if (onHome) {
+                css.append("html,body{background:#EEF2F7 !important;}")
+                   .append("button,.btn,.cat-btn,.header-btn,.bookmark-btn{transition:transform 0.14s cubic-bezier(.2,.8,.2,1),opacity 0.14s ease,box-shadow 0.18s ease !important;}")
+                   .append("button:active,.btn:active,.cat-btn:active,.header-btn:active,.post-card:active{transform:scale(0.975) !important;}")
+                   .append("header{position:relative !important;overflow:hidden !important;background:linear-gradient(155deg,#090F24 0%,#132557 58%,#1E3A8A 100%) !important;border-radius:0 0 26px 26px !important;padding:18px 18px 6px !important;box-shadow:0 12px 30px rgba(9,15,36,0.22) !important;}")
+                   .append("header::before{content:'';position:absolute;top:-54px;right:-36px;width:190px;height:190px;border-radius:50%;background:radial-gradient(circle,rgba(56,189,248,0.22) 0%,rgba(250,204,21,0.08) 45%,transparent 72%);pointer-events:none;}")
+                   .append(".header-inner{display:block !important;position:relative;z-index:1;overflow:visible !important;}")
+                   .append(".header-inner>div:first-child{width:100% !important;}")
+                   .append("header h1{display:flex !important;align-items:center !important;gap:10px !important;font-size:21px !important;font-weight:700 !important;letter-spacing:0.06em !important;color:#F1F5F9 !important;}")
+                   .append("#site-title::before{content:'⚡ EE';display:inline-flex;align-items:center;justify-content:center;padding:4px 10px;border-radius:10px;background:rgba(11,19,43,0.72);border:1px solid rgba(250,204,21,0.58);color:#F8FAFC;font-size:12px;font-weight:800;letter-spacing:0.06em;box-shadow:0 2px 10px rgba(0,0,0,0.28),inset 0 1px 0 rgba(255,255,255,0.14);}")
+                   .append("header p{margin:10px 0 0 !important;padding:10px 13px !important;background:rgba(255,255,255,0.07) !important;border:1px solid rgba(255,255,255,0.12) !important;border-radius:13px !important;color:#CBD5E1 !important;font-size:12.5px !important;line-height:1.55 !important;backdrop-filter:blur(8px);}")
+                   .append(".header-actions{display:flex !important;flex-wrap:nowrap !important;overflow-x:auto !important;-webkit-overflow-scrolling:touch;gap:8px !important;width:calc(100% + 36px) !important;margin:10px -18px 0 !important;padding:6px 28px 16px 18px !important;scrollbar-width:none;-webkit-mask-image:linear-gradient(to right,#000 0%,#000 88%,transparent 100%);mask-image:linear-gradient(to right,#000 0%,#000 88%,transparent 100%);}")
+                   .append(".header-actions::-webkit-scrollbar{display:none;}")
+                   .append(".header-btn{border-radius:999px !important;padding:8px 14px !important;font-size:13px !important;font-weight:600 !important;white-space:nowrap !important;flex-shrink:0 !important;background:rgba(255,255,255,0.11) !important;border:1px solid rgba(255,255,255,0.18) !important;color:#F8FAFC !important;backdrop-filter:blur(8px);box-shadow:none !important;}")
+                   .append(".header-btn-user{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-color:rgba(147,197,253,0.42) !important;box-shadow:0 2px 8px rgba(37,99,235,0.28) !important;}")
+                   .append(".header-btn-admin{background:linear-gradient(135deg,#0D9488,#0F766E) !important;border-color:rgba(94,234,212,0.38) !important;}")
+                   .append(".header-btn-space{background:linear-gradient(135deg,#7C3AED,#6D28D9) !important;border-color:rgba(196,181,253,0.38) !important;}")
+                   .append(".container{margin:14px auto 28px !important;padding:0 15px !important;}")
+                   .append(".category-bar{display:flex !important;flex-wrap:nowrap !important;overflow-x:auto !important;-webkit-overflow-scrolling:touch;gap:8px !important;width:calc(100% + 30px) !important;margin:0 -15px 12px !important;padding:6px 24px 14px 15px !important;scrollbar-width:none;-webkit-mask-image:linear-gradient(to right,#000 0%,#000 90%,transparent 100%);mask-image:linear-gradient(to right,#000 0%,#000 90%,transparent 100%);}")
+                   .append(".category-bar::-webkit-scrollbar{display:none;}")
+                   .append(".cat-btn{white-space:nowrap !important;flex-shrink:0 !important;border-radius:999px !important;padding:8px 14px !important;font-size:13px !important;font-weight:600 !important;border:1px solid #E2E8F0 !important;box-shadow:0 2px 6px rgba(15,23,42,0.04) !important;}")
+                   .append(".cat-btn.active{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-color:transparent !important;color:#FFF !important;box-shadow:0 3px 10px rgba(37,99,235,0.28) !important;}")
+                   .append(".post-grid{gap:16px !important;}")
+                   .append(".post-card,.portal-lb-card,.timeline-item{border-radius:20px !important;border:1px solid rgba(226,232,240,0.95) !important;box-shadow:0 8px 24px rgba(15,23,42,0.06),0 1px 3px rgba(15,23,42,0.03) !important;}")
+                   .append(".post-card.is-pinned{border-color:rgba(226,232,240,0.95) !important;border-top:3.5px solid #F59E0B !important;box-shadow:0 10px 26px rgba(245,158,11,0.10),0 2px 6px rgba(15,23,42,0.04) !important;}")
+                   .append(".post-body{padding:18px 18px 16px !important;}")
+                   .append(".post-title{font-size:17.5px !important;font-weight:800 !important;letter-spacing:-0.01em !important;}")
+                   .append(".post-footer{padding-top:12px !important;border-top:1px solid #F1F5F9 !important;}")
+                   .append(".read-hint{display:inline-flex !important;align-items:center !important;background:#EFF6FF !important;color:#1D4ED8 !important;padding:6px 13px !important;border-radius:999px !important;font-size:12.5px !important;font-weight:700 !important;}")
+                   .append(".btn{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-radius:11px !important;padding:8px 16px !important;font-weight:600 !important;box-shadow:0 4px 12px rgba(37,99,235,0.24) !important;}")
+                   .append(".quiz-progress-box{border-radius:12px !important;background:#F8FAFC !important;border:1px solid #E2E8F0 !important;}")
+                   .append(".quiz-progress-fill{background:linear-gradient(90deg,#2563EB,#6366F1) !important;}")
+                   .append(".modal{border-radius:22px !important;box-shadow:0 24px 48px rgba(15,23,42,0.28) !important;}")
+                   .append(".modal-backdrop{backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);}");
+            }
+
+            String escapedCss = css.toString().replace("\\", "\\\\").replace("'", "\\'");
             String js = "(function(){"
                     + "var st=document.getElementById('hyj-app-polish-css');"
                     + "if(!st){st=document.createElement('style');st.id='hyj-app-polish-css';"
@@ -991,20 +1029,95 @@ public class MainActivity extends Activity {
                         null);
                 return;
             }
-            String darkCss =
-                    "html,body{background:#0B1220 !important;color:#E2E8F0 !important;}"
-                    + ".post-card,.portal-lb-card,.timeline-item,.modal,.card,.panel,.section-card{background:#131D33 !important;border-color:#23314D !important;color:#E2E8F0 !important;box-shadow:0 10px 26px rgba(0,0,0,0.35) !important;}"
-                    + ".post-card.is-pinned{border-color:#23314D !important;border-top:4px solid #F59E0B !important;}"
-                    + ".post-title,h1,h2,h3,h4,.portal-lb-head h2,.modal-title{color:#F8FAFC !important;}"
-                    + ".post-excerpt,.date,.empty-msg,p,li{color:#CBD5E1 !important;}"
-                    + ".post-footer{border-top-color:#1E293B !important;}"
-                    + ".cat-btn{background:#131D33 !important;border-color:#263554 !important;color:#CBD5E1 !important;}"
-                    + ".cat-count{background:#1E293B !important;color:#94A3B8 !important;}"
-                    + ".read-hint{background:#1E3A8A !important;color:#BFDBFE !important;}"
-                    + ".bookmark-btn{background:#1E293B !important;border-color:#334155 !important;color:#CBD5E1 !important;}"
-                    + ".quiz-progress-box{background:#0F172A !important;border-color:#23314D !important;color:#CBD5E1 !important;}"
-                    + "input,select,textarea{background:#0F172A !important;color:#F8FAFC !important;border-color:#334155 !important;}"
-                    + "table th{background:#1E293B !important;color:#F8FAFC !important;}table td,table th{border-color:#334155 !important;}";
+            boolean onHome = isHomeUrl(url);
+            String darkCss;
+            if (onHome) {
+                darkCss =
+                        "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
+                        + "header{background:linear-gradient(160deg,#0E1525 0%,#152138 62%,#1B2D4E 100%) !important;box-shadow:0 12px 28px rgba(0,0,0,0.45) !important;border-bottom:1px solid rgba(255,255,255,0.06) !important;}"
+                        + "header::before{background:radial-gradient(circle,rgba(56,189,248,0.14) 0%,rgba(250,204,21,0.05) 45%,transparent 72%) !important;}"
+                        + "header p{background:rgba(255,255,255,0.05) !important;border-color:rgba(255,255,255,0.09) !important;color:#94A3B8 !important;}"
+                        + ".header-btn{background:rgba(255,255,255,0.07) !important;border-color:rgba(255,255,255,0.12) !important;color:#E2E8F0 !important;}"
+                        + ".header-btn-user{background:linear-gradient(135deg,#2563EB,#3B82F6) !important;border-color:rgba(147,197,253,0.32) !important;box-shadow:0 2px 8px rgba(37,99,235,0.24) !important;}"
+                        + ".header-btn-admin{background:rgba(20,184,166,0.20) !important;border-color:rgba(45,212,191,0.35) !important;color:#99F6E4 !important;}"
+                        + ".header-btn-space{background:rgba(139,92,246,0.22) !important;border-color:rgba(167,139,250,0.38) !important;color:#DDD6FE !important;}"
+                        + ".post-card,.portal-lb-card,.timeline-item,.modal{background:#131B2E !important;border:1px solid rgba(255,255,255,0.08) !important;color:#E2E8F0 !important;box-shadow:0 10px 26px rgba(0,0,0,0.36) !important;}"
+                        + ".post-card.is-pinned{border-color:rgba(255,255,255,0.08) !important;border-top:3px solid rgba(251,191,36,0.75) !important;box-shadow:0 10px 26px rgba(0,0,0,0.40) !important;}"
+                        + ".post-title,h1,h2,h3,h4,.portal-lb-head h2,.modal-title,.timeline-title,.rich-content h2,.rich-content h3{color:#F1F5F9 !important;}"
+                        + ".post-excerpt,.date,.empty-msg,.rich-content,.timeline-body,.form-group label,p,li{color:#CBD5E1 !important;}"
+                        + ".rich-content a,.post-excerpt a{color:#60A5FA !important;}"
+                        + ".rich-content blockquote,.post-excerpt blockquote{background:rgba(59,130,246,0.10) !important;border-left-color:#3B82F6 !important;color:#CBD5E1 !important;}"
+                        + ".rich-content code{background:rgba(255,255,255,0.09) !important;color:#E2E8F0 !important;}"
+                        + ".rich-content hr{border-top-color:rgba(255,255,255,0.10) !important;}"
+                        + ".post-excerpt img,.rich-content img{border-color:rgba(255,255,255,0.12) !important;}"
+                        + ".modal-close{background:rgba(255,255,255,0.10) !important;color:#E2E8F0 !important;}"
+                        + ".badge{background:rgba(59,130,246,0.18) !important;color:#93C5FD !important;border:1px solid rgba(96,165,250,0.26) !important;}"
+                        + ".badge-pin{background:rgba(245,158,11,0.18) !important;color:#FCD34D !important;border:1px solid rgba(251,191,36,0.28) !important;}"
+                        + ".badge-new{background:rgba(16,185,129,0.18) !important;color:#6EE7B7 !important;border:1px solid rgba(52,211,153,0.28) !important;}"
+                        + "[style*='254, 240, 138'],[style*='254,240,138'],[style*='fef08a'],[style*='FEF08A']{background-color:rgba(250,204,21,0.18) !important;color:#FDE68A !important;padding:1px 5px !important;border-radius:5px !important;}"
+                        + "[style*='255, 255, 255'],[style*='255,255,255']{background-color:transparent !important;}"
+                        + "[style*='133, 133, 133'],[style*='133,133,133']{color:#94A3B8 !important;}"
+                        + "[style*='37, 99, 235'],[style*='37,99,235']{color:#60A5FA !important;}"
+                        + "[style*='220, 38, 38'],[style*='220,38,38']{color:#F87171 !important;}"
+                        + "[style*='124, 58, 237'],[style*='124,58,237']{color:#C084FC !important;}"
+                        + "[style*='22, 163, 74'],[style*='22,163,74']{color:#4ADE80 !important;}"
+                        + "[style*='217, 119, 6'],[style*='217,119,6']{color:#FBBF24 !important;}"
+                        + ".post-footer{border-top-color:rgba(255,255,255,0.07) !important;}"
+                        + ".cat-btn{background:#131B2E !important;border-color:rgba(255,255,255,0.10) !important;color:#CBD5E1 !important;box-shadow:none !important;}"
+                        + ".cat-btn.active{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-color:transparent !important;color:#FFF !important;box-shadow:0 3px 10px rgba(37,99,235,0.32) !important;}"
+                        + ".cat-count{background:rgba(255,255,255,0.08) !important;color:#94A3B8 !important;}"
+                        + ".cat-btn.active .cat-count{background:rgba(255,255,255,0.22) !important;color:#FFF !important;}"
+                        + ".read-hint{background:rgba(59,130,246,0.16) !important;color:#93C5FD !important;border:1px solid rgba(96,165,250,0.26) !important;}"
+                        + ".bookmark-btn{background:rgba(255,255,255,0.05) !important;border-color:rgba(255,255,255,0.12) !important;color:#CBD5E1 !important;}"
+                        + ".bookmark-btn.active{background:rgba(245,158,11,0.20) !important;border-color:rgba(251,191,36,0.40) !important;color:#FCD34D !important;}"
+                        + ".quiz-progress-box{background:#0E1525 !important;border-color:rgba(255,255,255,0.08) !important;color:#CBD5E1 !important;}"
+                        + ".quiz-progress-track{background:rgba(255,255,255,0.10) !important;}"
+                        + ".timeline-wrap::before{background:rgba(59,130,246,0.28) !important;}"
+                        + ".timeline-dot{border-color:#131B2E !important;box-shadow:0 0 0 2px rgba(59,130,246,0.35) !important;}"
+                        + ".timeline-date{background:rgba(59,130,246,0.18) !important;color:#93C5FD !important;}"
+                        + "input,select,textarea{background:#0E1525 !important;color:#F8FAFC !important;border-color:rgba(255,255,255,0.14) !important;}"
+                        + "table th{background:#1E293B !important;color:#F8FAFC !important;}table td,table th{border-color:rgba(255,255,255,0.10) !important;}";
+            } else {
+                // Quiz sub-pages & inner tools: override :root semantic tokens so each quiz site's
+                // native header, semantic button variants, and answer highlights stay crisp & readable!
+                darkCss =
+                        ":root{"
+                        + "--bg:#0B0F1A !important;"
+                        + "--surface:#131B2E !important;"
+                        + "--surface-alt:#1A243C !important;"
+                        + "--card:#131B2E !important;"
+                        + "--text:#E2E8F0 !important;"
+                        + "--muted:#94A3B8 !important;"
+                        + "--border:rgba(255,255,255,0.14) !important;"
+                        + "--border-soft:rgba(255,255,255,0.09) !important;"
+                        + "--primary-soft:rgba(59,130,246,0.18) !important;"
+                        + "--accent-soft:rgba(56,189,248,0.18) !important;"
+                        + "--c1-soft:rgba(20,184,166,0.18) !important;"
+                        + "--success:#4ADE80 !important;"
+                        + "--success-bg:rgba(34,197,94,0.16) !important;"
+                        + "--success-soft:rgba(34,197,94,0.16) !important;"
+                        + "--danger:#F87171 !important;"
+                        + "--danger-bg:rgba(239,68,68,0.16) !important;"
+                        + "--danger-soft:rgba(239,68,68,0.16) !important;"
+                        + "--warn:#FBBF24 !important;"
+                        + "--warn-bg:rgba(245,158,11,0.16) !important;"
+                        + "--warn-soft:rgba(245,158,11,0.16) !important;"
+                        + "--crazy:#A78BFA !important;"
+                        + "--crazy-bg:rgba(139,92,246,0.18) !important;"
+                        + "--crazy-soft:rgba(139,92,246,0.18) !important;"
+                        + "--shadow:0 8px 24px rgba(0,0,0,0.38) !important;"
+                        + "}"
+                        + "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
+                        + ".app-header{background:rgba(14,21,37,0.92) !important;border-bottom-color:rgba(255,255,255,0.08) !important;}"
+                        + ".sub-unit-wrap,.unit-grid{background:#1A243C !important;border-color:rgba(255,255,255,0.09) !important;}"
+                        + "button:not(.active):not(.btn-primary):not(.btn-accent):not(.btn-crazy):not(.btn-danger):not(.btn-danger-outline):not(.wrong-btn):not(.page-tab):not(.hyj-btn):not(.hyj-dock-btn):not(.hyj-sync-btn):not(.correct):not(.wrong):not(.selected){background:#1A243C;color:#E2E8F0;border-color:rgba(255,255,255,0.14);}"
+                        + ".btn-danger-outline,.unit-btn.wrong-btn{background:rgba(239,68,68,0.14) !important;border-color:rgba(248,113,113,0.40) !important;color:#FCA5A5 !important;}"
+                        + ".unit-btn.wrong-btn.active{background:#DC2626 !important;border-color:#DC2626 !important;color:#FFF !important;}"
+                        + ".badge-num,.q-tag{background:rgba(255,255,255,0.10) !important;color:#CBD5E1 !important;}"
+                        + ".rules-table tbody tr:nth-child(even),.mini-table tbody tr:nth-child(even){background:rgba(255,255,255,0.03) !important;}"
+                        + "input,select,textarea{background:#0E1525 !important;color:#F8FAFC !important;border-color:rgba(255,255,255,0.14) !important;}"
+                        + "table th{background:#1E293B !important;color:#F8FAFC !important;}table td,table th{border-color:rgba(255,255,255,0.10) !important;}";
+            }
 
             String escaped = darkCss.replace("\\", "\\\\").replace("'", "\\'");
             String js = "(function(){"
