@@ -30,11 +30,13 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -94,7 +96,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.3.2";
+        return "1.3.4";
     }
 
     public interface UpdateStatusCallback {
@@ -108,6 +110,7 @@ public final class UpdateChecker {
     public static void checkForUpdate(Activity activity, boolean manual, UpdateStatusCallback statusCallback) {
         if (activity == null || activity.isFinishing()) return;
 
+        final WeakReference<Activity> activityRef = new WeakReference<>(activity);
         final Context appContext = activity.getApplicationContext();
         final SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
 
@@ -137,7 +140,7 @@ public final class UpdateChecker {
                 int code = conn.getResponseCode();
                 if (code != 200) {
                     if (manual) {
-                        mainHandler.post(() -> showToastSafe(activity, "檢查更新失敗（HTTP " + code + "）"));
+                        mainHandler.post(() -> showToastSafe(activityRef.get(), "檢查更新失敗（HTTP " + code + "）"));
                     }
                     return;
                 }
@@ -161,7 +164,7 @@ public final class UpdateChecker {
 
                 if (tagName.isEmpty()) {
                     if (manual) {
-                        mainHandler.post(() -> showToastSafe(activity, "目前已是最新版本（v" + currentVersion + "）"));
+                        mainHandler.post(() -> showToastSafe(activityRef.get(), "目前已是最新版本（v" + currentVersion + "）"));
                     }
                     return;
                 }
@@ -171,7 +174,7 @@ public final class UpdateChecker {
                         mainHandler.post(() -> statusCallback.onUpdateAvailability(false));
                     }
                     if (manual) {
-                        mainHandler.post(() -> showToastSafe(activity, "目前已是最新版本（v" + currentVersion + "）"));
+                        mainHandler.post(() -> showToastSafe(activityRef.get(), "目前已是最新版本（v" + currentVersion + "）"));
                     }
                     return;
                 }
@@ -191,11 +194,16 @@ public final class UpdateChecker {
                 List<ReleaseHighlight> highlights = parseReleaseHighlights(body);
                 String conciseSubtitle = extractReleaseSubtitle(releaseTitle);
 
-                mainHandler.post(() -> showUpdateSheet(
-                        activity, prefs, currentVersion, tagName, conciseSubtitle, highlights, downloadUrl, manual));
+                mainHandler.post(() -> {
+                    Activity act = activityRef.get();
+                    if (act != null && !act.isFinishing() && !act.isDestroyed()) {
+                        showUpdateSheet(act, prefs, currentVersion, tagName,
+                                conciseSubtitle, highlights, downloadUrl, manual);
+                    }
+                });
             } catch (Throwable e) {
                 if (manual) {
-                    mainHandler.post(() -> showToastSafe(activity, "無法連線檢查更新，請確認網路狀態"));
+                    mainHandler.post(() -> showToastSafe(activityRef.get(), "無法連線檢查更新，請確認網路狀態"));
                 }
             } finally {
                 if (conn != null) {
@@ -207,6 +215,23 @@ public final class UpdateChecker {
         worker.start();
     }
 
+    static boolean isTrustedDownloadUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(url.trim());
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+            String host = uri.getHost();
+            if (host == null) return false;
+            String h = host.toLowerCase(Locale.ROOT);
+            return h.equals("github.com")
+                    || h.endsWith(".github.com")
+                    || h.equals("githubusercontent.com")
+                    || h.endsWith(".githubusercontent.com");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static String resolveApkDownloadUrl(JSONObject json, String tagName, String body, String htmlUrl) {
         JSONArray assets = json.optJSONArray("assets");
         if (assets != null) {
@@ -215,18 +240,21 @@ public final class UpdateChecker {
                 if (asset == null) continue;
                 String name = asset.optString("name", "");
                 String dlUrl = asset.optString("browser_download_url", "");
-                if (name.toLowerCase().endsWith(".apk") && !dlUrl.isEmpty()) {
+                if (name.toLowerCase(Locale.ROOT).endsWith(".apk") && isTrustedDownloadUrl(dlUrl)) {
                     return dlUrl;
                 }
             }
         }
         if (body != null && !body.isEmpty()) {
             Matcher m = APK_URL_PATTERN.matcher(body);
-            if (m.find()) {
-                return m.group();
+            while (m.find()) {
+                String candidate = m.group();
+                if (isTrustedDownloadUrl(candidate)) {
+                    return candidate;
+                }
             }
         }
-        return !htmlUrl.isEmpty() ? htmlUrl : RELEASES_PAGE_URL;
+        return isTrustedDownloadUrl(htmlUrl) ? htmlUrl : RELEASES_PAGE_URL;
     }
 
     /**

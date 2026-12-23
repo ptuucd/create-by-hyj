@@ -277,6 +277,7 @@ public class MainActivity extends Activity {
 
         pullToRefreshLayout = new PullToRefreshLayout(this);
         pullToRefreshLayout.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7"));
+        pullToRefreshLayout.setDarkMode(darkModeEnabled);
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7"));
@@ -463,7 +464,10 @@ public class MainActivity extends Activity {
         if (rootLayout != null) rootLayout.setBackgroundColor(topBg);
         if (topInsetSpacer != null && splashDismissed) topInsetSpacer.setBackgroundColor(topBg);
         if (contentFrame != null) contentFrame.setBackgroundColor(pageBg);
-        if (pullToRefreshLayout != null) pullToRefreshLayout.setBackgroundColor(pageBg);
+        if (pullToRefreshLayout != null) {
+            pullToRefreshLayout.setBackgroundColor(pageBg);
+            pullToRefreshLayout.setDarkMode(darkModeEnabled);
+        }
         if (webView != null) webView.setBackgroundColor(pageBg);
         if (nativeNavBar != null) nativeNavBar.setDarkMode(darkModeEnabled);
         if (bottomInsetSpacer != null && splashDismissed) {
@@ -878,8 +882,9 @@ public class MainActivity extends Activity {
         settings.setSupportZoom(true);
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
-        settings.setAllowContentAccess(true);
+        settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
+        settings.setGeolocationEnabled(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setSupportMultipleWindows(!isPopup);
@@ -913,6 +918,17 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isCurrentWebViewInternal() {
+        try {
+            String url = webView != null ? webView.getUrl() : null;
+            if (url == null || url.isEmpty()) return false;
+            Uri uri = Uri.parse(url);
+            return "https".equalsIgnoreCase(uri.getScheme()) && isInternalHost(uri.getHost());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private final class RefreshScrollBridge {
         @JavascriptInterface
         public void setInnerScrolled(boolean scrolled) {
@@ -921,16 +937,22 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void checkForUpdate() {
-            mainHandler.post(() -> UpdateChecker.checkForUpdate(MainActivity.this, true, hasUpdate -> {
-                if (nativeNavBar != null) {
-                    nativeNavBar.setUpdateAvailableDot(hasUpdate);
-                }
-            }));
+            mainHandler.post(() -> {
+                if (!isCurrentWebViewInternal()) return;
+                UpdateChecker.checkForUpdate(MainActivity.this, true, hasUpdate -> {
+                    if (nativeNavBar != null) {
+                        nativeNavBar.setUpdateAvailableDot(hasUpdate);
+                    }
+                });
+            });
         }
 
         @JavascriptInterface
         public void openReminders() {
-            mainHandler.post(MainActivity.this::openReminderManager);
+            mainHandler.post(() -> {
+                if (!isCurrentWebViewInternal()) return;
+                openReminderManager();
+            });
         }
     }
 
@@ -1479,6 +1501,12 @@ public class MainActivity extends Activity {
         try {
             DownloadManager.Request request = new DownloadManager.Request(uri);
             String filename = URLUtil.guessFileName(url, contentDisposition, mimetype);
+            if (filename != null) {
+                filename = filename.replaceAll("[\\\\/]+", "_").replace("..", "_").trim();
+            }
+            if (filename == null || filename.isEmpty()) {
+                filename = "hyj_download";
+            }
             request.setMimeType(mimetype);
             String cookies = CookieManager.getInstance().getCookie(url);
             if (cookies != null) {
@@ -1506,6 +1534,12 @@ public class MainActivity extends Activity {
     }
 
     private void openExternalUri(Uri uri) {
+        if (uri == null) return;
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+        if (!"https".equals(scheme) && !"http".equals(scheme) && !"mailto".equals(scheme)) {
+            Toast.makeText(this, "已阻擋不支援的外部連結類型", Toast.LENGTH_SHORT).show();
+            return;
+        }
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, uri);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1682,6 +1716,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         mainHandler.removeCallbacksAndMessages(null);
+        if (splashOverlay != null) {
+            splashOverlay.animate().cancel();
+            splashOverlay.stopAnimation();
+            splashOverlay = null;
+        }
+        if (nativeNavBar != null) {
+            nativeNavBar.animate().cancel();
+        }
         if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
             try {
                 Api33BackHelper.unregister(this, backInvokedCallback);

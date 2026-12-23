@@ -1,7 +1,6 @@
 package io.github.ptuucd.hyjquiz;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.app.Dialog;
 import android.app.TimePickerDialog;
@@ -575,15 +574,7 @@ public class ReminderActivity extends Activity {
         addWithRightMargin(actionsRow, testBtn, dp(8));
 
         Button delBtn = createPillButton("刪除", "#FEF2F2", "#DC2626", "#FECACA");
-        delBtn.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setTitle("刪除提醒")
-                .setMessage("確定要刪除「" + item.title + "」嗎？")
-                .setPositiveButton("刪除", (d, w) -> {
-                    ReminderManager.deleteReminder(this, item.id);
-                    refreshUi();
-                })
-                .setNegativeButton("取消", null)
-                .show());
+        delBtn.setOnClickListener(v -> showDeleteConfirmDialog(item));
         actionsRow.addView(delBtn);
 
         HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
@@ -616,6 +607,68 @@ public class ReminderActivity extends Activity {
         lp.rightMargin = dp(6);
         tv.setLayoutParams(lp);
         return tv;
+    }
+
+    private void showDeleteConfirmDialog(final ReminderManager.ReminderItem item) {
+        try {
+            final Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_Dialog);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dp(22), dp(22), dp(22), dp(18));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.WHITE);
+            bg.setCornerRadius(dp(22));
+            box.setBackground(bg);
+
+            TextView title = new TextView(this);
+            title.setText("刪除提醒");
+            title.setTextColor(Color.parseColor("#0F172A"));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            box.addView(title);
+
+            TextView msg = new TextView(this);
+            msg.setText("確定要刪除「" + ReminderManager.formatNotificationTitle(item) + "」嗎？刪除後將停止所有排程提醒。");
+            msg.setTextColor(Color.parseColor("#475569"));
+            msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            msg.setLineSpacing(dp(3), 1.0f);
+            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mLp.topMargin = dp(8);
+            mLp.bottomMargin = dp(20);
+            box.addView(msg, mLp);
+
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setGravity(Gravity.END);
+
+            Button cancelBtn = createPillButton("取消", "#F1F5F9", "#475569", "#E2E8F0");
+            cancelBtn.setPadding(dp(18), dp(10), dp(18), dp(10));
+            cancelBtn.setOnClickListener(v -> dialog.dismiss());
+            addWithRightMargin(btnRow, cancelBtn, dp(10));
+
+            Button confirmBtn = createGradientButton("確認刪除", "#EF4444", "#DC2626", "#FFFFFF", dp(999));
+            confirmBtn.setPadding(dp(18), dp(10), dp(18), dp(10));
+            confirmBtn.setOnClickListener(v -> {
+                dialog.dismiss();
+                ReminderManager.deleteReminder(this, item.id);
+                refreshUi();
+            });
+            btnRow.addView(confirmBtn);
+            box.addView(btnRow);
+
+            dialog.setContentView(box);
+            Window w = dialog.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                w.setLayout(Math.round(getResources().getDisplayMetrics().widthPixels * 0.86f),
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            dialog.show();
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
@@ -1192,6 +1245,16 @@ public class ReminderActivity extends Activity {
                 return;
             }
 
+            if (modeState[0] == ReminderManager.MODE_ONCE) {
+                Calendar checkCal = Calendar.getInstance();
+                checkCal.clear();
+                checkCal.set(yearState[0], Math.max(0, monthState[0] - 1), dayState[0], hourState[0], minuteState[0], 0);
+                if (checkCal.getTimeInMillis() <= System.currentTimeMillis() + 1000L) {
+                    Toast.makeText(this, "指定的日期時間已過，請選擇未來的時間", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+
             ReminderManager.ReminderItem target = isNew ? new ReminderManager.ReminderItem() : existing;
             target.title = title;
             target.scheduleMode = modeState[0];
@@ -1208,12 +1271,6 @@ public class ReminderActivity extends Activity {
             target.completedDate = "";
             target.naggingActive = false;
             target.snoozeCount = 0;
-
-            if (target.scheduleMode == ReminderManager.MODE_ONCE
-                    && target.getOnceTriggerMillis() <= System.currentTimeMillis() + 1000L) {
-                Toast.makeText(this, "指定的日期時間已過，請選擇未來的時間", Toast.LENGTH_SHORT).show();
-                return;
-            }
 
             ReminderManager.addOrUpdateReminder(this, target);
             Toast.makeText(this, "已儲存「" + target.title + "」：" + target.formatScheduleSummary(), Toast.LENGTH_SHORT).show();

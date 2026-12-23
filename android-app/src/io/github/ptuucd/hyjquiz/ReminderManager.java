@@ -148,13 +148,8 @@ public final class ReminderManager {
 
         public long getOnceTriggerMillis() {
             Calendar cal = Calendar.getInstance();
-            cal.set(Calendar.YEAR, year);
-            cal.set(Calendar.MONTH, Math.max(0, month - 1));
-            cal.set(Calendar.DAY_OF_MONTH, dayOfMonth);
-            cal.set(Calendar.HOUR_OF_DAY, hour);
-            cal.set(Calendar.MINUTE, minute);
-            cal.set(Calendar.SECOND, 0);
-            cal.set(Calendar.MILLISECOND, 0);
+            cal.clear();
+            cal.set(year, Math.max(0, month - 1), dayOfMonth, hour, minute, 0);
             return cal.getTimeInMillis();
         }
 
@@ -329,6 +324,7 @@ public final class ReminderManager {
             if (item.isPendingNow() && item.repeatIntervalMinutes > 0) {
                 scheduleRepeatAlarm(context, item);
             } else {
+                cancelNotification(context, item.id);
                 scheduleNextAlarm(context, item, false);
             }
         } else {
@@ -358,6 +354,8 @@ public final class ReminderManager {
                     item.snoozeCount = 0;
                     cancelAlarmAndNotification(context, id);
                 } else {
+                    item.naggingActive = false;
+                    item.snoozeCount = 0;
                     if (item.scheduleMode == MODE_ONCE) {
                         item.completedDate = "";
                         // If re-enabling a past one-time reminder, roll its date forward smoothly

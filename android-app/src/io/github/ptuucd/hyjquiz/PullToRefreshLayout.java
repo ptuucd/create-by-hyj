@@ -119,6 +119,15 @@ public class PullToRefreshLayout extends FrameLayout {
         this.canScrollUpCallback = callback;
     }
 
+    public void setDarkMode(boolean dark) {
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(Color.parseColor(dark ? "#131B2E" : "#FFFFFF"));
+        pillBg.setCornerRadius(dp(999));
+        pillBg.setStroke(dp(1), dark ? Color.argb(38, 226, 232, 240) : Color.parseColor("#E2E8F0"));
+        indicatorPill.setBackground(pillBg);
+        statusLabel.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#1E293B"));
+    }
+
     public boolean isRefreshing() {
         return isRefreshing;
     }
