@@ -6,8 +6,8 @@ SDK_DIR="/opt/android-sdk"
 BUILD_TOOLS="${SDK_DIR}/build-tools/35.0.0"
 ANDROID_JAR="${SDK_DIR}/platforms/android-35/android.jar"
 
-VERSION_CODE="2"
-VERSION_NAME="1.0.1"
+VERSION_CODE="3"
+VERSION_NAME="1.0.2"
 
 BUILD_DIR="${PROJECT_DIR}/build"
 GEN_DIR="${BUILD_DIR}/gen"

@@ -27,6 +27,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -60,10 +61,12 @@ public class MainActivity extends Activity {
     private View topInsetSpacer;
     private View bottomInsetSpacer;
     private FrameLayout contentFrame;
+    private PullToRefreshLayout pullToRefreshLayout;
     private WebView webView;
     private ProgressBar progressBar;
     private LinearLayout errorOverlay;
     private TextView errorDetailText;
+    private volatile boolean innerContainerScrolled = false;
 
     // Fullscreen video support
     private FrameLayout fullscreenContainer;
@@ -177,9 +180,29 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
         rootLayout.addView(contentFrame, contentParams);
 
+        pullToRefreshLayout = new PullToRefreshLayout(this);
+        pullToRefreshLayout.setBackgroundColor(Color.parseColor("#F8FAFC"));
+
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#F8FAFC"));
-        contentFrame.addView(webView, new FrameLayout.LayoutParams(
+        pullToRefreshLayout.setContentView(webView);
+        pullToRefreshLayout.setCanScrollUpCallback(() ->
+                webView == null
+                        || customView != null
+                        || (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE)
+                        || innerContainerScrolled
+                        || webView.getScrollY() > 0
+                        || webView.canScrollVertically(-1)
+        );
+        pullToRefreshLayout.setOnRefreshListener(() -> {
+            if (webView != null) {
+                hideErrorOverlay();
+                webView.reload();
+            } else if (pullToRefreshLayout != null) {
+                pullToRefreshLayout.setRefreshing(false);
+            }
+        });
+        contentFrame.addView(pullToRefreshLayout, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Slim horizontal loading progress bar at top of content
@@ -396,6 +419,42 @@ public class MainActivity extends Activity {
             cookieManager.setAcceptThirdPartyCookies(target, true);
         } catch (Throwable ignored) {
         }
+
+        if (!isPopup) {
+            try {
+                target.addJavascriptInterface(new RefreshScrollBridge(), "HYJRefreshBridge");
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private final class RefreshScrollBridge {
+        @JavascriptInterface
+        public void setInnerScrolled(boolean scrolled) {
+            innerContainerScrolled = scrolled;
+        }
+    }
+
+    private void injectNestedScrollDetector(WebView view, String url) {
+        if (view == null || url == null) return;
+        try {
+            Uri uri = Uri.parse(url);
+            if (!isInternalHost(uri.getHost())) return;
+            String js = "(function(){"
+                    + "if(window.__hyjPtrBound)return;window.__hyjPtrBound=true;"
+                    + "window.addEventListener('touchstart',function(e){"
+                    + "try{"
+                    + "var s=false,el=e.target;"
+                    + "while(el&&el!==document.body&&el!==document.documentElement){"
+                    + "if(el.scrollTop>0||el.isContentEditable){s=true;break;}"
+                    + "el=el.parentElement;}"
+                    + "if(window.HYJRefreshBridge)window.HYJRefreshBridge.setInnerScrolled(s);"
+                    + "}catch(_){}"
+                    + "},{passive:true,capture:true});"
+                    + "})();";
+            view.evaluateJavascript(js, null);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void setupWebViewClients() {
@@ -409,6 +468,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 hasMainFrameError = false;
+                innerContainerScrolled = false;
                 if (progressBar != null) {
                     progressBar.setProgress(12);
                     progressBar.setVisibility(View.VISIBLE);
@@ -420,15 +480,22 @@ public class MainActivity extends Activity {
                 if (progressBar != null) {
                     progressBar.setVisibility(View.GONE);
                 }
+                if (pullToRefreshLayout != null && pullToRefreshLayout.isRefreshing()) {
+                    pullToRefreshLayout.setRefreshing(false);
+                }
                 if (!hasMainFrameError) {
                     hideErrorOverlay();
                 }
+                injectNestedScrollDetector(view, url);
                 flushCookiesSafely();
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
+                    if (pullToRefreshLayout != null && pullToRefreshLayout.isRefreshing()) {
+                        pullToRefreshLayout.setRefreshing(false);
+                    }
                     int code = error != null ? error.getErrorCode() : -1;
                     // Ignore cancellation errors triggered by quick link clicks
                     if (code == WebViewClient.ERROR_UNKNOWN) {
@@ -445,6 +512,9 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress >= 100 && pullToRefreshLayout != null && pullToRefreshLayout.isRefreshing()) {
+                    pullToRefreshLayout.setRefreshing(false);
+                }
                 if (progressBar == null) return;
                 if (newProgress >= 100) {
                     progressBar.setProgress(100);
