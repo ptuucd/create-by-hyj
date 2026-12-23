@@ -39,6 +39,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
@@ -79,25 +80,37 @@ public class MainActivity extends Activity {
     private long lastBackPressTime = 0L;
     private boolean hasMainFrameError = false;
     private String lastFailedUrl = HOME_URL;
-    private OnBackInvokedCallback backInvokedCallback;
+
+    // Stored as Object so ART on Android < 13 never resolves android.window.OnBackInvokedCallback
+    private Object backInvokedCallback;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        configureSystemBars();
-        buildUi();
-        configureWebView(webView, false);
-        setupWebViewClients();
-        setupInsets();
-        setupBackNavigation();
+        try {
+            // 1. Build UI and call setContentView() FIRST so DecorView is initialized
+            //    before accessing WindowInsetsController (prevents Android 11+ NPE on launch).
+            buildUi();
 
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState);
-        } else {
-            String initialUrl = extractAllowedStartUrl(getIntent());
-            webView.loadUrl(initialUrl);
+            // 2. Configure status/navigation bars and edge-to-edge insets after DecorView exists.
+            configureSystemBars();
+            setupInsets();
+
+            // 3. Configure WebView and back navigation.
+            configureWebView(webView, false);
+            setupWebViewClients();
+            setupBackNavigation();
+
+            if (savedInstanceState != null) {
+                webView.restoreState(savedInstanceState);
+            } else {
+                String initialUrl = extractAllowedStartUrl(getIntent());
+                webView.loadUrl(initialUrl);
+            }
+        } catch (Throwable t) {
+            showFatalFallbackUi(t);
         }
     }
 
@@ -124,28 +137,27 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private void configureSystemBars() {
-        Window window = getWindow();
-        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        window.setStatusBarColor(Color.parseColor("#0F172A"));
-        window.setNavigationBarColor(Color.parseColor("#F8FAFC"));
+        try {
+            Window window = getWindow();
+            if (window == null) return;
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false);
-            WindowInsetsController controller = window.getInsetsController();
-            if (controller != null) {
-                // Dark status bar -> light icons (0); light nav bar -> dark icons
-                controller.setSystemBarsAppearance(
-                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                );
+            View decorView = window.getDecorView();
+            if (decorView == null) return;
+
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            window.setStatusBarColor(Color.parseColor("#0F172A"));
+            window.setNavigationBarColor(Color.parseColor("#F8FAFC"));
+
+            if (Build.VERSION.SDK_INT >= 30) {
+                Api30Helper.configureSystemBars(window, decorView);
+            } else if (Build.VERSION.SDK_INT >= 26) {
+                int flags = decorView.getSystemUiVisibility();
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                decorView.setSystemUiVisibility(flags);
             }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            View decor = window.getDecorView();
-            int flags = decor.getSystemUiVisibility();
-            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            decor.setSystemUiVisibility(flags);
+        } catch (Throwable ignored) {
+            // Never block app launch due to OEM system bar quirks
         }
     }
 
@@ -173,7 +185,11 @@ public class MainActivity extends Activity {
         // Slim horizontal loading progress bar at top of content
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
-        progressBar.setProgressDrawable(getResources().getDrawable(R.drawable.progress_bar_blue, getTheme()));
+        try {
+            progressBar.setProgressDrawable(
+                    getResources().getDrawable(R.drawable.progress_bar_blue, getTheme()));
+        } catch (Throwable ignored) {
+        }
         progressBar.setVisibility(View.GONE);
         contentFrame.addView(progressBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP));
@@ -197,6 +213,50 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
         setContentView(rootLayout);
+    }
+
+    private void showFatalFallbackUi(Throwable error) {
+        try {
+            ScrollView scroll = new ScrollView(this);
+            scroll.setFillViewport(true);
+            scroll.setBackgroundColor(Color.parseColor("#F8FAFC"));
+
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setGravity(Gravity.CENTER);
+            int pad = dp(24);
+            box.setPadding(pad, dp(48), pad, dp(48));
+
+            TextView title = new TextView(this);
+            title.setText("HYJ 刷題啟動時發生問題");
+            title.setTextColor(Color.parseColor("#0F172A"));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setGravity(Gravity.CENTER);
+            box.addView(title);
+
+            TextView msg = new TextView(this);
+            String errText = error != null
+                    ? (error.getClass().getSimpleName() + ": " + error.getMessage())
+                    : "未知錯誤";
+            msg.setText("若裝置的 Android System WebView 正在更新或未啟用，可能無法開啟內嵌頁面。\n\n詳細資訊：" + errText);
+            msg.setTextColor(Color.parseColor("#475569"));
+            msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            msg.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            msgLp.topMargin = dp(12);
+            msgLp.bottomMargin = dp(20);
+            box.addView(msg, msgLp);
+
+            Button openBrowserBtn = createStyledButton("用瀏覽器開啟 HYJ 刷題", "#2563EB", "#FFFFFF");
+            openBrowserBtn.setOnClickListener(v -> openExternalUri(Uri.parse(HOME_URL)));
+            box.addView(openBrowserBtn);
+
+            scroll.addView(box);
+            setContentView(scroll);
+        } catch (Throwable ignored) {
+        }
     }
 
     private LinearLayout buildErrorOverlay() {
@@ -249,10 +309,12 @@ public class MainActivity extends Activity {
         Button retryBtn = createStyledButton("重新載入", "#2563EB", "#FFFFFF");
         retryBtn.setOnClickListener(v -> {
             hideErrorOverlay();
-            if (lastFailedUrl != null && !lastFailedUrl.isEmpty()) {
-                webView.loadUrl(lastFailedUrl);
-            } else {
-                webView.reload();
+            if (webView != null) {
+                if (lastFailedUrl != null && !lastFailedUrl.isEmpty()) {
+                    webView.loadUrl(lastFailedUrl);
+                } else {
+                    webView.reload();
+                }
             }
         });
         LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
@@ -263,7 +325,9 @@ public class MainActivity extends Activity {
         Button homeBtn = createStyledButton("回到首頁", "#E2E8F0", "#1E293B");
         homeBtn.setOnClickListener(v -> {
             hideErrorOverlay();
-            webView.loadUrl(HOME_URL);
+            if (webView != null) {
+                webView.loadUrl(HOME_URL);
+            }
         });
         btnRow.addView(homeBtn);
 
@@ -287,46 +351,12 @@ public class MainActivity extends Activity {
         return btn;
     }
 
-    @SuppressWarnings("deprecation")
     private void setupInsets() {
-        rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top;
-            int bottom;
-            int left;
-            int right;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                android.graphics.Insets sys = insets.getInsets(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
-                top = sys.top;
-                bottom = Math.max(sys.bottom, ime.bottom);
-                left = sys.left;
-                right = sys.right;
-            } else {
-                top = insets.getSystemWindowInsetTop();
-                bottom = insets.getSystemWindowInsetBottom();
-                left = insets.getSystemWindowInsetLeft();
-                right = insets.getSystemWindowInsetRight();
-            }
-
-            ViewGroup.LayoutParams topLp = topInsetSpacer.getLayoutParams();
-            if (topLp.height != top) {
-                topLp.height = top;
-                topInsetSpacer.setLayoutParams(topLp);
-            }
-
-            ViewGroup.LayoutParams botLp = bottomInsetSpacer.getLayoutParams();
-            if (botLp.height != bottom) {
-                botLp.height = bottom;
-                bottomInsetSpacer.setLayoutParams(botLp);
-            }
-
-            if (contentFrame.getPaddingLeft() != left || contentFrame.getPaddingRight() != right) {
-                contentFrame.setPadding(left, 0, right, 0);
-            }
-            return insets;
-        });
-        rootLayout.requestApplyInsets();
+        // Only Android 11+ (API 30+) runs edge-to-edge (setDecorFitsSystemWindows(false));
+        // Android 7-10 fits system windows natively via windowSoftInputMode=adjustResize.
+        if (Build.VERSION.SDK_INT >= 30) {
+            Api30Helper.attachRootInsets(rootLayout, topInsetSpacer, bottomInsetSpacer, contentFrame);
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -349,41 +379,51 @@ public class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
         // Clean User-Agent by removing the embedded WebView marker
-        String defaultUa = settings.getUserAgentString();
-        if (defaultUa != null) {
-            String cleanUa = defaultUa
-                    .replace("; wv)", ")")
-                    .replace("Version/4.0 ", "");
-            settings.setUserAgentString(cleanUa);
+        try {
+            String defaultUa = settings.getUserAgentString();
+            if (defaultUa != null) {
+                String cleanUa = defaultUa
+                        .replace("; wv)", ")")
+                        .replace("Version/4.0 ", "");
+                settings.setUserAgentString(cleanUa);
+            }
+        } catch (Throwable ignored) {
         }
 
-        CookieManager cookieManager = CookieManager.getInstance();
-        cookieManager.setAcceptCookie(true);
-        cookieManager.setAcceptThirdPartyCookies(target, true);
+        try {
+            CookieManager cookieManager = CookieManager.getInstance();
+            cookieManager.setAcceptCookie(true);
+            cookieManager.setAcceptThirdPartyCookies(target, true);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void setupWebViewClients() {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
+                Uri uri = request != null ? request.getUrl() : null;
                 return handleNavigationUri(uri, false);
             }
 
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 hasMainFrameError = false;
-                progressBar.setProgress(12);
-                progressBar.setVisibility(View.VISIBLE);
+                if (progressBar != null) {
+                    progressBar.setProgress(12);
+                    progressBar.setVisibility(View.VISIBLE);
+                }
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                progressBar.setVisibility(View.GONE);
+                if (progressBar != null) {
+                    progressBar.setVisibility(View.GONE);
+                }
                 if (!hasMainFrameError) {
                     hideErrorOverlay();
                 }
-                CookieManager.getInstance().flush();
+                flushCookiesSafely();
             }
 
             @Override
@@ -405,6 +445,7 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
+                if (progressBar == null) return;
                 if (newProgress >= 100) {
                     progressBar.setProgress(100);
                     progressBar.setVisibility(View.GONE);
@@ -538,14 +579,16 @@ public class MainActivity extends Activity {
         childWebView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
+                Uri uri = request != null ? request.getUrl() : null;
                 if (uri == null) return false;
                 String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
                 String host = uri.getHost();
 
                 if (("http".equals(scheme) || "https".equals(scheme)) && isInternalHost(host)) {
                     // Open HYJ quiz links right inside the main app WebView!
-                    webView.loadUrl(uri.toString());
+                    if (webView != null) {
+                        webView.loadUrl(uri.toString());
+                    }
                     dismissPopupDialog();
                     return true;
                 }
@@ -568,7 +611,9 @@ public class MainActivity extends Activity {
                 String host = uri.getHost();
                 if (isInternalHost(host)) {
                     view.stopLoading();
-                    webView.loadUrl(url);
+                    if (webView != null) {
+                        webView.loadUrl(url);
+                    }
                     dismissPopupDialog();
                 } else if (isAuthHost(host)) {
                     ensurePopupDialogVisible(childWebView);
@@ -597,21 +642,9 @@ public class MainActivity extends Activity {
         LinearLayout wrapper = new LinearLayout(this);
         wrapper.setOrientation(LinearLayout.VERTICAL);
         wrapper.setBackgroundColor(Color.parseColor("#0F172A"));
-        wrapper.setOnApplyWindowInsetsListener((v, insets) -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                android.graphics.Insets sys = insets.getInsets(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
-                v.setPadding(sys.left, sys.top, sys.right, Math.max(sys.bottom, ime.bottom));
-            } else {
-                v.setPadding(
-                        insets.getSystemWindowInsetLeft(),
-                        insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight(),
-                        insets.getSystemWindowInsetBottom());
-            }
-            return insets;
-        });
+        if (Build.VERSION.SDK_INT >= 30) {
+            Api30Helper.attachPaddingInsets(wrapper);
+        }
 
         // Top bar with title and close button
         LinearLayout header = new LinearLayout(this);
@@ -642,19 +675,26 @@ public class MainActivity extends Activity {
 
         dialog.setContentView(wrapper);
         dialog.setOnDismissListener(d -> {
-            if (popupWebView != null) {
-                try {
-                    popupWebView.stopLoading();
-                    popupWebView.destroy();
-                } catch (Exception ignored) {
-                }
-                popupWebView = null;
-            }
+            destroyPopupWebView();
             popupDialog = null;
         });
 
         popupDialog = dialog;
         dialog.show();
+    }
+
+    private void destroyPopupWebView() {
+        if (popupWebView != null) {
+            try {
+                if (popupWebView.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) popupWebView.getParent()).removeView(popupWebView);
+                }
+                popupWebView.stopLoading();
+                popupWebView.destroy();
+            } catch (Throwable ignored) {
+            }
+            popupWebView = null;
+        }
     }
 
     private void dismissPopupDialog() {
@@ -663,18 +703,11 @@ public class MainActivity extends Activity {
                 if (popupDialog.isShowing()) {
                     popupDialog.dismiss();
                 }
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
             popupDialog = null;
         }
-        if (popupWebView != null) {
-            try {
-                popupWebView.stopLoading();
-                popupWebView.destroy();
-            } catch (Exception ignored) {
-            }
-            popupWebView = null;
-        }
+        destroyPopupWebView();
     }
 
     private void handleDownload(String url, String userAgent, String contentDisposition, String mimetype) {
@@ -713,7 +746,7 @@ public class MainActivity extends Activity {
             } else {
                 openExternalUri(uri);
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             openExternalUri(uri);
         }
     }
@@ -725,6 +758,13 @@ public class MainActivity extends Activity {
             startActivity(intent);
         } catch (ActivityNotFoundException e) {
             Toast.makeText(this, "找不到可開啟此連結的應用程式", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void flushCookiesSafely() {
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Throwable ignored) {
         }
     }
 
@@ -752,23 +792,31 @@ public class MainActivity extends Activity {
     }
 
     private void showErrorOverlay(String detail) {
-        if (detail != null && !detail.isEmpty()) {
-            errorDetailText.setText("請確認手機網路連線後再試一次\n(" + detail + ")");
-        } else {
-            errorDetailText.setText("請確認手機網路連線後再試一次。");
+        if (errorDetailText != null) {
+            if (detail != null && !detail.isEmpty()) {
+                errorDetailText.setText("請確認手機網路連線後再試一次\n(" + detail + ")");
+            } else {
+                errorDetailText.setText("請確認手機網路連線後再試一次。");
+            }
         }
-        errorOverlay.setVisibility(View.VISIBLE);
+        if (errorOverlay != null) {
+            errorOverlay.setVisibility(View.VISIBLE);
+        }
     }
 
     private void hideErrorOverlay() {
-        errorOverlay.setVisibility(View.GONE);
+        if (errorOverlay != null) {
+            errorOverlay.setVisibility(View.GONE);
+        }
     }
 
     private void exitFullscreenView() {
         if (customView == null) return;
         fullscreenContainer.removeView(customView);
         fullscreenContainer.setVisibility(View.GONE);
-        webView.setVisibility(View.VISIBLE);
+        if (webView != null) {
+            webView.setVisibility(View.VISIBLE);
+        }
         if (customViewCallback != null) {
             customViewCallback.onCustomViewHidden();
             customViewCallback = null;
@@ -777,10 +825,11 @@ public class MainActivity extends Activity {
     }
 
     private void setupBackNavigation() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            backInvokedCallback = this::handleBackNavigation;
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backInvokedCallback);
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                backInvokedCallback = Api33BackHelper.register(this, this::handleBackNavigation);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -861,7 +910,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        CookieManager.getInstance().flush();
+        flushCookiesSafely();
         if (webView != null) {
             webView.onPause();
         }
@@ -870,8 +919,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backInvokedCallback != null) {
-            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backInvokedCallback);
+        if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
+            try {
+                Api33BackHelper.unregister(this, backInvokedCallback);
+            } catch (Throwable ignored) {
+            }
+            backInvokedCallback = null;
         }
         dismissPopupDialog();
         if (filePathCallback != null) {
@@ -879,7 +932,14 @@ public class MainActivity extends Activity {
             filePathCallback = null;
         }
         if (webView != null) {
-            webView.destroy();
+            try {
+                if (webView.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) webView.getParent()).removeView(webView);
+                }
+                webView.stopLoading();
+                webView.destroy();
+            } catch (Throwable ignored) {
+            }
             webView = null;
         }
         super.onDestroy();
@@ -888,5 +948,93 @@ public class MainActivity extends Activity {
     private int dp(int value) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    }
+
+    /**
+     * Isolated API 30+ (Android 11+) helpers so older ART versions never touch API 30 classes.
+     */
+    private static final class Api30Helper {
+        static void configureSystemBars(Window window, View decorView) {
+            window.setDecorFitsSystemWindows(false);
+            applyBarAppearance(window);
+            decorView.post(() -> {
+                try {
+                    applyBarAppearance(window);
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+
+        private static void applyBarAppearance(Window window) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                );
+            }
+        }
+
+        static void attachRootInsets(View rootLayout,
+                                     View topInsetSpacer,
+                                     View bottomInsetSpacer,
+                                     View contentFrame) {
+            rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets sys = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+
+                int top = sys.top;
+                int bottom = Math.max(sys.bottom, ime.bottom);
+
+                ViewGroup.LayoutParams topLp = topInsetSpacer.getLayoutParams();
+                if (topLp != null && topLp.height != top) {
+                    topLp.height = top;
+                    topInsetSpacer.setLayoutParams(topLp);
+                }
+
+                ViewGroup.LayoutParams botLp = bottomInsetSpacer.getLayoutParams();
+                if (botLp != null && botLp.height != bottom) {
+                    botLp.height = bottom;
+                    bottomInsetSpacer.setLayoutParams(botLp);
+                }
+
+                if (contentFrame.getPaddingLeft() != sys.left || contentFrame.getPaddingRight() != sys.right) {
+                    contentFrame.setPadding(sys.left, 0, sys.right, 0);
+                }
+                return insets;
+            });
+            rootLayout.requestApplyInsets();
+        }
+
+        static void attachPaddingInsets(View view) {
+            view.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets sys = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                v.setPadding(sys.left, sys.top, sys.right, Math.max(sys.bottom, ime.bottom));
+                return insets;
+            });
+        }
+    }
+
+    /**
+     * Isolated API 33+ (Android 13+) back navigation helper so Android 7-12 never loads OnBackInvokedCallback.
+     */
+    private static final class Api33BackHelper {
+        static Object register(Activity activity, Runnable onBack) {
+            OnBackInvokedCallback callback = onBack::run;
+            activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            return callback;
+        }
+
+        static void unregister(Activity activity, Object callback) {
+            if (callback instanceof OnBackInvokedCallback) {
+                activity.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                        (OnBackInvokedCallback) callback);
+            }
+        }
     }
 }

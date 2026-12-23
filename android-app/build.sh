@@ -6,6 +6,9 @@ SDK_DIR="/opt/android-sdk"
 BUILD_TOOLS="${SDK_DIR}/build-tools/35.0.0"
 ANDROID_JAR="${SDK_DIR}/platforms/android-35/android.jar"
 
+VERSION_CODE="2"
+VERSION_NAME="1.0.1"
+
 BUILD_DIR="${PROJECT_DIR}/build"
 GEN_DIR="${BUILD_DIR}/gen"
 OBJ_DIR="${BUILD_DIR}/obj"
@@ -13,7 +16,7 @@ DEX_DIR="${BUILD_DIR}/dex"
 KEYSTORE="${PROJECT_DIR}/hyj-release.jks"
 APK_UNALIGNED="${BUILD_DIR}/hyj-quiz-unaligned.apk"
 APK_ALIGNED="${BUILD_DIR}/hyj-quiz-aligned.apk"
-APK_FINAL="${BUILD_DIR}/HYJ-Quiz-v1.0.0.apk"
+APK_FINAL="${BUILD_DIR}/HYJ-Quiz-v${VERSION_NAME}.apk"
 
 rm -rf "${BUILD_DIR}"
 mkdir -p "${GEN_DIR}" "${OBJ_DIR}" "${DEX_DIR}"
@@ -29,8 +32,8 @@ echo "[2/6] Linking resources and generating R.java..."
   --java "${GEN_DIR}" \
   --min-sdk-version 24 \
   --target-sdk-version 35 \
-  --version-code 1 \
-  --version-name "1.0.0" \
+  --version-code "${VERSION_CODE}" \
+  --version-name "${VERSION_NAME}" \
   "${BUILD_DIR}/res.zip"
 
 echo "[3/6] Compiling Java sources..."
@@ -51,8 +54,8 @@ mapfile -t CLASS_FILES < <(find "${OBJ_DIR}" -name '*.class')
   --output "${DEX_DIR}" \
   "${CLASS_FILES[@]}"
 
-echo "[5/6] Adding classes.dex and aligning APK..."
-(cd "${DEX_DIR}" && zip -q -u "${APK_UNALIGNED}" classes.dex)
+echo "[5/6] Adding uncompressed classes.dex and aligning APK..."
+(cd "${DEX_DIR}" && zip -0 -q -u "${APK_UNALIGNED}" classes.dex)
 "${BUILD_TOOLS}/zipalign" -p -f 4 "${APK_UNALIGNED}" "${APK_ALIGNED}"
 
 echo "[6/6] Signing APK with apksigner..."
@@ -73,6 +76,7 @@ fi
   --ks-key-alias hyjquiz \
   --ks-pass pass:hyjquiz2026 \
   --key-pass pass:hyjquiz2026 \
+  --min-sdk-version 24 \
   --v1-signing-enabled true \
   --v2-signing-enabled true \
   --v3-signing-enabled true \
