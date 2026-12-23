@@ -2,6 +2,8 @@ package io.github.ptuucd.hyjquiz;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
+import android.app.Dialog;
 import android.app.TimePickerDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -10,12 +12,15 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -26,19 +31,25 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Native screen for managing custom-titled study reminders with configurable repeat intervals
- * until the user taps "已完成" (Mark Complete).
+ * Modern Material-3-inspired native screen for managing flexible reminders:
+ * - Gradient deep-navy hero header with live schedule statistics
+ * - Card list with colored status accent bars and notification previews
+ * - Sleek rounded bottom-sheet editor with segmented schedule tabs, custom date/weekdays,
+ *   selectable notification templates / custom text, and realistic live notification banner preview
  */
 public class ReminderActivity extends Activity {
 
@@ -48,14 +59,20 @@ public class ReminderActivity extends Activity {
             "數位邏輯", "工業配線", "體育題庫", "全民國防", "健康習作", "錯題本複習"
     };
     private static final int[] QUICK_INTERVAL_PRESETS = {5, 10, 15, 30, 60, 0};
+    // Display order: Mon(1), Tue(2), Wed(3), Thu(4), Fri(5), Sat(6), Sun(0)
+    private static final int[] WEEKDAY_BITS_ORDER = {1, 2, 3, 4, 5, 6, 0};
+    private static final String[] WEEKDAY_NAMES_ORDER = {"一", "二", "三", "四", "五", "六", "日"};
 
     private LinearLayout rootLayout;
     private View topInsetSpacer;
     private View bottomInsetSpacer;
-    private LinearLayout contentContainer;
+    private TextView statTotalValue;
+    private TextView statPendingValue;
+    private TextView statDoneValue;
     private LinearLayout permissionBannerSlot;
     private LinearLayout cardsContainer;
 
+    private boolean permissionRequestedInSession = false;
     private boolean receiverRegistered = false;
     private final BroadcastReceiver changeReceiver = new BroadcastReceiver() {
         @Override
@@ -120,90 +137,103 @@ public class ReminderActivity extends Activity {
     private void buildUi() {
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(Color.parseColor("#0F172A"));
+        rootLayout.setBackgroundColor(Color.parseColor("#0B132B"));
 
         topInsetSpacer = new View(this);
-        topInsetSpacer.setBackgroundColor(Color.parseColor("#0F172A"));
+        topInsetSpacer.setBackgroundColor(Color.parseColor("#0B132B"));
         rootLayout.addView(topInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
-        // Top Header Bar
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(Color.parseColor("#0F172A"));
-        header.setPadding(dp(12), dp(12), dp(14), dp(14));
+        // ===== Gradient Hero Header =====
+        LinearLayout heroHeader = new LinearLayout(this);
+        heroHeader.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable heroBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#0B132B"), Color.parseColor("#16285A")}
+        );
+        heroHeader.setBackground(heroBg);
+        heroHeader.setPadding(dp(16), dp(12), dp(16), dp(18));
 
-        Button backBtn = createPillButton("← 返回", "#1E293B", "#E2E8F0", "#334155");
+        // Top Navigation Row
+        LinearLayout navRow = new LinearLayout(this);
+        navRow.setOrientation(LinearLayout.HORIZONTAL);
+        navRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button backBtn = createFrostedButton("← 返回");
         backBtn.setOnClickListener(v -> finish());
-        header.addView(backBtn);
+        navRow.addView(backBtn);
 
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         titleCol.setPadding(dp(12), 0, dp(8), 0);
 
         TextView titleTv = new TextView(this);
-        titleTv.setText("⏰ 刷題提醒與工具");
+        titleTv.setText("自訂提醒與工具");
         titleTv.setTextColor(Color.WHITE);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         titleCol.addView(titleTv);
 
         TextView subTv = new TextView(this);
-        subTv.setText("版本 v" + UpdateChecker.getCurrentVersionName(this));
-        subTv.setTextColor(Color.parseColor("#94A3B8"));
-        subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        subTv.setText("HYJ 刷題 App・v" + UpdateChecker.getCurrentVersionName(this));
+        subTv.setTextColor(Color.parseColor("#93C5FD"));
+        subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         titleCol.addView(subTv);
 
-        header.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        navRow.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
-        Button updateBtn = createPillButton("檢查更新", "#1D4ED8", "#FFFFFF", "#3B82F6");
+        Button updateBtn = createGradientButton("檢查更新", "#2563EB", "#3B82F6", "#FFFFFF", dp(999));
+        updateBtn.setPadding(dp(14), dp(8), dp(14), dp(8));
+        updateBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         updateBtn.setOnClickListener(v -> UpdateChecker.checkForUpdate(this, true));
-        header.addView(updateBtn);
+        navRow.addView(updateBtn);
 
-        rootLayout.addView(header, new LinearLayout.LayoutParams(
+        heroHeader.addView(navRow);
+
+        // Stats Summary Strip (3 Frosted Glass Cards)
+        LinearLayout statsRow = new LinearLayout(this);
+        statsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statsLp.topMargin = dp(14);
+
+        statTotalValue = new TextView(this);
+        statPendingValue = new TextView(this);
+        statDoneValue = new TextView(this);
+
+        LinearLayout s1 = buildStatPill("全部提醒", statTotalValue, "#FFFFFF");
+        LinearLayout s2 = buildStatPill("待完成", statPendingValue, "#FDE047");
+        LinearLayout s3 = buildStatPill("已完成", statDoneValue, "#4ADE80");
+
+        LinearLayout.LayoutParams sp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sp1.rightMargin = dp(8);
+        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sp2.rightMargin = dp(8);
+        LinearLayout.LayoutParams sp3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        statsRow.addView(s1, sp1);
+        statsRow.addView(s2, sp2);
+        statsRow.addView(s3, sp3);
+
+        heroHeader.addView(statsRow, statsLp);
+        rootLayout.addView(heroHeader, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Scrollable Body
+        // ===== Main Body Surface + Floating Add Button =====
+        FrameLayout bodyFrame = new FrameLayout(this);
+        bodyFrame.setBackgroundColor(Color.parseColor("#F1F5F9"));
+
         ScrollView scrollView = new ScrollView(this);
-        scrollView.setBackgroundColor(Color.parseColor("#F8FAFC"));
         scrollView.setFillViewport(true);
 
-        contentContainer = new LinearLayout(this);
+        LinearLayout contentContainer = new LinearLayout(this);
         contentContainer.setOrientation(LinearLayout.VERTICAL);
-        contentContainer.setPadding(dp(16), dp(16), dp(16), dp(28));
+        contentContainer.setPadding(dp(16), dp(16), dp(16), dp(92));
 
-        // Permission banners slot
         permissionBannerSlot = new LinearLayout(this);
         permissionBannerSlot.setOrientation(LinearLayout.VERTICAL);
         contentContainer.addView(permissionBannerSlot, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Primary Add Reminder Button
-        Button addBtn = createActionButton("＋ 新增自訂題型提醒", "#2563EB", "#FFFFFF");
-        addBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        addBtn.setPadding(dp(18), dp(13), dp(18), dp(13));
-        addBtn.setOnClickListener(v -> {
-            requestNotificationPermissionIfNeeded(true);
-            showEditReminderDialog(null);
-        });
-        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        addLp.bottomMargin = dp(14);
-        contentContainer.addView(addBtn, addLp);
-
-        // Info note
-        TextView tipTv = new TextView(this);
-        tipTv.setText("💡 可自由新增多個題型與自訂標題；時間到時若尚未按「✓ 已完成」，系統會依你設定的分鐘間隔持續再提醒。");
-        tipTv.setTextColor(Color.parseColor("#475569"));
-        tipTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        tipTv.setLineSpacing(dp(2), 1.0f);
-        LinearLayout.LayoutParams tipLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tipLp.bottomMargin = dp(14);
-        contentContainer.addView(tipTv, tipLp);
-
-        // Cards list
         cardsContainer = new LinearLayout(this);
         cardsContainer.setOrientation(LinearLayout.VERTICAL);
         contentContainer.addView(cardsContainer, new LinearLayout.LayoutParams(
@@ -211,41 +241,103 @@ public class ReminderActivity extends Activity {
 
         scrollView.addView(contentContainer, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bodyFrame.addView(scrollView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        rootLayout.addView(scrollView, new LinearLayout.LayoutParams(
+        // Sleek Elevated Gradient Floating Action Pill ("＋ 新增提醒")
+        Button fabAdd = createGradientButton("＋ 新增自訂提醒", "#2563EB", "#4F46E5", "#FFFFFF", dp(999));
+        fabAdd.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        fabAdd.setPadding(dp(22), dp(13), dp(22), dp(13));
+        fabAdd.setElevation(dp(8));
+        fabAdd.setOnClickListener(v -> {
+            requestNotificationPermissionIfNeeded(true);
+            showEditReminderSheet(null);
+        });
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        fabLp.rightMargin = dp(18);
+        fabLp.bottomMargin = dp(20);
+        bodyFrame.addView(fabAdd, fabLp);
+
+        rootLayout.addView(bodyFrame, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         bottomInsetSpacer = new View(this);
-        bottomInsetSpacer.setBackgroundColor(Color.parseColor("#F8FAFC"));
+        bottomInsetSpacer.setBackgroundColor(Color.parseColor("#F1F5F9"));
         rootLayout.addView(bottomInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
         setContentView(rootLayout);
     }
 
+    private LinearLayout buildStatPill(String label, TextView valueTv, String valueHex) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(8), dp(10), dp(8), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#1AFFFFFF"));
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), Color.parseColor("#29FFFFFF"));
+        box.setBackground(bg);
+
+        valueTv.setText("0");
+        valueTv.setTextColor(Color.parseColor(valueHex));
+        valueTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        valueTv.setTypeface(Typeface.DEFAULT_BOLD);
+        valueTv.setGravity(Gravity.CENTER);
+        box.addView(valueTv);
+
+        TextView lbl = new TextView(this);
+        lbl.setText(label);
+        lbl.setTextColor(Color.parseColor("#CBD5E1"));
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        lbl.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lblLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lblLp.topMargin = dp(2);
+        box.addView(lbl, lblLp);
+
+        return box;
+    }
+
     private void refreshUi() {
         if (permissionBannerSlot == null || cardsContainer == null) return;
+        List<ReminderManager.ReminderItem> items = ReminderManager.loadReminders(this);
+        updateStats(items);
         renderPermissionBanners();
-        renderReminderCards();
+        renderReminderCards(items);
+    }
+
+    private void updateStats(List<ReminderManager.ReminderItem> items) {
+        int total = items.size();
+        int pending = 0;
+        int done = 0;
+        for (ReminderManager.ReminderItem item : items) {
+            if (item.isPendingNow()) pending++;
+            if (item.isCompleted()) done++;
+        }
+        if (statTotalValue != null) statTotalValue.setText(String.valueOf(total));
+        if (statPendingValue != null) statPendingValue.setText(String.valueOf(pending));
+        if (statDoneValue != null) statDoneValue.setText(String.valueOf(done));
     }
 
     private void renderPermissionBanners() {
         permissionBannerSlot.removeAllViews();
 
         if (!hasNotificationPermission()) {
-            LinearLayout banner = createBannerCard("#FEF3C7", "#F59E0B",
+            permissionBannerSlot.addView(createBannerCard("#FFFBEB", "#F59E0B",
                     "🔔 尚未開啟通知權限，提醒時間到時將無法顯示通知。",
                     "開啟通知權限", "#D97706",
-                    v -> requestNotificationPermissionIfNeeded(true));
-            permissionBannerSlot.addView(banner);
+                    v -> requestNotificationPermissionIfNeeded(true)));
         }
 
         if (Build.VERSION.SDK_INT >= 31 && !ReminderManager.canScheduleExactAlarms(this)) {
-            LinearLayout banner = createBannerCard("#EFF6FF", "#93C5FD",
-                    "⏱ 若希望每幾分鐘準時提醒（不因省電延遲），建議開啟「鬧鐘與提醒」權限。",
+            permissionBannerSlot.addView(createBannerCard("#EFF6FF", "#60A5FA",
+                    "⏱ 若希望每幾分鐘準時提醒（不受系統省電延遲），建議開啟「鬧鐘與提醒」權限。",
                     "前往開啟精準定時", "#2563EB",
-                    v -> openExactAlarmSettings());
-            permissionBannerSlot.addView(banner);
+                    v -> openExactAlarmSettings()));
         }
     }
 
@@ -256,7 +348,7 @@ public class ReminderActivity extends Activity {
         card.setPadding(dp(14), dp(12), dp(14), dp(12));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(bgHex));
-        bg.setCornerRadius(dp(12));
+        bg.setCornerRadius(dp(14));
         bg.setStroke(dp(1), Color.parseColor(borderHex));
         card.setBackground(bg);
 
@@ -267,7 +359,7 @@ public class ReminderActivity extends Activity {
         card.addView(tv);
 
         Button btn = createActionButton(btnLabel, btnBgHex, "#FFFFFF");
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         btn.setPadding(dp(14), dp(7), dp(14), dp(7));
         btn.setOnClickListener(onClick);
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
@@ -282,33 +374,43 @@ public class ReminderActivity extends Activity {
         return card;
     }
 
-    private void renderReminderCards() {
+    private void renderReminderCards(List<ReminderManager.ReminderItem> items) {
         cardsContainer.removeAllViews();
-        List<ReminderManager.ReminderItem> items = ReminderManager.loadReminders(this);
 
         if (items.isEmpty()) {
             LinearLayout emptyBox = new LinearLayout(this);
             emptyBox.setOrientation(LinearLayout.VERTICAL);
             emptyBox.setGravity(Gravity.CENTER);
-            emptyBox.setPadding(dp(20), dp(36), dp(20), dp(36));
+            emptyBox.setPadding(dp(24), dp(42), dp(24), dp(42));
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.WHITE);
-            bg.setCornerRadius(dp(14));
+            bg.setCornerRadius(dp(20));
             bg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
             emptyBox.setBackground(bg);
+            emptyBox.setElevation(dp(2));
+
+            ImageView logo = new ImageView(this);
+            try {
+                logo.setImageResource(R.drawable.splash_logo);
+            } catch (Throwable ignored) {
+            }
+            LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(64), dp(64));
+            logoLp.bottomMargin = dp(14);
+            emptyBox.addView(logo, logoLp);
 
             TextView title = new TextView(this);
-            title.setText("還沒有設定任何刷題提醒");
+            title.setText("還沒有建立任何提醒");
             title.setTextColor(Color.parseColor("#0F172A"));
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
             title.setTypeface(Typeface.DEFAULT_BOLD);
             title.setGravity(Gravity.CENTER);
             emptyBox.addView(title);
 
             TextView sub = new TextView(this);
-            sub.setText("點上方「＋ 新增自訂題型提醒」，例如建立「數位邏輯」、「工業配線」或任意科目的定時與未完成重複提醒！");
+            sub.setText("點右下角「＋ 新增自訂提醒」\n自由設定日期、星期、通知標題與訊息模板，未完成會持續再提醒！");
             sub.setTextColor(Color.parseColor("#64748B"));
             sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            sub.setLineSpacing(dp(3), 1.0f);
             sub.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -325,35 +427,49 @@ public class ReminderActivity extends Activity {
     }
 
     private LinearLayout buildReminderCard(final ReminderManager.ReminderItem item) {
+        boolean isPending = item.isPendingNow();
+        boolean isDone = item.isCompleted();
+
+        String accentHex;
+        if (isPending) accentHex = "#F59E0B";
+        else if (isDone) accentHex = "#10B981";
+        else if (item.enabled) accentHex = "#2563EB";
+        else accentHex = "#CBD5E1";
+
+        // Outer horizontal wrapper with colored vertical accent bar
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.WHITE);
+        cardBg.setCornerRadius(dp(18));
+        cardBg.setStroke(dp(1), Color.parseColor(isPending ? "#FCD34D" : "#E2E8F0"));
+        outer.setBackground(cardBg);
+        outer.setElevation(dp(3));
+
+        // Left Accent Bar
+        View accentBar = new View(this);
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(Color.parseColor(accentHex));
+        barBg.setCornerRadius(dp(99));
+        accentBar.setBackground(barBg);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT);
+        barLp.setMargins(dp(10), dp(14), 0, dp(14));
+        outer.addView(accentBar, barLp);
+
+        // Card Body
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setPadding(dp(12), dp(14), dp(16), dp(14));
 
-        boolean isPending = item.isPendingToday();
-        boolean isDone = item.isCompletedToday();
-
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(14));
-        if (isPending) {
-            bg.setStroke(dp(2), Color.parseColor("#F59E0B"));
-        } else if (isDone) {
-            bg.setStroke(dp(1), Color.parseColor("#86EFAC"));
-        } else {
-            bg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
-        }
-        card.setBackground(bg);
-        card.setElevation(dp(2));
-
-        // Row 1: Title + Enable Switch
+        // Row 1: Pure user title + Enable Switch
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView titleTv = new TextView(this);
-        titleTv.setText("⚡ " + item.title);
+        titleTv.setText(ReminderManager.formatNotificationTitle(item));
         titleTv.setTextColor(item.enabled ? Color.parseColor("#0F172A") : Color.parseColor("#94A3B8"));
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         topRow.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
@@ -369,113 +485,105 @@ public class ReminderActivity extends Activity {
         topRow.addView(toggle);
         card.addView(topRow);
 
-        // Row 2: Status pill
-        TextView badge = new TextView(this);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        badge.setTypeface(Typeface.DEFAULT_BOLD);
-        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setCornerRadius(dp(999));
+        // Row 2: Schedule & Status Pills
+        HorizontalScrollView pillsScroll = new HorizontalScrollView(this);
+        pillsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout pillsRow = new LinearLayout(this);
+        pillsRow.setOrientation(LinearLayout.HORIZONTAL);
 
         if (isPending) {
-            badge.setText("🔔 第 " + Math.max(1, item.snoozeCount) + " 次提醒中・尚未按完成");
-            badge.setTextColor(Color.parseColor("#B45309"));
-            badgeBg.setColor(Color.parseColor("#FEF3C7"));
+            pillsRow.addView(createStatusPill("🔔 第 " + Math.max(1, item.snoozeCount) + " 次提醒中", "#FEF3C7", "#B45309"));
         } else if (isDone) {
-            badge.setText("✅ 今日已完成（明天 " + item.formatTime() + " 再提醒）");
-            badge.setTextColor(Color.parseColor("#15803D"));
-            badgeBg.setColor(Color.parseColor("#DCFCE7"));
-        } else if (item.enabled) {
-            badge.setText("⏳ 排程中・下次提醒 " + item.formatTime());
-            badge.setTextColor(Color.parseColor("#1D4ED8"));
-            badgeBg.setColor(Color.parseColor("#DBEAFE"));
-        } else {
-            badge.setText("⏸ 已暫停提醒");
-            badge.setTextColor(Color.parseColor("#64748B"));
-            badgeBg.setColor(Color.parseColor("#F1F5F9"));
+            pillsRow.addView(createStatusPill(
+                    item.scheduleMode == ReminderManager.MODE_ONCE ? "✅ 已完成" : "✅ 今日已完成",
+                    "#DCFCE7", "#15803D"));
+        } else if (!item.enabled) {
+            pillsRow.addView(createStatusPill("⏸ 已暫停", "#F1F5F9", "#64748B"));
         }
-        badge.setBackground(badgeBg);
-        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        badgeLp.topMargin = dp(6);
-        card.addView(badge, badgeLp);
 
-        // Row 3: Schedule description
-        String repeatDesc = item.repeatIntervalMinutes > 0
-                ? ("未完成每隔 " + item.repeatIntervalMinutes + " 分鐘再提醒一次")
-                : "僅每日單次提醒（不重複）";
-        TextView scheduleTv = new TextView(this);
-        scheduleTv.setText("每日 " + item.formatTime() + " 開始・" + repeatDesc);
-        scheduleTv.setTextColor(Color.parseColor("#475569"));
-        scheduleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        LinearLayout.LayoutParams schLp = new LinearLayout.LayoutParams(
+        pillsRow.addView(createStatusPill("🕒 " + item.formatScheduleSummary(), "#EFF6FF", "#1D4ED8"));
+        if (item.repeatIntervalMinutes > 0) {
+            pillsRow.addView(createStatusPill("🔁 每 " + item.repeatIntervalMinutes + " 分再提醒", "#F5F3FF", "#6D28D9"));
+        } else {
+            pillsRow.addView(createStatusPill("單次通知", "#F1F5F9", "#475569"));
+        }
+
+        pillsScroll.addView(pillsRow);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        schLp.topMargin = dp(8);
-        schLp.bottomMargin = dp(12);
-        card.addView(scheduleTv, schLp);
+        pLp.topMargin = dp(8);
+        card.addView(pillsScroll, pLp);
 
-        // Row 4: Action buttons
+        // Row 3: Soft Tinted Message Preview Box
+        TextView msgPreview = new TextView(this);
+        msgPreview.setText(ReminderManager.formatNotificationBody(item));
+        msgPreview.setTextColor(Color.parseColor("#334155"));
+        msgPreview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        msgPreview.setLineSpacing(dp(2), 1.0f);
+        msgPreview.setPadding(dp(12), dp(9), dp(12), dp(9));
+        GradientDrawable msgBg = new GradientDrawable();
+        msgBg.setColor(Color.parseColor("#F8FAFC"));
+        msgBg.setCornerRadius(dp(10));
+        msgBg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
+        msgPreview.setBackground(msgBg);
+        LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        msgLp.topMargin = dp(10);
+        msgLp.bottomMargin = dp(12);
+        card.addView(msgPreview, msgLp);
+
+        // Row 4: Sleek Action Buttons
         LinearLayout actionsRow = new LinearLayout(this);
         actionsRow.setOrientation(LinearLayout.HORIZONTAL);
         actionsRow.setGravity(Gravity.CENTER_VERTICAL);
 
         if (item.enabled && !isDone) {
-            Button doneBtn = createActionButton("✓ 已完成", "#16A34A", "#FFFFFF");
+            Button doneBtn = createGradientButton("✓ 已完成", "#16A34A", "#15803D", "#FFFFFF", dp(999));
+            doneBtn.setPadding(dp(14), dp(7), dp(14), dp(7));
+            doneBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             doneBtn.setOnClickListener(v -> {
                 ReminderManager.markCompletedToday(this, item.id);
-                Toast.makeText(this, "✅ 已完成「" + item.title + "」，今日停止重複提醒！", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "✅ 已完成「" + item.title + "」！", Toast.LENGTH_SHORT).show();
                 refreshUi();
             });
-            LinearLayout.LayoutParams doneLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            doneLp.rightMargin = dp(8);
-            actionsRow.addView(doneBtn, doneLp);
+            addWithRightMargin(actionsRow, doneBtn, dp(8));
         } else if (isDone) {
-            Button resetBtn = createActionButton("重設今日", "#E2E8F0", "#334155");
+            String resetLabel = item.scheduleMode == ReminderManager.MODE_ONCE ? "重新啟用" : "重設今日";
+            Button resetBtn = createPillButton(resetLabel, "#F1F5F9", "#334155", "#CBD5E1");
             resetBtn.setOnClickListener(v -> {
-                ReminderManager.resetTodayCompletion(this, item.id);
-                Toast.makeText(this, "已重設「" + item.title + "」今日完成狀態", Toast.LENGTH_SHORT).show();
+                ReminderManager.resetCompletion(this, item.id);
+                Toast.makeText(this, "已重設「" + item.title + "」狀態", Toast.LENGTH_SHORT).show();
                 refreshUi();
             });
-            LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            resetLp.rightMargin = dp(8);
-            actionsRow.addView(resetBtn, resetLp);
+            addWithRightMargin(actionsRow, resetBtn, dp(8));
         }
 
-        Button editBtn = createActionButton("編輯", "#EFF6FF", "#1D4ED8");
-        editBtn.setOnClickListener(v -> showEditReminderDialog(item));
-        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        editLp.rightMargin = dp(8);
-        actionsRow.addView(editBtn, editLp);
+        Button editBtn = createPillButton("編輯", "#EFF6FF", "#1D4ED8", "#BFDBFE");
+        editBtn.setOnClickListener(v -> showEditReminderSheet(item));
+        addWithRightMargin(actionsRow, editBtn, dp(8));
 
-        Button testBtn = createActionButton("測試", "#F1F5F9", "#334155");
+        Button testBtn = createPillButton("測試", "#F8FAFC", "#334155", "#CBD5E1");
         testBtn.setOnClickListener(v -> {
             if (!hasNotificationPermission()) {
                 requestNotificationPermissionIfNeeded(true);
                 Toast.makeText(this, "請先允許通知權限再測試提醒", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (!item.enabled) {
-                ReminderManager.setEnabled(this, item.id, true);
-            }
-            if (item.isCompletedToday()) {
-                ReminderManager.resetTodayCompletion(this, item.id);
+            if (!item.enabled || item.isCompleted()) {
+                item.enabled = true;
+                item.completedDate = "";
+                ReminderManager.addOrUpdateReminder(this, item);
             }
             ReminderManager.triggerTestReminderNow(this, item.id);
-            Toast.makeText(this, "已發送測試通知！未按「已完成」前會持續再提醒", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "已發送測試通知！", Toast.LENGTH_SHORT).show();
             refreshUi();
         });
-        LinearLayout.LayoutParams testLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        testLp.rightMargin = dp(8);
-        actionsRow.addView(testBtn, testLp);
+        addWithRightMargin(actionsRow, testBtn, dp(8));
 
-        Button delBtn = createActionButton("刪除", "#FEE2E2", "#DC2626");
+        Button delBtn = createPillButton("刪除", "#FEF2F2", "#DC2626", "#FECACA");
         delBtn.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("刪除提醒")
-                .setMessage("確定要刪除「" + item.title + "」這個提醒嗎？")
+                .setMessage("確定要刪除「" + item.title + "」嗎？")
                 .setPositiveButton("刪除", (d, w) -> {
                     ReminderManager.deleteReminder(this, item.id);
                     refreshUi();
@@ -489,118 +597,433 @@ public class ReminderActivity extends Activity {
         actionsScroll.addView(actionsRow);
         card.addView(actionsScroll);
 
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+        outer.addView(card, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams outerLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.bottomMargin = dp(12);
-        card.setLayoutParams(cardLp);
-        return card;
+        outerLp.bottomMargin = dp(12);
+        outer.setLayoutParams(outerLp);
+        return outer;
     }
 
-    private void showEditReminderDialog(final ReminderManager.ReminderItem existing) {
-        final boolean isNew = (existing == null);
-        final int[] pickedHour = {isNew ? 20 : existing.hour};
-        final int[] pickedMinute = {isNew ? 30 : existing.minute};
+    private TextView createStatusPill(String text, String bgHex, String textHex) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor(textHex));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(9), dp(4), dp(9), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(bgHex));
+        bg.setCornerRadius(dp(999));
+        tv.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(6);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
 
+    /**
+     * Sleek rounded bottom-sheet editor replacing stock boxy AlertDialog.
+     */
+    private void showEditReminderSheet(final ReminderManager.ReminderItem existing) {
+        final boolean isNew = (existing == null);
+        final ReminderManager.ReminderItem draft = isNew ? new ReminderManager.ReminderItem() : existing;
+
+        final int[] modeState = {draft.scheduleMode};
+        final int[] yearState = {draft.year};
+        final int[] monthState = {draft.month};
+        final int[] dayState = {draft.dayOfMonth};
+        final int[] hourState = {draft.hour};
+        final int[] minuteState = {draft.minute};
+        final int[] weekdaysState = {draft.weekdaysMask == 0 ? ReminderManager.WORKDAYS_MASK : draft.weekdaysMask};
+        final String[] templateState = {draft.templateId != null ? draft.templateId : "custom"};
+
+        final Dialog sheet = new Dialog(this, android.R.style.Theme_Material_Light_Dialog);
+        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout sheetRoot = new LinearLayout(this);
+        sheetRoot.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setColor(Color.WHITE);
+        float topR = dp(24);
+        sheetBg.setCornerRadii(new float[]{topR, topR, topR, topR, 0, 0, 0, 0});
+        sheetRoot.setBackground(sheetBg);
+
+        // Drag Handle Pill
+        View handle = new View(this);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setColor(Color.parseColor("#CBD5E1"));
+        handleBg.setCornerRadius(dp(99));
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.topMargin = dp(10);
+        hLp.bottomMargin = dp(8);
+        sheetRoot.addView(handle, hLp);
+
+        // Sheet Title Header
+        LinearLayout sheetHeader = new LinearLayout(this);
+        sheetHeader.setOrientation(LinearLayout.HORIZONTAL);
+        sheetHeader.setGravity(Gravity.CENTER_VERTICAL);
+        sheetHeader.setPadding(dp(20), dp(4), dp(14), dp(12));
+
+        TextView sheetTitle = new TextView(this);
+        sheetTitle.setText(isNew ? "新增自訂提醒" : "編輯提醒");
+        sheetTitle.setTextColor(Color.parseColor("#0F172A"));
+        sheetTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        sheetTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        sheetHeader.addView(sheetTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button closeX = createPillButton("✕", "#F1F5F9", "#475569", "#E2E8F0");
+        closeX.setPadding(dp(11), dp(5), dp(11), dp(5));
+        closeX.setOnClickListener(v -> sheet.dismiss());
+        sheetHeader.addView(closeX);
+        sheetRoot.addView(sheetHeader);
+
+        // Divider
+        View div = new View(this);
+        div.setBackgroundColor(Color.parseColor("#F1F5F9"));
+        sheetRoot.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        // Scrollable Form
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(20), dp(16), dp(20), dp(12));
+        form.setPadding(dp(20), dp(14), dp(20), dp(16));
 
-        // 1. Custom Title Input
-        TextView lblTitle = new TextView(this);
-        lblTitle.setText("題型 / 自訂提醒標題");
-        lblTitle.setTextColor(Color.parseColor("#0F172A"));
-        lblTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        lblTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        form.addView(lblTitle);
+        // ===== 1. Custom Notification Title =====
+        form.addView(createSectionLabel("通知標題（完全自訂，不強制加前綴）"));
 
-        final EditText titleInput = new EditText(this);
-        titleInput.setHint("例如：數位邏輯、工業配線、背單字...");
-        titleInput.setSingleLine(true);
+        final EditText titleInput = createRoundedInput("輸入任意標題，例如：數位邏輯、寫報告、開會...", false);
         if (!isNew) {
-            titleInput.setText(existing.title);
-            titleInput.setSelection(existing.title.length());
+            titleInput.setText(draft.title);
+            titleInput.setSelection(draft.title.length());
         }
-        form.addView(titleInput);
+        LinearLayout.LayoutParams tiLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tiLp.topMargin = dp(6);
+        form.addView(titleInput, tiLp);
 
-        // Quick preset title chips
         HorizontalScrollView presetsScroll = new HorizontalScrollView(this);
         presetsScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout presetsRow = new LinearLayout(this);
         presetsRow.setOrientation(LinearLayout.HORIZONTAL);
         for (final String preset : QUICK_TITLE_PRESETS) {
-            Button chip = createPillButton(preset, "#EFF6FF", "#1D4ED8", "#BFDBFE");
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+            Button chip = createPillButton(preset, "#EFF6FF", "#1D4ED8", "#DBEAFE");
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            chip.setPadding(dp(11), dp(5), dp(11), dp(5));
             chip.setOnClickListener(v -> {
                 titleInput.setText(preset);
                 titleInput.setSelection(preset.length());
             });
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            chipLp.rightMargin = dp(6);
-            presetsRow.addView(chip, chipLp);
+            addWithRightMargin(presetsRow, chip, dp(6));
         }
         presetsScroll.addView(presetsRow);
         LinearLayout.LayoutParams preLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        preLp.topMargin = dp(4);
-        preLp.bottomMargin = dp(16);
+        preLp.topMargin = dp(8);
+        preLp.bottomMargin = dp(18);
         form.addView(presetsScroll, preLp);
 
-        // 2. Daily Time Picker
-        TextView lblTime = new TextView(this);
-        lblTime.setText("每日首次提醒時間");
-        lblTime.setTextColor(Color.parseColor("#0F172A"));
-        lblTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        lblTime.setTypeface(Typeface.DEFAULT_BOLD);
-        form.addView(lblTime);
+        // ===== 2. Schedule Mode Segmented Pill =====
+        form.addView(createSectionLabel("提醒時間（可單次指定日期、自訂星期或每天）"));
 
+        LinearLayout segWrap = new LinearLayout(this);
+        segWrap.setOrientation(LinearLayout.HORIZONTAL);
+        segWrap.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable segWrapBg = new GradientDrawable();
+        segWrapBg.setColor(Color.parseColor("#F1F5F9"));
+        segWrapBg.setCornerRadius(dp(12));
+        segWrap.setBackground(segWrapBg);
+
+        final Button modeOnceBtn = createActionButton("單次日期", "#FFFFFF", "#2563EB");
+        final Button modeWeeklyBtn = createActionButton("自訂星期", "#00000000", "#64748B");
+        final Button modeDailyBtn = createActionButton("每天", "#00000000", "#64748B");
+
+        LinearLayout.LayoutParams segItemLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        segWrap.addView(modeOnceBtn, segItemLp);
+        segWrap.addView(modeWeeklyBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+        segWrap.addView(modeDailyBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+
+        LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        segLp.topMargin = dp(8);
+        segLp.bottomMargin = dp(12);
+        form.addView(segWrap, segLp);
+
+        // Soft Schedule Card Container
+        LinearLayout scheduleCard = new LinearLayout(this);
+        scheduleCard.setOrientation(LinearLayout.VERTICAL);
+        scheduleCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable schCardBg = new GradientDrawable();
+        schCardBg.setColor(Color.parseColor("#F8FAFC"));
+        schCardBg.setCornerRadius(dp(14));
+        schCardBg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
+        scheduleCard.setBackground(schCardBg);
+
+        // --- 2a. One-time Date Section ---
+        final LinearLayout onceDateSection = new LinearLayout(this);
+        onceDateSection.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout dateRow = new LinearLayout(this);
+        dateRow.setOrientation(LinearLayout.HORIZONTAL);
+        dateRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final TextView dateDisplay = new TextView(this);
+        dateDisplay.setText("📅 " + String.format(Locale.US, "%04d/%02d/%02d", yearState[0], monthState[0], dayState[0]));
+        dateDisplay.setTextColor(Color.parseColor("#0F172A"));
+        dateDisplay.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        dateDisplay.setTypeface(Typeface.DEFAULT_BOLD);
+        dateRow.addView(dateDisplay, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button pickDateBtn = createPillButton("選擇日期", "#FFFFFF", "#1D4ED8", "#BFDBFE");
+        pickDateBtn.setOnClickListener(v -> new DatePickerDialog(
+                this,
+                (view, y, mZero, d) -> {
+                    yearState[0] = y;
+                    monthState[0] = mZero + 1;
+                    dayState[0] = d;
+                    dateDisplay.setText("📅 " + String.format(Locale.US, "%04d/%02d/%02d", y, mZero + 1, d));
+                },
+                yearState[0],
+                Math.max(0, monthState[0] - 1),
+                dayState[0]
+        ).show());
+        dateRow.addView(pickDateBtn);
+        onceDateSection.addView(dateRow);
+
+        LinearLayout quickDateRow = new LinearLayout(this);
+        quickDateRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] dayChipLabels = {"今天", "明天", "後天"};
+        for (int offset = 0; offset < dayChipLabels.length; offset++) {
+            final int addDays = offset;
+            Button c = createPillButton(dayChipLabels[offset], "#FFFFFF", "#334155", "#E2E8F0");
+            c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            c.setPadding(dp(11), dp(4), dp(11), dp(4));
+            c.setOnClickListener(v -> {
+                Calendar cal = Calendar.getInstance();
+                cal.add(Calendar.DAY_OF_YEAR, addDays);
+                yearState[0] = cal.get(Calendar.YEAR);
+                monthState[0] = cal.get(Calendar.MONTH) + 1;
+                dayState[0] = cal.get(Calendar.DAY_OF_MONTH);
+                dateDisplay.setText("📅 " + String.format(Locale.US, "%04d/%02d/%02d",
+                        yearState[0], monthState[0], dayState[0]));
+            });
+            addWithRightMargin(quickDateRow, c, dp(6));
+        }
+        LinearLayout.LayoutParams qdLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qdLp.topMargin = dp(8);
+        qdLp.bottomMargin = dp(10);
+        onceDateSection.addView(quickDateRow, qdLp);
+        scheduleCard.addView(onceDateSection);
+
+        // --- 2b. Weekly Weekday Selector ---
+        final LinearLayout weeklySection = new LinearLayout(this);
+        weeklySection.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout daysRow = new LinearLayout(this);
+        daysRow.setOrientation(LinearLayout.HORIZONTAL);
+        daysRow.setGravity(Gravity.CENTER);
+        final Button[] dayButtons = new Button[7];
+
+        final Runnable syncWeekdayButtons = () -> {
+            for (int i = 0; i < 7; i++) {
+                boolean selected = (weekdaysState[0] & (1 << WEEKDAY_BITS_ORDER[i])) != 0;
+                styleCircleWeekday(dayButtons[i], selected);
+            }
+        };
+
+        for (int i = 0; i < 7; i++) {
+            final int bit = WEEKDAY_BITS_ORDER[i];
+            Button dayBtn = createActionButton(WEEKDAY_NAMES_ORDER[i], "#FFFFFF", "#334155");
+            dayBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            dayBtn.setPadding(0, 0, 0, 0);
+            dayBtn.setOnClickListener(v -> {
+                weekdaysState[0] ^= (1 << bit);
+                syncWeekdayButtons.run();
+            });
+            dayButtons[i] = dayBtn;
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            if (i < 6) dlp.rightMargin = dp(5);
+            daysRow.addView(dayBtn, dlp);
+        }
+        weeklySection.addView(daysRow);
+
+        LinearLayout quickWeekRow = new LinearLayout(this);
+        quickWeekRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button workdaysChip = createPillButton("週一至週五", "#FFFFFF", "#334155", "#E2E8F0");
+        workdaysChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        workdaysChip.setPadding(dp(11), dp(4), dp(11), dp(4));
+        workdaysChip.setOnClickListener(v -> {
+            weekdaysState[0] = ReminderManager.WORKDAYS_MASK;
+            syncWeekdayButtons.run();
+        });
+        addWithRightMargin(quickWeekRow, workdaysChip, dp(6));
+
+        Button weekendChip = createPillButton("週末六日", "#FFFFFF", "#334155", "#E2E8F0");
+        weekendChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        weekendChip.setPadding(dp(11), dp(4), dp(11), dp(4));
+        weekendChip.setOnClickListener(v -> {
+            weekdaysState[0] = 0b1000001;
+            syncWeekdayButtons.run();
+        });
+        quickWeekRow.addView(weekendChip);
+
+        LinearLayout.LayoutParams qwLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qwLp.topMargin = dp(8);
+        qwLp.bottomMargin = dp(10);
+        weeklySection.addView(quickWeekRow, qwLp);
+        syncWeekdayButtons.run();
+        scheduleCard.addView(weeklySection);
+
+        // --- 2c. Shared Time Row ---
         LinearLayout timeRow = new LinearLayout(this);
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
         timeRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams timeRowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        timeRowLp.topMargin = dp(6);
-        timeRowLp.bottomMargin = dp(16);
 
         final TextView timeDisplay = new TextView(this);
-        timeDisplay.setText(String.format(Locale.US, "%02d:%02d", pickedHour[0], pickedMinute[0]));
+        timeDisplay.setText("⏰ " + String.format(Locale.US, "%02d:%02d", hourState[0], minuteState[0]));
         timeDisplay.setTextColor(Color.parseColor("#2563EB"));
-        timeDisplay.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+        timeDisplay.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         timeDisplay.setTypeface(Typeface.DEFAULT_BOLD);
-        timeRow.addView(timeDisplay, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        timeRow.addView(timeDisplay, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button pickTimeBtn = createActionButton("選擇時間", "#EFF6FF", "#1D4ED8");
+        Button pickTimeBtn = createPillButton("選擇時間", "#FFFFFF", "#1D4ED8", "#BFDBFE");
         pickTimeBtn.setOnClickListener(v -> new TimePickerDialog(
                 this,
-                (view, hourOfDay, minute) -> {
-                    pickedHour[0] = hourOfDay;
-                    pickedMinute[0] = minute;
-                    timeDisplay.setText(String.format(Locale.US, "%02d:%02d", hourOfDay, minute));
+                (view, h, m) -> {
+                    hourState[0] = h;
+                    minuteState[0] = m;
+                    timeDisplay.setText("⏰ " + String.format(Locale.US, "%02d:%02d", h, m));
                 },
-                pickedHour[0],
-                pickedMinute[0],
+                hourState[0],
+                minuteState[0],
                 true
         ).show());
         timeRow.addView(pickTimeBtn);
-        form.addView(timeRow, timeRowLp);
+        scheduleCard.addView(timeRow);
 
-        // 3. Repeat Interval if not marked complete
-        TextView lblInterval = new TextView(this);
-        lblInterval.setText("未按「完成」時，每隔幾分鐘再提醒（填 0 = 不重複）");
-        lblInterval.setTextColor(Color.parseColor("#0F172A"));
-        lblInterval.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        lblInterval.setTypeface(Typeface.DEFAULT_BOLD);
-        form.addView(lblInterval);
+        // Quick relative time chips for one-time mode
+        final HorizontalScrollView quickRelScroll = new HorizontalScrollView(this);
+        quickRelScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout quickRelRow = new LinearLayout(this);
+        quickRelRow.setOrientation(LinearLayout.HORIZONTAL);
+        int[] relMins = {5, 15, 30, 60};
+        String[] relLabels = {"+5 分鐘", "+15 分鐘", "+30 分鐘", "+1 小時"};
+        for (int i = 0; i < relMins.length; i++) {
+            final int addMin = relMins[i];
+            Button rc = createPillButton(relLabels[i], "#EFF6FF", "#1D4ED8", "#BFDBFE");
+            rc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            rc.setPadding(dp(11), dp(4), dp(11), dp(4));
+            rc.setOnClickListener(v -> {
+                Calendar cal = Calendar.getInstance();
+                cal.add(Calendar.MINUTE, addMin);
+                yearState[0] = cal.get(Calendar.YEAR);
+                monthState[0] = cal.get(Calendar.MONTH) + 1;
+                dayState[0] = cal.get(Calendar.DAY_OF_MONTH);
+                hourState[0] = cal.get(Calendar.HOUR_OF_DAY);
+                minuteState[0] = cal.get(Calendar.MINUTE);
+                dateDisplay.setText("📅 " + String.format(Locale.US, "%04d/%02d/%02d",
+                        yearState[0], monthState[0], dayState[0]));
+                timeDisplay.setText("⏰ " + String.format(Locale.US, "%02d:%02d",
+                        hourState[0], minuteState[0]));
+            });
+            addWithRightMargin(quickRelRow, rc, dp(6));
+        }
+        quickRelScroll.addView(quickRelRow);
+        LinearLayout.LayoutParams qrelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qrelLp.topMargin = dp(8);
+        scheduleCard.addView(quickRelScroll, qrelLp);
 
-        final EditText intervalInput = new EditText(this);
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scLp.bottomMargin = dp(18);
+        form.addView(scheduleCard, scLp);
+
+        final Runnable syncModeUi = () -> {
+            styleSegmentedTab(modeOnceBtn, modeState[0] == ReminderManager.MODE_ONCE);
+            styleSegmentedTab(modeWeeklyBtn, modeState[0] == ReminderManager.MODE_WEEKLY);
+            styleSegmentedTab(modeDailyBtn, modeState[0] == ReminderManager.MODE_DAILY);
+            onceDateSection.setVisibility(modeState[0] == ReminderManager.MODE_ONCE ? View.VISIBLE : View.GONE);
+            quickRelScroll.setVisibility(modeState[0] == ReminderManager.MODE_ONCE ? View.VISIBLE : View.GONE);
+            weeklySection.setVisibility(modeState[0] == ReminderManager.MODE_WEEKLY ? View.VISIBLE : View.GONE);
+        };
+        modeOnceBtn.setOnClickListener(v -> {
+            modeState[0] = ReminderManager.MODE_ONCE;
+            syncModeUi.run();
+        });
+        modeWeeklyBtn.setOnClickListener(v -> {
+            modeState[0] = ReminderManager.MODE_WEEKLY;
+            syncModeUi.run();
+        });
+        modeDailyBtn.setOnClickListener(v -> {
+            modeState[0] = ReminderManager.MODE_DAILY;
+            syncModeUi.run();
+        });
+        syncModeUi.run();
+
+        // ===== 3. Notification Template / Custom Text =====
+        form.addView(createSectionLabel("通知文字（選擇模板或完全自訂）"));
+
+        HorizontalScrollView tplScroll = new HorizontalScrollView(this);
+        tplScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout tplRow = new LinearLayout(this);
+        tplRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        final EditText messageInput = createRoundedInput(
+                "輸入自訂通知文字（可用 {title}、{interval}、{count}）", true);
+        messageInput.setText(draft.customMessage != null ? draft.customMessage : "");
+
+        for (final String[] tpl : ReminderManager.MESSAGE_TEMPLATES) {
+            Button tBtn = createPillButton(tpl[1], "#EFF6FF", "#1D4ED8", "#DBEAFE");
+            tBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            tBtn.setPadding(dp(11), dp(5), dp(11), dp(5));
+            tBtn.setOnClickListener(v -> {
+                templateState[0] = tpl[0];
+                messageInput.setText(tpl[2]);
+                messageInput.setSelection(tpl[2].length());
+            });
+            addWithRightMargin(tplRow, tBtn, dp(6));
+        }
+
+        Button clearTplBtn = createPillButton("✏️ 清空自訂", "#F1F5F9", "#334155", "#E2E8F0");
+        clearTplBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        clearTplBtn.setPadding(dp(11), dp(5), dp(11), dp(5));
+        clearTplBtn.setOnClickListener(v -> {
+            templateState[0] = "custom";
+            messageInput.setText("");
+            messageInput.requestFocus();
+        });
+        tplRow.addView(clearTplBtn);
+
+        tplScroll.addView(tplRow);
+        LinearLayout.LayoutParams tplLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tplLp.topMargin = dp(8);
+        tplLp.bottomMargin = dp(8);
+        form.addView(tplScroll, tplLp);
+
+        LinearLayout.LayoutParams miLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        miLp.bottomMargin = dp(18);
+        form.addView(messageInput, miLp);
+
+        // ===== 4. Repeat Interval Until Completed =====
+        form.addView(createSectionLabel("未按「✓ 已完成」時，每隔幾分鐘再提醒（0 = 不重複）"));
+
+        final EditText intervalInput = createRoundedInput("分鐘數（0～720，0 代表只提醒一次）", false);
         intervalInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        intervalInput.setHint("分鐘數（例如 10、15、30，填 0 不重複）");
-        int initialInterval = isNew ? 15 : existing.repeatIntervalMinutes;
-        intervalInput.setText(String.valueOf(initialInterval));
+        intervalInput.setText(String.valueOf(draft.repeatIntervalMinutes));
         intervalInput.setSelection(intervalInput.getText().length());
-        form.addView(intervalInput);
+        LinearLayout.LayoutParams iiLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        iiLp.topMargin = dp(6);
+        form.addView(intervalInput, iiLp);
 
         HorizontalScrollView intervalScroll = new HorizontalScrollView(this);
         intervalScroll.setHorizontalScrollBarEnabled(false);
@@ -608,82 +1031,289 @@ public class ReminderActivity extends Activity {
         intervalRow.setOrientation(LinearLayout.HORIZONTAL);
         for (final int mins : QUICK_INTERVAL_PRESETS) {
             String label = mins == 0 ? "不重複" : (mins + " 分鐘");
-            Button chip = createPillButton(label, "#F1F5F9", "#334155", "#CBD5E1");
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+            Button chip = createPillButton(label, "#F8FAFC", "#334155", "#E2E8F0");
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            chip.setPadding(dp(11), dp(5), dp(11), dp(5));
             chip.setOnClickListener(v -> {
                 intervalInput.setText(String.valueOf(mins));
                 intervalInput.setSelection(intervalInput.getText().length());
             });
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            chipLp.rightMargin = dp(6);
-            intervalRow.addView(chip, chipLp);
+            addWithRightMargin(intervalRow, chip, dp(6));
         }
         intervalScroll.addView(intervalRow);
         LinearLayout.LayoutParams intLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        intLp.topMargin = dp(4);
+        intLp.topMargin = dp(8);
+        intLp.bottomMargin = dp(18);
         form.addView(intervalScroll, intLp);
 
+        // ===== 5. Realistic Dark-Glass Notification Banner Preview =====
+        form.addView(createSectionLabel("實際通知預覽"));
+
+        LinearLayout previewBox = new LinearLayout(this);
+        previewBox.setOrientation(LinearLayout.HORIZONTAL);
+        previewBox.setGravity(Gravity.CENTER_VERTICAL);
+        previewBox.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable prevBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#0F172A"), Color.parseColor("#1E293B")}
+        );
+        prevBg.setCornerRadius(dp(16));
+        prevBg.setStroke(dp(1), Color.parseColor("#334155"));
+        previewBox.setBackground(prevBg);
+
+        ImageView prevIcon = new ImageView(this);
+        try {
+            prevIcon.setImageResource(R.drawable.splash_logo);
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams piLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        piLp.rightMargin = dp(12);
+        previewBox.addView(prevIcon, piLp);
+
+        LinearLayout prevTextCol = new LinearLayout(this);
+        prevTextCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView prevMeta = new TextView(this);
+        prevMeta.setText("HYJ 刷題・剛剛");
+        prevMeta.setTextColor(Color.parseColor("#94A3B8"));
+        prevMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        prevTextCol.addView(prevMeta);
+
+        final TextView prevTitle = new TextView(this);
+        prevTitle.setTextColor(Color.WHITE);
+        prevTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        prevTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ptLp.topMargin = dp(2);
+        prevTextCol.addView(prevTitle, ptLp);
+
+        final TextView prevBody = new TextView(this);
+        prevBody.setTextColor(Color.parseColor("#CBD5E1"));
+        prevBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pbLp.topMargin = dp(2);
+        prevTextCol.addView(prevBody, pbLp);
+
+        TextView prevActions = new TextView(this);
+        prevActions.setText("✓ 已完成     |     管理提醒");
+        prevActions.setTextColor(Color.parseColor("#60A5FA"));
+        prevActions.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        prevActions.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams paLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        paLp.topMargin = dp(8);
+        prevTextCol.addView(prevActions, paLp);
+
+        previewBox.addView(prevTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pvLp.topMargin = dp(8);
+        form.addView(previewBox, pvLp);
+
+        final Runnable updatePreview = () -> {
+            ReminderManager.ReminderItem previewItem = new ReminderManager.ReminderItem();
+            previewItem.title = titleInput.getText().toString().trim();
+            if (previewItem.title.isEmpty()) previewItem.title = "（輸入你的通知標題）";
+            previewItem.customMessage = messageInput.getText().toString();
+            previewItem.snoozeCount = 1;
+            try {
+                String raw = intervalInput.getText().toString().trim();
+                previewItem.repeatIntervalMinutes = raw.isEmpty() ? 0 : Integer.parseInt(raw);
+            } catch (Throwable ignored) {
+                previewItem.repeatIntervalMinutes = 15;
+            }
+            prevTitle.setText(ReminderManager.formatNotificationTitle(previewItem));
+            prevBody.setText(ReminderManager.formatNotificationBody(previewItem));
+        };
+
+        TextWatcher liveWatcher = new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                updatePreview.run();
+            }
+        };
+        titleInput.addTextChangedListener(liveWatcher);
+        messageInput.addTextChangedListener(liveWatcher);
+        intervalInput.addTextChangedListener(liveWatcher);
+        updatePreview.run();
+
         scroll.addView(form);
+        sheetRoot.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(isNew ? "新增自訂題型提醒" : "編輯提醒")
-                .setView(scroll)
-                .setPositiveButton("儲存", null)
-                .setNegativeButton("取消", null)
-                .create();
+        // Sticky Bottom CTA Bar
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setBackgroundColor(Color.WHITE);
+        footer.setPadding(dp(20), dp(12), dp(20), dp(16));
+        footer.setElevation(dp(8));
 
-        dialog.setOnShowListener(d -> {
-            Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            ok.setOnClickListener(v -> {
-                String title = titleInput.getText().toString().trim();
-                if (title.isEmpty()) {
-                    Toast.makeText(this, "請輸入題型或提醒標題", Toast.LENGTH_SHORT).show();
+        Button cancelBtn = createPillButton("取消", "#F1F5F9", "#475569", "#E2E8F0");
+        cancelBtn.setPadding(dp(20), dp(12), dp(20), dp(12));
+        cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        cancelBtn.setOnClickListener(v -> sheet.dismiss());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.rightMargin = dp(10);
+        footer.addView(cancelBtn, cLp);
+
+        Button saveBtn = createGradientButton("儲存提醒", "#2563EB", "#4F46E5", "#FFFFFF", dp(999));
+        saveBtn.setPadding(dp(20), dp(12), dp(20), dp(12));
+        saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        saveBtn.setOnClickListener(v -> {
+            String title = titleInput.getText().toString().trim();
+            if (title.isEmpty()) {
+                Toast.makeText(this, "請輸入通知標題", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (modeState[0] == ReminderManager.MODE_WEEKLY
+                    && (weekdaysState[0] & ReminderManager.ALL_WEEKDAYS_MASK) == 0) {
+                Toast.makeText(this, "請至少選擇一天星期", Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            int intervalMins = 0;
+            String rawInt = intervalInput.getText().toString().trim();
+            if (!rawInt.isEmpty()) {
+                try {
+                    intervalMins = Integer.parseInt(rawInt);
+                } catch (Throwable ignored) {
+                    Toast.makeText(this, "請輸入有效的分鐘數字", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                int intervalMins = 15;
-                String rawInt = intervalInput.getText().toString().trim();
-                if (!rawInt.isEmpty()) {
-                    try {
-                        intervalMins = Integer.parseInt(rawInt);
-                    } catch (Throwable ignored) {
-                        Toast.makeText(this, "請輸入有效的分鐘數字", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                }
-                if (intervalMins < 0 || intervalMins > 720) {
-                    Toast.makeText(this, "間隔請輸入 0～720 分鐘", Toast.LENGTH_SHORT).show();
-                    return;
-                }
+            }
+            if (intervalMins < 0 || intervalMins > 720) {
+                Toast.makeText(this, "間隔請輸入 0～720 分鐘", Toast.LENGTH_SHORT).show();
+                return;
+            }
 
-                ReminderManager.ReminderItem target = isNew ? new ReminderManager.ReminderItem() : existing;
-                target.title = title;
-                target.hour = pickedHour[0];
-                target.minute = pickedMinute[0];
-                target.repeatIntervalMinutes = intervalMins;
-                target.enabled = true;
-                if (!isNew) {
-                    // Reset pending loop cleanly when schedule is edited
-                    target.naggingActive = false;
-                    target.snoozeCount = 0;
-                }
+            ReminderManager.ReminderItem target = isNew ? new ReminderManager.ReminderItem() : existing;
+            target.title = title;
+            target.scheduleMode = modeState[0];
+            target.year = yearState[0];
+            target.month = monthState[0];
+            target.dayOfMonth = dayState[0];
+            target.weekdaysMask = weekdaysState[0];
+            target.hour = hourState[0];
+            target.minute = minuteState[0];
+            target.repeatIntervalMinutes = intervalMins;
+            target.customMessage = messageInput.getText().toString().trim();
+            target.templateId = templateState[0];
+            target.enabled = true;
+            target.completedDate = "";
+            target.naggingActive = false;
+            target.snoozeCount = 0;
 
-                ReminderManager.addOrUpdateReminder(this, target);
-                String msg = intervalMins > 0
-                        ? ("已設定「" + title + "」每日 " + target.formatTime() + "（未完成每 " + intervalMins + " 分再提醒）")
-                        : ("已設定「" + title + "」每日 " + target.formatTime() + " 提醒");
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-                dialog.dismiss();
-                refreshUi();
-            });
+            if (target.scheduleMode == ReminderManager.MODE_ONCE
+                    && target.getOnceTriggerMillis() <= System.currentTimeMillis() + 1000L) {
+                Toast.makeText(this, "指定的日期時間已過，請選擇未來的時間", Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            ReminderManager.addOrUpdateReminder(this, target);
+            Toast.makeText(this, "已儲存「" + target.title + "」：" + target.formatScheduleSummary(), Toast.LENGTH_SHORT).show();
+            sheet.dismiss();
+            refreshUi();
         });
+        footer.addView(saveBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        dialog.show();
+        sheetRoot.addView(footer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        sheet.setContentView(sheetRoot);
+        Window w = sheet.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setGravity(Gravity.BOTTOM);
+            int maxHeight = Math.round(getResources().getDisplayMetrics().heightPixels * 0.88f);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxHeight);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        sheet.show();
     }
 
-    private boolean permissionRequestedInSession = false;
+    private EditText createRoundedInput(String hint, boolean multiline) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setHintTextColor(Color.parseColor("#94A3B8"));
+        et.setTextColor(Color.parseColor("#0F172A"));
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        et.setPadding(dp(14), dp(11), dp(14), dp(11));
+        if (multiline) {
+            et.setMinLines(2);
+            et.setMaxLines(4);
+            et.setGravity(Gravity.TOP | Gravity.START);
+        } else {
+            et.setSingleLine(true);
+        }
+        styleInputBorder(et, false);
+        et.setOnFocusChangeListener((v, hasFocus) -> styleInputBorder(et, hasFocus));
+        return et;
+    }
+
+    private void styleInputBorder(EditText et, boolean focused) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(focused ? Color.WHITE : Color.parseColor("#F8FAFC"));
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(focused ? 2 : 1), Color.parseColor(focused ? "#2563EB" : "#CBD5E1"));
+        et.setBackground(bg);
+    }
+
+    private TextView createSectionLabel(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#334155"));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        return tv;
+    }
+
+    private void styleSegmentedTab(Button btn, boolean selected) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(9));
+        if (selected) {
+            bg.setColor(Color.WHITE);
+            btn.setTextColor(Color.parseColor("#2563EB"));
+            btn.setElevation(dp(2));
+        } else {
+            bg.setColor(Color.TRANSPARENT);
+            btn.setTextColor(Color.parseColor("#64748B"));
+            btn.setElevation(0f);
+        }
+        btn.setBackground(bg);
+    }
+
+    private void styleCircleWeekday(Button btn, boolean selected) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(999));
+        if (selected) {
+            bg.setColor(Color.parseColor("#2563EB"));
+            btn.setTextColor(Color.WHITE);
+        } else {
+            bg.setColor(Color.WHITE);
+            bg.setStroke(dp(1), Color.parseColor("#CBD5E1"));
+            btn.setTextColor(Color.parseColor("#475569"));
+        }
+        btn.setBackground(bg);
+    }
+
+    private void addWithRightMargin(LinearLayout parent, View child, int rightMarginPx) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = rightMarginPx;
+        parent.addView(child, lp);
+    }
 
     private boolean hasNotificationPermission() {
         if (Build.VERSION.SDK_INT >= 33) {
@@ -758,8 +1388,8 @@ public class ReminderActivity extends Activity {
             if (decorView == null) return;
 
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setStatusBarColor(Color.parseColor("#0F172A"));
-            window.setNavigationBarColor(Color.parseColor("#F8FAFC"));
+            window.setStatusBarColor(Color.parseColor("#0B132B"));
+            window.setNavigationBarColor(Color.parseColor("#F1F5F9"));
 
             if (Build.VERSION.SDK_INT >= 30) {
                 Api30Helper.configureSystemBars(window, decorView);
@@ -793,9 +1423,32 @@ public class ReminderActivity extends Activity {
         btn.setPadding(dp(12), dp(7), dp(12), dp(7));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(bgHex));
-        bg.setCornerRadius(dp(9));
+        bg.setCornerRadius(dp(10));
         btn.setBackground(bg);
         btn.setStateListAnimator(null);
+        return btn;
+    }
+
+    private Button createGradientButton(String label, String startHex, String endHex, String textHex, int radiusPx) {
+        Button btn = createActionButton(label, startHex, textHex);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor(startHex), Color.parseColor(endHex)}
+        );
+        bg.setCornerRadius(radiusPx);
+        btn.setBackground(bg);
+        return btn;
+    }
+
+    private Button createFrostedButton(String label) {
+        Button btn = createActionButton(label, "#1E293B", "#FFFFFF");
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#1FFFFFFF"));
+        bg.setCornerRadius(dp(999));
+        bg.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
+        btn.setBackground(bg);
+        btn.setPadding(dp(14), dp(8), dp(14), dp(8));
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         return btn;
     }
 

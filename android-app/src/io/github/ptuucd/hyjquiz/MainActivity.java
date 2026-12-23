@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -186,7 +187,7 @@ public class MainActivity extends Activity {
             if (decorView == null) return;
 
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setStatusBarColor(Color.parseColor("#0F172A"));
+            window.setStatusBarColor(Color.parseColor("#0B132B"));
             window.setNavigationBarColor(Color.parseColor("#F8FAFC"));
 
             if (Build.VERSION.SDK_INT >= 30) {
@@ -205,10 +206,10 @@ public class MainActivity extends Activity {
     private void buildUi(boolean showSplash) {
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(Color.parseColor("#0F172A"));
+        rootLayout.setBackgroundColor(Color.parseColor("#0B132B"));
 
         topInsetSpacer = new View(this);
-        topInsetSpacer.setBackgroundColor(Color.parseColor("#0F172A"));
+        topInsetSpacer.setBackgroundColor(Color.parseColor("#0B132B"));
         rootLayout.addView(topInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
@@ -329,7 +330,7 @@ public class MainActivity extends Activity {
         splashDismissed = true;
         mainHandler.removeCallbacks(splashForceHideRunnable);
         if (topInsetSpacer != null) {
-            topInsetSpacer.setBackgroundColor(Color.parseColor("#0F172A"));
+            topInsetSpacer.setBackgroundColor(Color.parseColor("#0B132B"));
         }
         if (bottomInsetSpacer != null) {
             bottomInsetSpacer.setBackgroundColor(Color.parseColor("#F8FAFC"));
@@ -346,6 +347,7 @@ public class MainActivity extends Activity {
                         ((ViewGroup) target.getParent()).removeView(target);
                     }
                     splashOverlay = null;
+                    WhatsNewDialog.showIfNeeded(MainActivity.this, MainActivity.this::openReminderManager);
                 })
                 .start();
     }
@@ -360,14 +362,16 @@ public class MainActivity extends Activity {
         circle.setText("⏰");
         circle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
         circle.setGravity(Gravity.CENTER);
-        circle.setElevation(dp(6));
-        GradientDrawable bg = new GradientDrawable();
+        circle.setElevation(dp(8));
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#1E3A8A"), Color.parseColor("#0B132B")}
+        );
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(Color.parseColor("#E60F172A")); // Semi-opaque navy
-        bg.setStroke(dp(2), Color.parseColor("#FACC15")); // EE lightning gold accent
+        bg.setStroke(dp(2), Color.parseColor("#FACC15"));
         circle.setBackground(bg);
 
-        FrameLayout.LayoutParams circleLp = new FrameLayout.LayoutParams(dp(44), dp(44));
+        FrameLayout.LayoutParams circleLp = new FrameLayout.LayoutParams(dp(46), dp(46));
         circleLp.gravity = Gravity.BOTTOM | Gravity.START;
         container.addView(circle, circleLp);
 
@@ -376,7 +380,7 @@ public class MainActivity extends Activity {
         reminderBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         reminderBadgeText.setTypeface(Typeface.DEFAULT_BOLD);
         reminderBadgeText.setGravity(Gravity.CENTER);
-        reminderBadgeText.setElevation(dp(8));
+        reminderBadgeText.setElevation(dp(10));
         reminderBadgeText.setPadding(dp(4), 0, dp(4), 0);
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setCornerRadius(dp(999));
@@ -390,9 +394,16 @@ public class MainActivity extends Activity {
         badgeLp.gravity = Gravity.TOP | Gravity.END;
         container.addView(reminderBadgeText, badgeLp);
 
-        // Support smooth dragging so the user can reposition the button anywhere along screen edges
+        // Tap = open Reminder screen, Long-press = quick tools sheet, Drag = reposition to screen edge
         final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-        final float[] touchState = new float[5]; // downRawX, downRawY, startX, startY, movedFlag
+        final float[] touchState = new float[6]; // downRawX, downRawY, startX, startY, movedFlag, longPressedFlag
+        final Runnable longPressRunnable = () -> {
+            if (touchState[4] < 0.5f) {
+                touchState[5] = 1f;
+                container.animate().scaleX(1f).scaleY(1f).setDuration(100).start();
+                showQuickToolsSheet();
+            }
+        };
 
         container.setOnTouchListener((v, event) -> {
             switch (event.getActionMasked()) {
@@ -402,7 +413,9 @@ public class MainActivity extends Activity {
                     touchState[2] = v.getX();
                     touchState[3] = v.getY();
                     touchState[4] = 0f;
+                    touchState[5] = 0f;
                     v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start();
+                    mainHandler.postDelayed(longPressRunnable, 480L);
                     return true;
 
                 case MotionEvent.ACTION_MOVE: {
@@ -410,8 +423,9 @@ public class MainActivity extends Activity {
                     float dy = event.getRawY() - touchState[1];
                     if (Math.hypot(dx, dy) > touchSlop) {
                         touchState[4] = 1f;
+                        mainHandler.removeCallbacks(longPressRunnable);
                     }
-                    if (touchState[4] > 0.5f && contentFrame != null) {
+                    if (touchState[4] > 0.5f && touchState[5] < 0.5f && contentFrame != null) {
                         float maxX = Math.max(0f, contentFrame.getWidth() - v.getWidth());
                         float maxY = Math.max(0f, contentFrame.getHeight() - v.getHeight());
                         float newX = Math.max(0f, Math.min(maxX, touchState[2] + dx));
@@ -424,11 +438,14 @@ public class MainActivity extends Activity {
 
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    mainHandler.removeCallbacks(longPressRunnable);
                     v.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+                    if (touchState[5] > 0.5f) {
+                        return true;
+                    }
                     if (touchState[4] < 0.5f && event.getActionMasked() == MotionEvent.ACTION_UP) {
                         openReminderManager();
                     } else if (contentFrame != null) {
-                        // Snap horizontally to nearest screen edge
                         float centerX = v.getX() + v.getWidth() / 2f;
                         float targetX = centerX < (contentFrame.getWidth() / 2f)
                                 ? dp(10)
@@ -445,6 +462,114 @@ public class MainActivity extends Activity {
         });
 
         return container;
+    }
+
+    private void showQuickToolsSheet() {
+        try {
+            Dialog sheet = new Dialog(this, android.R.style.Theme_Material_Light_Dialog);
+            sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(dp(20), dp(12), dp(20), dp(20));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.WHITE);
+            float r = dp(24);
+            bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+            root.setBackground(bg);
+
+            View handle = new View(this);
+            GradientDrawable hBg = new GradientDrawable();
+            hBg.setColor(Color.parseColor("#CBD5E1"));
+            hBg.setCornerRadius(dp(99));
+            handle.setBackground(hBg);
+            LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
+            hLp.gravity = Gravity.CENTER_HORIZONTAL;
+            hLp.bottomMargin = dp(14);
+            root.addView(handle, hLp);
+
+            TextView title = new TextView(this);
+            title.setText("⚡ HYJ 快捷工具");
+            title.setTextColor(Color.parseColor("#0F172A"));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tLp.bottomMargin = dp(12);
+            root.addView(title, tLp);
+
+            addQuickToolItem(root, "⏰ 自訂提醒與通知設定", "管理單次、每週與未完成重複提醒", v -> {
+                sheet.dismiss();
+                openReminderManager();
+            });
+            addQuickToolItem(root, "🏠 回到 HYJ 刷題首頁", "快速返回主入口網站", v -> {
+                sheet.dismiss();
+                if (webView != null) {
+                    hideErrorOverlay();
+                    applyNetworkCacheMode(false);
+                    webView.loadUrl(HOME_URL);
+                }
+            });
+            addQuickToolItem(root, "🔄 重新整理目前頁面", "載入最新題庫與公告內容", v -> {
+                sheet.dismiss();
+                if (webView != null) {
+                    hideErrorOverlay();
+                    applyNetworkCacheMode(true);
+                    webView.reload();
+                }
+            });
+            addQuickToolItem(root, "⬆️ 檢查 App 更新", "目前版本 v" + UpdateChecker.getCurrentVersionName(this), v -> {
+                sheet.dismiss();
+                UpdateChecker.checkForUpdate(this, true);
+            });
+            addQuickToolItem(root, "✨ 更新內容與 App 專屬特色", "查看 v" + UpdateChecker.getCurrentVersionName(this) + " 新功能介紹", v -> {
+                sheet.dismiss();
+                WhatsNewDialog.showManual(this, this::openReminderManager);
+            });
+
+            sheet.setContentView(root);
+            Window w = sheet.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                w.setGravity(Gravity.BOTTOM);
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            sheet.show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void addQuickToolItem(LinearLayout parent, String titleText, String subText, View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#F8FAFC"));
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
+        row.setBackground(bg);
+        row.setOnClickListener(click);
+
+        TextView tv1 = new TextView(this);
+        tv1.setText(titleText);
+        tv1.setTextColor(Color.parseColor("#0F172A"));
+        tv1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        tv1.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(tv1);
+
+        TextView tv2 = new TextView(this);
+        tv2.setText(subText);
+        tv2.setTextColor(Color.parseColor("#64748B"));
+        tv2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(2);
+        row.addView(tv2, sLp);
+
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rLp.bottomMargin = dp(8);
+        parent.addView(row, rLp);
     }
 
     private void openReminderManager() {
@@ -683,7 +808,9 @@ public class MainActivity extends Activity {
 
         if (!isPopup) {
             try {
-                target.addJavascriptInterface(new RefreshScrollBridge(), "HYJRefreshBridge");
+                RefreshScrollBridge bridge = new RefreshScrollBridge();
+                target.addJavascriptInterface(bridge, "HYJRefreshBridge");
+                target.addJavascriptInterface(bridge, "HYJAppBridge");
             } catch (Throwable ignored) {
             }
         }
@@ -694,6 +821,16 @@ public class MainActivity extends Activity {
         public void setInnerScrolled(boolean scrolled) {
             innerContainerScrolled = scrolled;
         }
+
+        @JavascriptInterface
+        public void checkForUpdate() {
+            mainHandler.post(() -> UpdateChecker.checkForUpdate(MainActivity.this, true));
+        }
+
+        @JavascriptInterface
+        public void openReminders() {
+            mainHandler.post(MainActivity.this::openReminderManager);
+        }
     }
 
     private void injectNestedScrollDetector(WebView view, String url) {
@@ -701,7 +838,30 @@ public class MainActivity extends Activity {
         try {
             Uri uri = Uri.parse(url);
             if (!isInternalHost(uri.getHost())) return;
+            boolean onHome = isHomeUrl(url);
+            String homeButtonsJs = onHome
+                    ? ("var act=document.querySelector('.header-actions');"
+                    + "if(act&&!document.getElementById('hyj-app-update-btn')){"
+                    + "var rBtn=document.createElement('button');rBtn.type='button';rBtn.id='hyj-app-reminder-btn';"
+                    + "rBtn.className='header-btn header-btn-accent';rBtn.textContent='⏰ 自訂提醒';"
+                    + "rBtn.onclick=function(){if(window.HYJAppBridge)window.HYJAppBridge.openReminders();};"
+                    + "var uBtn=document.createElement('button');uBtn.type='button';uBtn.id='hyj-app-update-btn';"
+                    + "uBtn.className='header-btn';uBtn.style.borderColor='rgba(250,204,21,0.55)';uBtn.style.background='rgba(250,204,21,0.14)';uBtn.style.color='#FEF08A';uBtn.style.fontWeight='600';"
+                    + "uBtn.textContent='⬆️ 檢查更新';"
+                    + "uBtn.onclick=function(){if(window.HYJAppBridge)window.HYJAppBridge.checkForUpdate();};"
+                    + "act.appendChild(rBtn);act.appendChild(uBtn);}")
+                    : "";
             String js = "(function(){"
+                    + "if(!document.getElementById('hyj-app-polish-css')){"
+                    + "var st=document.createElement('style');st.id='hyj-app-polish-css';"
+                    + "st.textContent="
+                    + "'html,body{overscroll-behavior-y:none;-webkit-tap-highlight-color:rgba(37,99,235,0.12);scroll-behavior:smooth;}'"
+                    + "+'button,.btn,.cat-btn,.header-btn,.bookmark-btn{-webkit-user-select:none;user-select:none;transition:transform 0.12s ease,opacity 0.12s ease,box-shadow 0.15s ease !important;}'"
+                    + "+'button:active,.btn:active,.cat-btn:active,.header-btn:active{transform:scale(0.965) !important;opacity:0.92 !important;}'"
+                    + "+'.post-card,.portal-lb-card,.timeline-item{border-radius:16px !important;box-shadow:0 4px 16px rgba(15,23,42,0.06) !important;}'"
+                    + "+'header{background:linear-gradient(135deg,#0B132B 0%,#16285A 100%) !important;}';"
+                    + "(document.head||document.documentElement).appendChild(st);}"
+                    + homeButtonsJs
                     + "if(window.__hyjPtrBound)return;window.__hyjPtrBound=true;"
                     + "window.addEventListener('touchstart',function(e){"
                     + "try{"

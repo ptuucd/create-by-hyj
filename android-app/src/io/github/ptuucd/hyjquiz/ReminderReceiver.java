@@ -23,11 +23,10 @@ public class ReminderReceiver extends BroadcastReceiver {
             ReminderManager.ReminderItem done =
                     ReminderManager.markCompletedToday(context.getApplicationContext(), id);
             if (done != null) {
-                Toast.makeText(
-                        context.getApplicationContext(),
-                        "✅ 已完成「" + done.title + "」，今日不再重複提醒！",
-                        Toast.LENGTH_SHORT
-                ).show();
+                String msg = done.scheduleMode == ReminderManager.MODE_ONCE
+                        ? ("✅ 已完成「" + done.title + "」，已停止提醒！")
+                        : ("✅ 已完成「" + done.title + "」，今日不再重複提醒！");
+                Toast.makeText(context.getApplicationContext(), msg, Toast.LENGTH_SHORT).show();
             }
         }
     }
