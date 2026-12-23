@@ -13,6 +13,17 @@
             android:data="https://ptuucd.github.io/create-by-hyj/" />
     </shortcut>
     <shortcut
+        android:shortcutId="reminder"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_reminder_short"
+        android:shortcutLongLabel="@string/shortcut_reminder_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.ptuucd.hyjquiz"
+            android:targetClass="io.github.ptuucd.hyjquiz.ReminderActivity" />
+    </shortcut>
+    <shortcut
         android:shortcutId="space"
         android:enabled="true"
         android:icon="@mipmap/ic_launcher"

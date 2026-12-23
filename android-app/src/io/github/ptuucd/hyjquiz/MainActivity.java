@@ -12,19 +12,28 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
@@ -38,6 +47,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -56,6 +66,10 @@ public class MainActivity extends Activity {
     private static final String INTERNAL_HOST = "ptuucd.github.io";
     private static final int FILE_CHOOSER_REQUEST_CODE = 1001;
     private static final long BACK_EXIT_INTERVAL_MS = 2000L;
+    private static final long SPLASH_MIN_MS = 450L;
+    private static final long SPLASH_MAX_MS = 2000L;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private LinearLayout rootLayout;
     private View topInsetSpacer;
@@ -67,6 +81,19 @@ public class MainActivity extends Activity {
     private LinearLayout errorOverlay;
     private TextView errorDetailText;
     private volatile boolean innerContainerScrolled = false;
+
+    // Branded EE Splash Screen overlay
+    private LinearLayout splashOverlay;
+    private long splashStartMs = 0L;
+    private boolean splashDismissed = false;
+    private final Runnable splashForceHideRunnable = this::dismissSplashNow;
+
+    // Draggable floating reminder/tools FAB with pending counter badge
+    private FrameLayout reminderFab;
+    private TextView reminderBadgeText;
+
+    // Offline cache hint throttling
+    private boolean offlineHintShown = false;
 
     // Fullscreen video support
     private FrameLayout fullscreenContainer;
@@ -93,18 +120,26 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         try {
+            boolean showSplash = (savedInstanceState == null);
+
             // 1. Build UI and call setContentView() FIRST so DecorView is initialized
             //    before accessing WindowInsetsController (prevents Android 11+ NPE on launch).
-            buildUi();
+            buildUi(showSplash);
 
             // 2. Configure status/navigation bars and edge-to-edge insets after DecorView exists.
             configureSystemBars();
             setupInsets();
 
-            // 3. Configure WebView and back navigation.
+            // 3. Configure WebView, smart offline cache, and back navigation.
             configureWebView(webView, false);
             setupWebViewClients();
             setupBackNavigation();
+            applyNetworkCacheMode(true);
+
+            // 4. Restore reminder schedules & schedule silent update check.
+            ReminderManager.ensureNotificationChannel(this);
+            ReminderManager.rescheduleAll(this);
+            updateReminderBadge();
 
             if (savedInstanceState != null) {
                 webView.restoreState(savedInstanceState);
@@ -112,6 +147,8 @@ public class MainActivity extends Activity {
                 String initialUrl = extractAllowedStartUrl(getIntent());
                 webView.loadUrl(initialUrl);
             }
+
+            mainHandler.postDelayed(() -> UpdateChecker.checkForUpdate(MainActivity.this, false), 2600L);
         } catch (Throwable t) {
             showFatalFallbackUi(t);
         }
@@ -124,6 +161,7 @@ public class MainActivity extends Activity {
         String targetUrl = extractAllowedStartUrl(intent);
         if (webView != null && intent != null && intent.getDataString() != null) {
             hideErrorOverlay();
+            applyNetworkCacheMode(false);
             webView.loadUrl(targetUrl);
         }
     }
@@ -164,7 +202,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void buildUi() {
+    private void buildUi(boolean showSplash) {
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
         rootLayout.setBackgroundColor(Color.parseColor("#0F172A"));
@@ -189,6 +227,7 @@ public class MainActivity extends Activity {
         pullToRefreshLayout.setCanScrollUpCallback(() ->
                 webView == null
                         || customView != null
+                        || (splashOverlay != null && splashOverlay.getVisibility() == View.VISIBLE)
                         || (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE)
                         || innerContainerScrolled
                         || webView.getScrollY() > 0
@@ -197,6 +236,7 @@ public class MainActivity extends Activity {
         pullToRefreshLayout.setOnRefreshListener(() -> {
             if (webView != null) {
                 hideErrorOverlay();
+                applyNetworkCacheMode(true);
                 webView.reload();
             } else if (pullToRefreshLayout != null) {
                 pullToRefreshLayout.setRefreshing(false);
@@ -223,6 +263,14 @@ public class MainActivity extends Activity {
         contentFrame.addView(errorOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Compact draggable Reminder & Tools floating button (bottom-left to avoid web bottom-right sync button)
+        reminderFab = buildReminderFab();
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(54), dp(54));
+        fabLp.gravity = Gravity.BOTTOM | Gravity.START;
+        fabLp.leftMargin = dp(12);
+        fabLp.bottomMargin = dp(18);
+        contentFrame.addView(reminderFab, fabLp);
+
         // Fullscreen container for HTML5 video
         fullscreenContainer = new FrameLayout(this);
         fullscreenContainer.setBackgroundColor(Color.BLACK);
@@ -230,12 +278,262 @@ public class MainActivity extends Activity {
         contentFrame.addView(fullscreenContainer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Branded EE Lightning Splash Screen overlay (cold launch only)
+        if (showSplash) {
+            splashOverlay = buildSplashOverlay();
+            contentFrame.addView(splashOverlay, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            splashStartMs = SystemClock.uptimeMillis();
+            splashDismissed = false;
+            mainHandler.postDelayed(splashForceHideRunnable, SPLASH_MAX_MS);
+        } else {
+            splashDismissed = true;
+        }
+
         bottomInsetSpacer = new View(this);
         bottomInsetSpacer.setBackgroundColor(Color.parseColor("#F8FAFC"));
         rootLayout.addView(bottomInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
         setContentView(rootLayout);
+    }
+
+    private LinearLayout buildSplashOverlay() {
+        LinearLayout overlay = new LinearLayout(this);
+        overlay.setOrientation(LinearLayout.VERTICAL);
+        overlay.setGravity(Gravity.CENTER);
+        overlay.setBackgroundColor(Color.parseColor("#0D142B"));
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+
+        ImageView logo = new ImageView(this);
+        try {
+            logo.setImageResource(R.drawable.splash_logo);
+        } catch (Throwable ignored) {
+        }
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(116), dp(116));
+        logoLp.bottomMargin = dp(20);
+        overlay.addView(logo, logoLp);
+
+        TextView title = new TextView(this);
+        title.setText("HYJ 刷題");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        overlay.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("EE 刷題導覽・錯題雲端同步");
+        subtitle.setTextColor(Color.parseColor("#93C5FD"));
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(6);
+        subLp.bottomMargin = dp(28);
+        overlay.addView(subtitle, subLp);
+
+        ProgressBar spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        overlay.addView(spinner);
+
+        // Subtle entrance scale animation
+        logo.setScaleX(0.86f);
+        logo.setScaleY(0.86f);
+        logo.setAlpha(0.2f);
+        logo.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setDuration(320)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+
+        return overlay;
+    }
+
+    private void scheduleDismissSplash() {
+        if (splashDismissed || splashOverlay == null) return;
+        long elapsed = SystemClock.uptimeMillis() - splashStartMs;
+        long remaining = Math.max(0L, SPLASH_MIN_MS - elapsed);
+        mainHandler.removeCallbacks(splashForceHideRunnable);
+        if (remaining == 0L) {
+            dismissSplashNow();
+        } else {
+            mainHandler.postDelayed(splashForceHideRunnable, remaining);
+        }
+    }
+
+    private void dismissSplashNow() {
+        if (splashDismissed || splashOverlay == null) return;
+        splashDismissed = true;
+        mainHandler.removeCallbacks(splashForceHideRunnable);
+        final View target = splashOverlay;
+        target.animate()
+                .alpha(0f)
+                .setDuration(260)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> {
+                    target.setVisibility(View.GONE);
+                    if (target.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) target.getParent()).removeView(target);
+                    }
+                    splashOverlay = null;
+                })
+                .start();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private FrameLayout buildReminderFab() {
+        FrameLayout container = new FrameLayout(this);
+        container.setClipChildren(false);
+        container.setClipToPadding(false);
+
+        TextView circle = new TextView(this);
+        circle.setText("⏰");
+        circle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        circle.setGravity(Gravity.CENTER);
+        circle.setElevation(dp(6));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(Color.parseColor("#E60F172A")); // Semi-opaque navy
+        bg.setStroke(dp(2), Color.parseColor("#FACC15")); // EE lightning gold accent
+        circle.setBackground(bg);
+
+        FrameLayout.LayoutParams circleLp = new FrameLayout.LayoutParams(dp(44), dp(44));
+        circleLp.gravity = Gravity.BOTTOM | Gravity.START;
+        container.addView(circle, circleLp);
+
+        reminderBadgeText = new TextView(this);
+        reminderBadgeText.setTextColor(Color.WHITE);
+        reminderBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        reminderBadgeText.setTypeface(Typeface.DEFAULT_BOLD);
+        reminderBadgeText.setGravity(Gravity.CENTER);
+        reminderBadgeText.setElevation(dp(8));
+        reminderBadgeText.setPadding(dp(4), 0, dp(4), 0);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setCornerRadius(dp(999));
+        badgeBg.setColor(Color.parseColor("#EF4444"));
+        badgeBg.setStroke(dp(1), Color.WHITE);
+        reminderBadgeText.setBackground(badgeBg);
+        reminderBadgeText.setVisibility(View.GONE);
+
+        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(19));
+        badgeLp.gravity = Gravity.TOP | Gravity.END;
+        container.addView(reminderBadgeText, badgeLp);
+
+        // Support smooth dragging so the user can reposition the button anywhere along screen edges
+        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+        final float[] touchState = new float[5]; // downRawX, downRawY, startX, startY, movedFlag
+
+        container.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    touchState[0] = event.getRawX();
+                    touchState[1] = event.getRawY();
+                    touchState[2] = v.getX();
+                    touchState[3] = v.getY();
+                    touchState[4] = 0f;
+                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start();
+                    return true;
+
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = event.getRawX() - touchState[0];
+                    float dy = event.getRawY() - touchState[1];
+                    if (Math.hypot(dx, dy) > touchSlop) {
+                        touchState[4] = 1f;
+                    }
+                    if (touchState[4] > 0.5f && contentFrame != null) {
+                        float maxX = Math.max(0f, contentFrame.getWidth() - v.getWidth());
+                        float maxY = Math.max(0f, contentFrame.getHeight() - v.getHeight());
+                        float newX = Math.max(0f, Math.min(maxX, touchState[2] + dx));
+                        float newY = Math.max(0f, Math.min(maxY, touchState[3] + dy));
+                        v.setX(newX);
+                        v.setY(newY);
+                    }
+                    return true;
+                }
+
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+                    if (touchState[4] < 0.5f && event.getActionMasked() == MotionEvent.ACTION_UP) {
+                        openReminderManager();
+                    } else if (contentFrame != null) {
+                        // Snap horizontally to nearest screen edge
+                        float centerX = v.getX() + v.getWidth() / 2f;
+                        float targetX = centerX < (contentFrame.getWidth() / 2f)
+                                ? dp(10)
+                                : Math.max(dp(10), contentFrame.getWidth() - v.getWidth() - dp(10));
+                        v.animate()
+                                .x(targetX)
+                                .setDuration(200)
+                                .setInterpolator(new DecelerateInterpolator())
+                                .start();
+                    }
+                    return true;
+            }
+            return false;
+        });
+
+        return container;
+    }
+
+    private void openReminderManager() {
+        try {
+            Intent intent = new Intent(this, ReminderActivity.class);
+            startActivity(intent);
+        } catch (Throwable e) {
+            Toast.makeText(this, "無法開啟刷題提醒介面", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void updateReminderBadge() {
+        if (reminderBadgeText == null) return;
+        try {
+            int pending = ReminderManager.countPendingReminders(this);
+            if (pending > 0) {
+                reminderBadgeText.setText(pending > 9 ? "9+" : String.valueOf(pending));
+                reminderBadgeText.setVisibility(View.VISIBLE);
+            } else {
+                reminderBadgeText.setVisibility(View.GONE);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private boolean isNetworkAvailable() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            Network active = cm.getActiveNetwork();
+            if (active == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            if (caps == null) return false;
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private void applyNetworkCacheMode(boolean notifyIfOffline) {
+        if (webView == null) return;
+        try {
+            WebSettings settings = webView.getSettings();
+            if (isNetworkAvailable()) {
+                settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+                offlineHintShown = false;
+            } else {
+                settings.setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                if (notifyIfOffline && !offlineHintShown) {
+                    offlineHintShown = true;
+                    Toast.makeText(this, "目前無網路，將優先載入本機快取內容", Toast.LENGTH_SHORT).show();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void showFatalFallbackUi(Throwable error) {
@@ -290,17 +588,12 @@ public class MainActivity extends Activity {
         int pad = dp(28);
         container.setPadding(pad, pad, pad, pad);
 
-        TextView icon = new TextView(this);
-        icon.setText("HYJ");
-        icon.setTextColor(Color.WHITE);
-        icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        icon.setTypeface(Typeface.DEFAULT_BOLD);
-        icon.setGravity(Gravity.CENTER);
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setColor(Color.parseColor("#0F172A"));
-        badgeBg.setCornerRadius(dp(18));
-        icon.setBackground(badgeBg);
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(72), dp(72));
+        ImageView icon = new ImageView(this);
+        try {
+            icon.setImageResource(R.drawable.splash_logo);
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(78), dp(78));
         iconParams.bottomMargin = dp(18);
         container.addView(icon, iconParams);
 
@@ -332,6 +625,7 @@ public class MainActivity extends Activity {
         Button retryBtn = createStyledButton("重新載入", "#2563EB", "#FFFFFF");
         retryBtn.setOnClickListener(v -> {
             hideErrorOverlay();
+            applyNetworkCacheMode(true);
             if (webView != null) {
                 if (lastFailedUrl != null && !lastFailedUrl.isEmpty()) {
                     webView.loadUrl(lastFailedUrl);
@@ -348,6 +642,7 @@ public class MainActivity extends Activity {
         Button homeBtn = createStyledButton("回到首頁", "#E2E8F0", "#1E293B");
         homeBtn.setOnClickListener(v -> {
             hideErrorOverlay();
+            applyNetworkCacheMode(true);
             if (webView != null) {
                 webView.loadUrl(HOME_URL);
             }
@@ -462,7 +757,11 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request != null ? request.getUrl() : null;
-                return handleNavigationUri(uri, false);
+                boolean override = handleNavigationUri(uri, false);
+                if (!override) {
+                    applyNetworkCacheMode(false);
+                }
+                return override;
             }
 
             @Override
@@ -486,6 +785,7 @@ public class MainActivity extends Activity {
                 if (!hasMainFrameError) {
                     hideErrorOverlay();
                 }
+                scheduleDismissSplash();
                 injectNestedScrollDetector(view, url);
                 flushCookiesSafely();
             }
@@ -496,6 +796,7 @@ public class MainActivity extends Activity {
                     if (pullToRefreshLayout != null && pullToRefreshLayout.isRefreshing()) {
                         pullToRefreshLayout.setRefreshing(false);
                     }
+                    scheduleDismissSplash();
                     int code = error != null ? error.getErrorCode() : -1;
                     // Ignore cancellation errors triggered by quick link clicks
                     if (code == WebViewClient.ERROR_UNKNOWN) {
@@ -512,6 +813,9 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress >= 85) {
+                    scheduleDismissSplash();
+                }
                 if (newProgress >= 100 && pullToRefreshLayout != null && pullToRefreshLayout.isRefreshing()) {
                     pullToRefreshLayout.setRefreshing(false);
                 }
@@ -593,6 +897,7 @@ public class MainActivity extends Activity {
                 fullscreenContainer.addView(view, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 fullscreenContainer.setVisibility(View.VISIBLE);
+                if (reminderFab != null) reminderFab.setVisibility(View.GONE);
                 webView.setVisibility(View.GONE);
             }
 
@@ -657,6 +962,7 @@ public class MainActivity extends Activity {
                 if (("http".equals(scheme) || "https".equals(scheme)) && isInternalHost(host)) {
                     // Open HYJ quiz links right inside the main app WebView!
                     if (webView != null) {
+                        applyNetworkCacheMode(false);
                         webView.loadUrl(uri.toString());
                     }
                     dismissPopupDialog();
@@ -682,6 +988,7 @@ public class MainActivity extends Activity {
                 if (isInternalHost(host)) {
                     view.stopLoading();
                     if (webView != null) {
+                        applyNetworkCacheMode(false);
                         webView.loadUrl(url);
                     }
                     dismissPopupDialog();
@@ -884,6 +1191,7 @@ public class MainActivity extends Activity {
         if (customView == null) return;
         fullscreenContainer.removeView(customView);
         fullscreenContainer.setVisibility(View.GONE);
+        if (reminderFab != null) reminderFab.setVisibility(View.VISIBLE);
         if (webView != null) {
             webView.setVisibility(View.VISIBLE);
         }
@@ -928,6 +1236,7 @@ public class MainActivity extends Activity {
         }
         if (webView != null && !isHomeUrl(webView.getUrl())) {
             hideErrorOverlay();
+            applyNetworkCacheMode(false);
             webView.loadUrl(HOME_URL);
             return;
         }
@@ -973,6 +1282,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        updateReminderBadge();
         if (webView != null) {
             webView.onResume();
         }
@@ -989,6 +1299,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null);
         if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
             try {
                 Api33BackHelper.unregister(this, backInvokedCallback);

@@ -1,0 +1,34 @@
+package io.github.ptuucd.hyjquiz;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.widget.Toast;
+
+/**
+ * Handles scheduled reminder triggers and notification "已完成" action clicks.
+ */
+public class ReminderReceiver extends BroadcastReceiver {
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (context == null || intent == null) return;
+        String action = intent.getAction();
+        int id = intent.getIntExtra(ReminderManager.EXTRA_REMINDER_ID, -1);
+        if (id <= 0) return;
+
+        if (ReminderManager.ACTION_REMINDER_TRIGGER.equals(action)) {
+            ReminderManager.handleAlarmTrigger(context.getApplicationContext(), id);
+        } else if (ReminderManager.ACTION_MARK_DONE.equals(action)) {
+            ReminderManager.ReminderItem done =
+                    ReminderManager.markCompletedToday(context.getApplicationContext(), id);
+            if (done != null) {
+                Toast.makeText(
+                        context.getApplicationContext(),
+                        "✅ 已完成「" + done.title + "」，今日不再重複提醒！",
+                        Toast.LENGTH_SHORT
+                ).show();
+            }
+        }
+    }
+}
