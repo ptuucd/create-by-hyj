@@ -53,7 +53,15 @@ public final class UpdateChecker {
         return "1.1.0";
     }
 
+    public interface UpdateStatusCallback {
+        void onUpdateAvailability(boolean hasUpdate);
+    }
+
     public static void checkForUpdate(Activity activity, boolean manual) {
+        checkForUpdate(activity, manual, null);
+    }
+
+    public static void checkForUpdate(Activity activity, boolean manual, UpdateStatusCallback statusCallback) {
         if (activity == null || activity.isFinishing()) return;
 
         final Context appContext = activity.getApplicationContext();
@@ -115,10 +123,17 @@ public final class UpdateChecker {
                 }
 
                 if (compareVersions(tagName, currentVersion) <= 0) {
+                    if (statusCallback != null) {
+                        mainHandler.post(() -> statusCallback.onUpdateAvailability(false));
+                    }
                     if (manual) {
                         mainHandler.post(() -> showToastSafe(activity, "目前已是最新版本（v" + currentVersion + "）"));
                     }
                     return;
+                }
+
+                if (statusCallback != null) {
+                    mainHandler.post(() -> statusCallback.onUpdateAvailability(true));
                 }
 
                 if (!manual) {

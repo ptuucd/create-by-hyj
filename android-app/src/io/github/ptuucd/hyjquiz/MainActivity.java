@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -26,9 +27,7 @@ import android.os.Message;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -52,6 +51,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
@@ -70,6 +70,10 @@ public class MainActivity extends Activity {
     private static final long SPLASH_MIN_MS = 1650L;
     private static final long SPLASH_MAX_MS = 2800L;
 
+    private static final String PREFS_SETTINGS = "hyj_app_ui_prefs";
+    private static final String KEY_DARK_MODE = "dark_mode_enabled";
+    private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private LinearLayout rootLayout;
@@ -81,17 +85,18 @@ public class MainActivity extends Activity {
     private ProgressBar progressBar;
     private LinearLayout errorOverlay;
     private TextView errorDetailText;
+    private NativeNavBarView nativeNavBar;
     private volatile boolean innerContainerScrolled = false;
+
+    // App appearance & study preferences
+    private boolean darkModeEnabled = false;
+    private boolean keepScreenOnEnabled = false;
 
     // Branded EE Lightning Strike Splash Screen overlay
     private SplashAnimationView splashOverlay;
     private long splashStartMs = 0L;
     private boolean splashDismissed = false;
     private final Runnable splashForceHideRunnable = this::dismissSplashNow;
-
-    // Draggable floating reminder/tools FAB with pending counter badge
-    private FrameLayout reminderFab;
-    private TextView reminderBadgeText;
 
     // Offline cache hint throttling
     private boolean offlineHintShown = false;
@@ -121,14 +126,16 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         try {
+            loadUserPreferences();
             boolean showSplash = (savedInstanceState == null);
 
             // 1. Build UI and call setContentView() FIRST so DecorView is initialized
             //    before accessing WindowInsetsController (prevents Android 11+ NPE on launch).
             buildUi(showSplash);
 
-            // 2. Configure status/navigation bars and edge-to-edge insets after DecorView exists.
+            // 2. Configure status/navigation bars, keep-screen-on, and edge-to-edge insets.
             configureSystemBars();
+            applyKeepScreenOn();
             setupInsets();
 
             // 3. Configure WebView, smart offline cache, and back navigation.
@@ -137,7 +144,7 @@ public class MainActivity extends Activity {
             setupBackNavigation();
             applyNetworkCacheMode(true);
 
-            // 4. Restore reminder schedules & schedule silent update check.
+            // 4. Restore reminder schedules & update badge.
             ReminderManager.ensureNotificationChannel(this);
             ReminderManager.rescheduleAll(this);
             updateReminderBadge();
@@ -149,9 +156,50 @@ public class MainActivity extends Activity {
                 webView.loadUrl(initialUrl);
             }
 
-            mainHandler.postDelayed(() -> UpdateChecker.checkForUpdate(MainActivity.this, false), 2600L);
+            mainHandler.postDelayed(() -> UpdateChecker.checkForUpdate(
+                    MainActivity.this,
+                    false,
+                    hasUpdate -> {
+                        if (nativeNavBar != null) {
+                            nativeNavBar.setUpdateAvailableDot(hasUpdate);
+                        }
+                    }
+            ), 2600L);
         } catch (Throwable t) {
             showFatalFallbackUi(t);
+        }
+    }
+
+    private void loadUserPreferences() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE);
+            darkModeEnabled = prefs.getBoolean(KEY_DARK_MODE, false);
+            keepScreenOnEnabled = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void saveUserPreferences() {
+        try {
+            getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_DARK_MODE, darkModeEnabled)
+                    .putBoolean(KEY_KEEP_SCREEN_ON, keepScreenOnEnabled)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void applyKeepScreenOn() {
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+            if (keepScreenOnEnabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -186,44 +234,48 @@ public class MainActivity extends Activity {
             View decorView = window.getDecorView();
             if (decorView == null) return;
 
+            int navBg = Color.parseColor(darkModeEnabled ? "#0F172A" : "#FFFFFF");
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setStatusBarColor(Color.parseColor("#0B132B"));
-            window.setNavigationBarColor(Color.parseColor("#F8FAFC"));
+            window.setStatusBarColor(Color.parseColor("#090F24"));
+            window.setNavigationBarColor(navBg);
 
             if (Build.VERSION.SDK_INT >= 30) {
-                Api30Helper.configureSystemBars(window, decorView);
+                Api30Helper.configureSystemBars(window, decorView, !darkModeEnabled);
             } else if (Build.VERSION.SDK_INT >= 26) {
                 int flags = decorView.getSystemUiVisibility();
                 flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                if (darkModeEnabled) {
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                } else {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
                 decorView.setSystemUiVisibility(flags);
             }
         } catch (Throwable ignored) {
-            // Never block app launch due to OEM system bar quirks
         }
     }
 
     private void buildUi(boolean showSplash) {
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(Color.parseColor("#0B132B"));
+        rootLayout.setBackgroundColor(Color.parseColor("#090F24"));
 
         topInsetSpacer = new View(this);
-        topInsetSpacer.setBackgroundColor(Color.parseColor("#0B132B"));
+        topInsetSpacer.setBackgroundColor(Color.parseColor(showSplash ? "#070C1D" : "#090F24"));
         rootLayout.addView(topInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
         contentFrame = new FrameLayout(this);
-        contentFrame.setBackgroundColor(Color.parseColor("#F8FAFC"));
+        contentFrame.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B1220" : "#EEF2F7"));
         LinearLayout.LayoutParams contentParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
         rootLayout.addView(contentFrame, contentParams);
 
         pullToRefreshLayout = new PullToRefreshLayout(this);
-        pullToRefreshLayout.setBackgroundColor(Color.parseColor("#F8FAFC"));
+        pullToRefreshLayout.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B1220" : "#EEF2F7"));
 
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#F8FAFC"));
+        webView.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B1220" : "#EEF2F7"));
         pullToRefreshLayout.setContentView(webView);
         pullToRefreshLayout.setCanScrollUpCallback(() ->
                 webView == null
@@ -264,14 +316,6 @@ public class MainActivity extends Activity {
         contentFrame.addView(errorOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Compact draggable Reminder & Tools floating button (bottom-left to avoid web bottom-right sync button)
-        reminderFab = buildReminderFab();
-        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(54), dp(54));
-        fabLp.gravity = Gravity.BOTTOM | Gravity.START;
-        fabLp.leftMargin = dp(12);
-        fabLp.bottomMargin = dp(18);
-        contentFrame.addView(reminderFab, fabLp);
-
         // Fullscreen container for HTML5 video
         fullscreenContainer = new FrameLayout(this);
         fullscreenContainer.setBackgroundColor(Color.BLACK);
@@ -281,7 +325,6 @@ public class MainActivity extends Activity {
 
         // Branded EE Lightning Strike Splash Screen overlay (cold launch only)
         if (showSplash) {
-            topInsetSpacer.setBackgroundColor(Color.parseColor("#070C1D"));
             splashOverlay = new SplashAnimationView(this);
             splashOverlay.setOnClickListener(v -> {
                 if (SystemClock.uptimeMillis() - splashStartMs > 950L) {
@@ -303,14 +346,56 @@ public class MainActivity extends Activity {
             splashDismissed = true;
         }
 
+        // Modern Material-3 Native Bottom Navigation Bar (sits cleanly below WebView; never covers cards!)
+        nativeNavBar = new NativeNavBarView(this);
+        nativeNavBar.setDarkMode(darkModeEnabled);
+        nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
+        nativeNavBar.setVisibility(showSplash ? View.GONE : View.VISIBLE);
+        nativeNavBar.setOnTabSelectedListener(this::handleBottomTabSelected);
+        rootLayout.addView(nativeNavBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         bottomInsetSpacer = new View(this);
         bottomInsetSpacer.setBackgroundColor(showSplash
                 ? Color.parseColor("#070C1D")
-                : Color.parseColor("#F8FAFC"));
+                : Color.parseColor(darkModeEnabled ? "#0F172A" : "#FFFFFF"));
         rootLayout.addView(bottomInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
         setContentView(rootLayout);
+    }
+
+    private void handleBottomTabSelected(int tabIndex) {
+        switch (tabIndex) {
+            case NativeNavBarView.TAB_HOME:
+                nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
+                if (webView != null) {
+                    hideErrorOverlay();
+                    if (isHomeUrl(webView.getUrl())) {
+                        webView.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'});", null);
+                    } else {
+                        applyNetworkCacheMode(false);
+                        webView.loadUrl(HOME_URL);
+                    }
+                }
+                break;
+
+            case NativeNavBarView.TAB_REMINDERS:
+                openReminderManager();
+                break;
+
+            case NativeNavBarView.TAB_UPDATE:
+                UpdateChecker.checkForUpdate(this, true, hasUpdate -> {
+                    if (nativeNavBar != null) {
+                        nativeNavBar.setUpdateAvailableDot(hasUpdate);
+                    }
+                });
+                break;
+
+            case NativeNavBarView.TAB_TOOLS:
+                showToolsSheet();
+                break;
+        }
     }
 
     private void scheduleDismissSplash() {
@@ -330,10 +415,13 @@ public class MainActivity extends Activity {
         splashDismissed = true;
         mainHandler.removeCallbacks(splashForceHideRunnable);
         if (topInsetSpacer != null) {
-            topInsetSpacer.setBackgroundColor(Color.parseColor("#0B132B"));
+            topInsetSpacer.setBackgroundColor(Color.parseColor("#090F24"));
+        }
+        if (nativeNavBar != null && customView == null) {
+            nativeNavBar.setVisibility(View.VISIBLE);
         }
         if (bottomInsetSpacer != null) {
-            bottomInsetSpacer.setBackgroundColor(Color.parseColor("#F8FAFC"));
+            bottomInsetSpacer.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0F172A" : "#FFFFFF"));
         }
         final SplashAnimationView target = splashOverlay;
         target.animate()
@@ -352,126 +440,30 @@ public class MainActivity extends Activity {
                 .start();
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private FrameLayout buildReminderFab() {
-        FrameLayout container = new FrameLayout(this);
-        container.setClipChildren(false);
-        container.setClipToPadding(false);
-
-        TextView circle = new TextView(this);
-        circle.setText("⏰");
-        circle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
-        circle.setGravity(Gravity.CENTER);
-        circle.setElevation(dp(8));
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.parseColor("#1E3A8A"), Color.parseColor("#0B132B")}
-        );
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setStroke(dp(2), Color.parseColor("#FACC15"));
-        circle.setBackground(bg);
-
-        FrameLayout.LayoutParams circleLp = new FrameLayout.LayoutParams(dp(46), dp(46));
-        circleLp.gravity = Gravity.BOTTOM | Gravity.START;
-        container.addView(circle, circleLp);
-
-        reminderBadgeText = new TextView(this);
-        reminderBadgeText.setTextColor(Color.WHITE);
-        reminderBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        reminderBadgeText.setTypeface(Typeface.DEFAULT_BOLD);
-        reminderBadgeText.setGravity(Gravity.CENTER);
-        reminderBadgeText.setElevation(dp(10));
-        reminderBadgeText.setPadding(dp(4), 0, dp(4), 0);
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setCornerRadius(dp(999));
-        badgeBg.setColor(Color.parseColor("#EF4444"));
-        badgeBg.setStroke(dp(1), Color.WHITE);
-        reminderBadgeText.setBackground(badgeBg);
-        reminderBadgeText.setVisibility(View.GONE);
-
-        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(19));
-        badgeLp.gravity = Gravity.TOP | Gravity.END;
-        container.addView(reminderBadgeText, badgeLp);
-
-        // Tap = open Reminder screen, Long-press = quick tools sheet, Drag = reposition to screen edge
-        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-        final float[] touchState = new float[6]; // downRawX, downRawY, startX, startY, movedFlag, longPressedFlag
-        final Runnable longPressRunnable = () -> {
-            if (touchState[4] < 0.5f) {
-                touchState[5] = 1f;
-                container.animate().scaleX(1f).scaleY(1f).setDuration(100).start();
-                showQuickToolsSheet();
-            }
-        };
-
-        container.setOnTouchListener((v, event) -> {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    touchState[0] = event.getRawX();
-                    touchState[1] = event.getRawY();
-                    touchState[2] = v.getX();
-                    touchState[3] = v.getY();
-                    touchState[4] = 0f;
-                    touchState[5] = 0f;
-                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start();
-                    mainHandler.postDelayed(longPressRunnable, 480L);
-                    return true;
-
-                case MotionEvent.ACTION_MOVE: {
-                    float dx = event.getRawX() - touchState[0];
-                    float dy = event.getRawY() - touchState[1];
-                    if (Math.hypot(dx, dy) > touchSlop) {
-                        touchState[4] = 1f;
-                        mainHandler.removeCallbacks(longPressRunnable);
-                    }
-                    if (touchState[4] > 0.5f && touchState[5] < 0.5f && contentFrame != null) {
-                        float maxX = Math.max(0f, contentFrame.getWidth() - v.getWidth());
-                        float maxY = Math.max(0f, contentFrame.getHeight() - v.getHeight());
-                        float newX = Math.max(0f, Math.min(maxX, touchState[2] + dx));
-                        float newY = Math.max(0f, Math.min(maxY, touchState[3] + dy));
-                        v.setX(newX);
-                        v.setY(newY);
-                    }
-                    return true;
-                }
-
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    mainHandler.removeCallbacks(longPressRunnable);
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
-                    if (touchState[5] > 0.5f) {
-                        return true;
-                    }
-                    if (touchState[4] < 0.5f && event.getActionMasked() == MotionEvent.ACTION_UP) {
-                        openReminderManager();
-                    } else if (contentFrame != null) {
-                        float centerX = v.getX() + v.getWidth() / 2f;
-                        float targetX = centerX < (contentFrame.getWidth() / 2f)
-                                ? dp(10)
-                                : Math.max(dp(10), contentFrame.getWidth() - v.getWidth() - dp(10));
-                        v.animate()
-                                .x(targetX)
-                                .setDuration(200)
-                                .setInterpolator(new DecelerateInterpolator())
-                                .start();
-                    }
-                    return true;
-            }
-            return false;
-        });
-
-        return container;
+    private void applyAppearanceMode() {
+        int pageBg = Color.parseColor(darkModeEnabled ? "#0B1220" : "#EEF2F7");
+        int barBg = Color.parseColor(darkModeEnabled ? "#0F172A" : "#FFFFFF");
+        if (contentFrame != null) contentFrame.setBackgroundColor(pageBg);
+        if (pullToRefreshLayout != null) pullToRefreshLayout.setBackgroundColor(pageBg);
+        if (webView != null) webView.setBackgroundColor(pageBg);
+        if (nativeNavBar != null) nativeNavBar.setDarkMode(darkModeEnabled);
+        if (bottomInsetSpacer != null && splashDismissed) {
+            bottomInsetSpacer.setBackgroundColor(barBg);
+        }
+        configureSystemBars();
+        if (webView != null) {
+            injectDarkModeCss(webView, webView.getUrl());
+        }
     }
 
-    private void showQuickToolsSheet() {
+    private void showToolsSheet() {
         try {
             Dialog sheet = new Dialog(this, android.R.style.Theme_Material_Light_Dialog);
             sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
             LinearLayout root = new LinearLayout(this);
             root.setOrientation(LinearLayout.VERTICAL);
-            root.setPadding(dp(20), dp(12), dp(20), dp(20));
+            root.setPadding(dp(20), dp(12), dp(20), dp(22));
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.WHITE);
             float r = dp(24);
@@ -488,29 +480,50 @@ public class MainActivity extends Activity {
             hLp.bottomMargin = dp(14);
             root.addView(handle, hLp);
 
-            TextView title = new TextView(this);
-            title.setText("⚡ HYJ 快捷工具");
-            title.setTextColor(Color.parseColor("#0F172A"));
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-            title.setTypeface(Typeface.DEFAULT_BOLD);
-            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+            LinearLayout headerRow = new LinearLayout(this);
+            headerRow.setOrientation(LinearLayout.HORIZONTAL);
+            headerRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams hrLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tLp.bottomMargin = dp(12);
-            root.addView(title, tLp);
+            hrLp.bottomMargin = dp(14);
 
-            addQuickToolItem(root, "⏰ 自訂提醒與通知設定", "管理單次、每週與未完成重複提醒", v -> {
-                sheet.dismiss();
-                openReminderManager();
+            TextView title = new TextView(this);
+            title.setText("App 工具與外觀設定");
+            title.setTextColor(Color.parseColor("#0F172A"));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            headerRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView verBadge = new TextView(this);
+            verBadge.setText("v" + UpdateChecker.getCurrentVersionName(this));
+            verBadge.setTextColor(Color.parseColor("#1D4ED8"));
+            verBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            verBadge.setTypeface(Typeface.DEFAULT_BOLD);
+            verBadge.setPadding(dp(9), dp(4), dp(9), dp(4));
+            GradientDrawable vbBg = new GradientDrawable();
+            vbBg.setColor(Color.parseColor("#DBEAFE"));
+            vbBg.setCornerRadius(dp(999));
+            verBadge.setBackground(vbBg);
+            headerRow.addView(verBadge);
+            root.addView(headerRow, hrLp);
+
+            // Toggle 1: Dark Eye-Care Mode
+            addToolsSwitchRow(root, "🌙 護眼深色模式", "夜間刷題不刺眼，自動切換深色介面", darkModeEnabled, checked -> {
+                darkModeEnabled = checked;
+                saveUserPreferences();
+                applyAppearanceMode();
             });
-            addQuickToolItem(root, "🏠 回到 HYJ 刷題首頁", "快速返回主入口網站", v -> {
-                sheet.dismiss();
-                if (webView != null) {
-                    hideErrorOverlay();
-                    applyNetworkCacheMode(false);
-                    webView.loadUrl(HOME_URL);
-                }
+
+            // Toggle 2: Keep Screen On
+            addToolsSwitchRow(root, "💡 刷題螢幕常亮", "看詳解與重點整理時保持螢幕不熄滅", keepScreenOnEnabled, checked -> {
+                keepScreenOnEnabled = checked;
+                saveUserPreferences();
+                applyKeepScreenOn();
+                Toast.makeText(this, checked ? "已開啟螢幕常亮" : "已恢復系統自動熄屏", Toast.LENGTH_SHORT).show();
             });
-            addQuickToolItem(root, "🔄 重新整理目前頁面", "載入最新題庫與公告內容", v -> {
+
+            // Quick Actions
+            addQuickToolItem(root, "🔄 重新整理目前頁面", "立即載入網站最新題庫與公告", v -> {
                 sheet.dismiss();
                 if (webView != null) {
                     hideErrorOverlay();
@@ -518,13 +531,17 @@ public class MainActivity extends Activity {
                     webView.reload();
                 }
             });
-            addQuickToolItem(root, "⬆️ 檢查 App 更新", "目前版本 v" + UpdateChecker.getCurrentVersionName(this), v -> {
-                sheet.dismiss();
-                UpdateChecker.checkForUpdate(this, true);
-            });
-            addQuickToolItem(root, "✨ 更新內容與 App 專屬特色", "查看 v" + UpdateChecker.getCurrentVersionName(this) + " 新功能介紹", v -> {
+            addQuickToolItem(root, "✨ 更新內容與 App 專屬特色", "查看本版亮點與 App 版額外機能", v -> {
                 sheet.dismiss();
                 WhatsNewDialog.showManual(this, this::openReminderManager);
+            });
+            addQuickToolItem(root, "⬆️ 檢查最新版本", "比對 GitHub Releases 並下載更新", v -> {
+                sheet.dismiss();
+                UpdateChecker.checkForUpdate(this, true, hasUpdate -> {
+                    if (nativeNavBar != null) {
+                        nativeNavBar.setUpdateAvailableDot(hasUpdate);
+                    }
+                });
             });
 
             sheet.setContentView(root);
@@ -537,6 +554,54 @@ public class MainActivity extends Activity {
             sheet.show();
         } catch (Throwable ignored) {
         }
+    }
+
+    private interface BooleanToggleCallback {
+        void onChanged(boolean checked);
+    }
+
+    private void addToolsSwitchRow(LinearLayout parent, String titleText, String subText,
+                                   boolean initialChecked, BooleanToggleCallback callback) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#F8FAFC"));
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
+        row.setBackground(bg);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        TextView tv1 = new TextView(this);
+        tv1.setText(titleText);
+        tv1.setTextColor(Color.parseColor("#0F172A"));
+        tv1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        tv1.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(tv1);
+
+        TextView tv2 = new TextView(this);
+        tv2.setText(subText);
+        tv2.setTextColor(Color.parseColor("#64748B"));
+        tv2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(2);
+        col.addView(tv2, sLp);
+
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch sw = new Switch(this);
+        sw.setChecked(initialChecked);
+        sw.setOnCheckedChangeListener((buttonView, isChecked) -> callback.onChanged(isChecked));
+        row.addView(sw);
+
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rLp.bottomMargin = dp(8);
+        parent.addView(row, rLp);
     }
 
     private void addQuickToolItem(LinearLayout parent, String titleText, String subText, View.OnClickListener click) {
@@ -577,20 +642,15 @@ public class MainActivity extends Activity {
             Intent intent = new Intent(this, ReminderActivity.class);
             startActivity(intent);
         } catch (Throwable e) {
-            Toast.makeText(this, "無法開啟刷題提醒介面", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "無法開啟自訂提醒介面", Toast.LENGTH_SHORT).show();
         }
     }
 
     private void updateReminderBadge() {
-        if (reminderBadgeText == null) return;
+        if (nativeNavBar == null) return;
         try {
             int pending = ReminderManager.countPendingReminders(this);
-            if (pending > 0) {
-                reminderBadgeText.setText(pending > 9 ? "9+" : String.valueOf(pending));
-                reminderBadgeText.setVisibility(View.VISIBLE);
-            } else {
-                reminderBadgeText.setVisibility(View.GONE);
-            }
+            nativeNavBar.setReminderBadgeCount(pending);
         } catch (Throwable ignored) {
         }
     }
@@ -675,39 +735,50 @@ public class MainActivity extends Activity {
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setGravity(Gravity.CENTER);
-        container.setBackgroundColor(Color.parseColor("#F8FAFC"));
-        int pad = dp(28);
+        container.setBackgroundColor(Color.parseColor("#EEF2F7"));
+        int pad = dp(24);
         container.setPadding(pad, pad, pad, pad);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setPadding(dp(24), dp(30), dp(24), dp(26));
+        GradientDrawable cBg = new GradientDrawable();
+        cBg.setColor(Color.WHITE);
+        cBg.setCornerRadius(dp(22));
+        cBg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
+        card.setBackground(cBg);
+        card.setElevation(dp(4));
 
         ImageView icon = new ImageView(this);
         try {
             icon.setImageResource(R.drawable.splash_logo);
         } catch (Throwable ignored) {
         }
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(78), dp(78));
-        iconParams.bottomMargin = dp(18);
-        container.addView(icon, iconParams);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(74), dp(74));
+        iconParams.bottomMargin = dp(16);
+        card.addView(icon, iconParams);
 
         TextView title = new TextView(this);
         title.setText("目前無法連線到 HYJ 刷題網站");
         title.setTextColor(Color.parseColor("#0F172A"));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         titleParams.bottomMargin = dp(8);
-        container.addView(title, titleParams);
+        card.addView(title, titleParams);
 
         errorDetailText = new TextView(this);
         errorDetailText.setText("請確認手機網路連線後再試一次。");
         errorDetailText.setTextColor(Color.parseColor("#64748B"));
-        errorDetailText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        errorDetailText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         errorDetailText.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        detailParams.bottomMargin = dp(24);
-        container.addView(errorDetailText, detailParams);
+        detailParams.bottomMargin = dp(22);
+        card.addView(errorDetailText, detailParams);
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -727,10 +798,10 @@ public class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        retryParams.rightMargin = dp(12);
+        retryParams.rightMargin = dp(10);
         btnRow.addView(retryBtn, retryParams);
 
-        Button homeBtn = createStyledButton("回到首頁", "#E2E8F0", "#1E293B");
+        Button homeBtn = createStyledButton("回到首頁", "#F1F5F9", "#334155");
         homeBtn.setOnClickListener(v -> {
             hideErrorOverlay();
             applyNetworkCacheMode(true);
@@ -740,7 +811,9 @@ public class MainActivity extends Activity {
         });
         btnRow.addView(homeBtn);
 
-        container.addView(btnRow);
+        card.addView(btnRow);
+        container.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return container;
     }
 
@@ -754,15 +827,13 @@ public class MainActivity extends Activity {
         btn.setPadding(dp(20), dp(10), dp(20), dp(10));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(bgHex));
-        bg.setCornerRadius(dp(10));
+        bg.setCornerRadius(dp(999));
         btn.setBackground(bg);
         btn.setStateListAnimator(null);
         return btn;
     }
 
     private void setupInsets() {
-        // Only Android 11+ (API 30+) runs edge-to-edge (setDecorFitsSystemWindows(false));
-        // Android 7-10 fits system windows natively via windowSoftInputMode=adjustResize.
         if (Build.VERSION.SDK_INT >= 30) {
             Api30Helper.attachRootInsets(rootLayout, topInsetSpacer, bottomInsetSpacer, contentFrame);
         }
@@ -787,7 +858,6 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(!isPopup);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
-        // Clean User-Agent by removing the embedded WebView marker
         try {
             String defaultUa = settings.getUserAgentString();
             if (defaultUa != null) {
@@ -824,7 +894,11 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void checkForUpdate() {
-            mainHandler.post(() -> UpdateChecker.checkForUpdate(MainActivity.this, true));
+            mainHandler.post(() -> UpdateChecker.checkForUpdate(MainActivity.this, true, hasUpdate -> {
+                if (nativeNavBar != null) {
+                    nativeNavBar.setUpdateAvailableDot(hasUpdate);
+                }
+            }));
         }
 
         @JavascriptInterface
@@ -833,36 +907,62 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void injectNestedScrollDetector(WebView view, String url) {
+    /**
+     * Transforms ptuucd.github.io pages inside the App into a sleek mobile-first experience:
+     * - Curved deep-space gradient hero header with EE brand badge & frosted subtitle box
+     * - Compact single-row horizontal scrollable frosted pill actions (eliminating multi-row button walls)
+     * - Single-row horizontal category strip with electric gradient active pill
+     * - Elevated 20px rounded cards with warm amber top bar for pinned posts and pill CTAs
+     */
+    private void injectAppExperience(WebView view, String url) {
         if (view == null || url == null) return;
         try {
             Uri uri = Uri.parse(url);
             if (!isInternalHost(uri.getHost())) return;
             boolean onHome = isHomeUrl(url);
-            String homeButtonsJs = onHome
-                    ? ("var act=document.querySelector('.header-actions');"
-                    + "if(act&&!document.getElementById('hyj-app-update-btn')){"
-                    + "var rBtn=document.createElement('button');rBtn.type='button';rBtn.id='hyj-app-reminder-btn';"
-                    + "rBtn.className='header-btn header-btn-accent';rBtn.textContent='⏰ 自訂提醒';"
-                    + "rBtn.onclick=function(){if(window.HYJAppBridge)window.HYJAppBridge.openReminders();};"
-                    + "var uBtn=document.createElement('button');uBtn.type='button';uBtn.id='hyj-app-update-btn';"
-                    + "uBtn.className='header-btn';uBtn.style.borderColor='rgba(250,204,21,0.55)';uBtn.style.background='rgba(250,204,21,0.14)';uBtn.style.color='#FEF08A';uBtn.style.fontWeight='600';"
-                    + "uBtn.textContent='⬆️ 檢查更新';"
-                    + "uBtn.onclick=function(){if(window.HYJAppBridge)window.HYJAppBridge.checkForUpdate();};"
-                    + "act.appendChild(rBtn);act.appendChild(uBtn);}")
-                    : "";
+
+            String css =
+                    "html,body{overscroll-behavior-y:none;-webkit-tap-highlight-color:rgba(37,99,235,0.12);scroll-behavior:smooth;background:#EEF2F7 !important;}"
+                    + "button,.btn,.cat-btn,.header-btn,.bookmark-btn{-webkit-user-select:none;user-select:none;transition:transform 0.14s cubic-bezier(.2,.8,.2,1),opacity 0.14s ease,box-shadow 0.18s ease !important;}"
+                    + "button:active,.btn:active,.cat-btn:active,.header-btn:active,.post-card:active{transform:scale(0.975) !important;}"
+                    + "header{position:relative !important;overflow:hidden !important;background:linear-gradient(155deg,#090F24 0%,#132557 58%,#1E3A8A 100%) !important;border-radius:0 0 26px 26px !important;padding:18px 18px 20px !important;box-shadow:0 12px 30px rgba(9,15,36,0.22) !important;}"
+                    + "header::before{content:'';position:absolute;top:-54px;right:-36px;width:190px;height:190px;border-radius:50%;background:radial-gradient(circle,rgba(56,189,248,0.24) 0%,rgba(250,204,21,0.10) 45%,transparent 72%);pointer-events:none;}"
+                    + ".header-inner{position:relative;z-index:1;gap:12px !important;}"
+                    + ".header-inner>div:first-child{width:100% !important;}"
+                    + "header h1{display:flex !important;align-items:center !important;gap:9px !important;font-size:24px !important;font-weight:800 !important;letter-spacing:0.02em !important;}"
+                    + "#site-title::before{content:'⚡ EE';display:inline-flex;align-items:center;justify-content:center;padding:3px 10px;border-radius:999px;background:linear-gradient(135deg,#FACC15,#F59E0B);color:#0B132B;font-size:11.5px;font-weight:900;letter-spacing:0.04em;box-shadow:0 2px 10px rgba(250,204,21,0.42);}"
+                    + "header p{margin:10px 0 0 !important;padding:10px 13px !important;background:rgba(255,255,255,0.08) !important;border:1px solid rgba(255,255,255,0.13) !important;border-radius:13px !important;color:#CBD5E1 !important;font-size:12.5px !important;line-height:1.55 !important;backdrop-filter:blur(8px);}"
+                    + ".header-actions{display:flex !important;flex-wrap:nowrap !important;overflow-x:auto !important;-webkit-overflow-scrolling:touch;gap:8px !important;width:100% !important;padding:2px 0 4px !important;scrollbar-width:none;}"
+                    + ".header-actions::-webkit-scrollbar{display:none;}"
+                    + ".header-btn{border-radius:999px !important;padding:8px 14px !important;font-size:13px !important;font-weight:600 !important;white-space:nowrap !important;flex-shrink:0 !important;background:rgba(255,255,255,0.11) !important;border:1px solid rgba(255,255,255,0.18) !important;color:#F8FAFC !important;backdrop-filter:blur(8px);}"
+                    + ".header-btn-user{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-color:rgba(147,197,253,0.45) !important;box-shadow:0 4px 12px rgba(37,99,235,0.35) !important;}"
+                    + ".header-btn-admin{background:linear-gradient(135deg,#0D9488,#0F766E) !important;border-color:rgba(94,234,212,0.40) !important;}"
+                    + ".header-btn-space{background:linear-gradient(135deg,#7C3AED,#6D28D9) !important;border-color:rgba(196,181,253,0.40) !important;}"
+                    + ".container{margin:16px auto 28px !important;padding:0 15px !important;}"
+                    + ".category-bar{display:flex !important;flex-wrap:nowrap !important;overflow-x:auto !important;-webkit-overflow-scrolling:touch;gap:8px !important;padding:2px 2px 8px !important;margin-bottom:14px !important;scrollbar-width:none;}"
+                    + ".category-bar::-webkit-scrollbar{display:none;}"
+                    + ".cat-btn{white-space:nowrap !important;flex-shrink:0 !important;border-radius:999px !important;padding:8px 14px !important;font-size:13px !important;font-weight:600 !important;border:1px solid #E2E8F0 !important;box-shadow:0 2px 8px rgba(15,23,42,0.04) !important;}"
+                    + ".cat-btn.active{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-color:transparent !important;color:#FFF !important;box-shadow:0 6px 14px rgba(37,99,235,0.30) !important;}"
+                    + ".post-grid{gap:16px !important;}"
+                    + ".post-card,.portal-lb-card,.timeline-item{border-radius:20px !important;border:1px solid rgba(226,232,240,0.95) !important;box-shadow:0 8px 24px rgba(15,23,42,0.06),0 1px 3px rgba(15,23,42,0.03) !important;}"
+                    + ".post-card.is-pinned{border-color:rgba(226,232,240,0.95) !important;border-top:4px solid #F59E0B !important;box-shadow:0 10px 26px rgba(245,158,11,0.11),0 2px 6px rgba(15,23,42,0.04) !important;}"
+                    + ".post-body{padding:18px 18px 16px !important;}"
+                    + ".post-title{font-size:17.5px !important;font-weight:800 !important;letter-spacing:-0.01em !important;}"
+                    + ".post-footer{padding-top:12px !important;border-top:1px solid #F1F5F9 !important;}"
+                    + ".read-hint{display:inline-flex !important;align-items:center !important;background:#EFF6FF !important;color:#1D4ED8 !important;padding:6px 13px !important;border-radius:999px !important;font-size:12.5px !important;font-weight:700 !important;}"
+                    + ".btn{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-radius:11px !important;padding:8px 16px !important;font-weight:600 !important;box-shadow:0 4px 12px rgba(37,99,235,0.24) !important;}"
+                    + ".quiz-progress-box{border-radius:12px !important;background:#F8FAFC !important;border:1px solid #E2E8F0 !important;}"
+                    + ".quiz-progress-fill{background:linear-gradient(90deg,#2563EB,#6366F1) !important;}"
+                    + ".modal{border-radius:22px !important;box-shadow:0 24px 48px rgba(15,23,42,0.28) !important;}"
+                    + ".modal-backdrop{backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);}";
+
+            String escapedCss = css.replace("\\", "\\\\").replace("'", "\\'");
             String js = "(function(){"
-                    + "if(!document.getElementById('hyj-app-polish-css')){"
-                    + "var st=document.createElement('style');st.id='hyj-app-polish-css';"
-                    + "st.textContent="
-                    + "'html,body{overscroll-behavior-y:none;-webkit-tap-highlight-color:rgba(37,99,235,0.12);scroll-behavior:smooth;}'"
-                    + "+'button,.btn,.cat-btn,.header-btn,.bookmark-btn{-webkit-user-select:none;user-select:none;transition:transform 0.12s ease,opacity 0.12s ease,box-shadow 0.15s ease !important;}'"
-                    + "+'button:active,.btn:active,.cat-btn:active,.header-btn:active{transform:scale(0.965) !important;opacity:0.92 !important;}'"
-                    + "+'.post-card,.portal-lb-card,.timeline-item{border-radius:16px !important;box-shadow:0 4px 16px rgba(15,23,42,0.06) !important;}'"
-                    + "+'header{background:linear-gradient(135deg,#0B132B 0%,#16285A 100%) !important;}';"
+                    + "var st=document.getElementById('hyj-app-polish-css');"
+                    + "if(!st){st=document.createElement('style');st.id='hyj-app-polish-css';"
                     + "(document.head||document.documentElement).appendChild(st);}"
-                    + homeButtonsJs
-                    + "if(window.__hyjPtrBound)return;window.__hyjPtrBound=true;"
+                    + "st.textContent='" + escapedCss + "';"
+                    + "if(!window.__hyjPtrBound){window.__hyjPtrBound=true;"
                     + "window.addEventListener('touchstart',function(e){"
                     + "try{"
                     + "var s=false,el=e.target;"
@@ -871,7 +971,47 @@ public class MainActivity extends Activity {
                     + "el=el.parentElement;}"
                     + "if(window.HYJRefreshBridge)window.HYJRefreshBridge.setInnerScrolled(s);"
                     + "}catch(_){}"
-                    + "},{passive:true,capture:true});"
+                    + "},{passive:true,capture:true});}"
+                    + "})();";
+
+            view.evaluateJavascript(js, null);
+            injectDarkModeCss(view, url);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void injectDarkModeCss(WebView view, String url) {
+        if (view == null || url == null) return;
+        try {
+            Uri uri = Uri.parse(url);
+            if (!isInternalHost(uri.getHost())) return;
+            if (!darkModeEnabled) {
+                view.evaluateJavascript(
+                        "(function(){var d=document.getElementById('hyj-app-dark-css');if(d)d.remove();})();",
+                        null);
+                return;
+            }
+            String darkCss =
+                    "html,body{background:#0B1220 !important;color:#E2E8F0 !important;}"
+                    + ".post-card,.portal-lb-card,.timeline-item,.modal,.card,.panel,.section-card{background:#131D33 !important;border-color:#23314D !important;color:#E2E8F0 !important;box-shadow:0 10px 26px rgba(0,0,0,0.35) !important;}"
+                    + ".post-card.is-pinned{border-color:#23314D !important;border-top:4px solid #F59E0B !important;}"
+                    + ".post-title,h1,h2,h3,h4,.portal-lb-head h2,.modal-title{color:#F8FAFC !important;}"
+                    + ".post-excerpt,.date,.empty-msg,p,li{color:#CBD5E1 !important;}"
+                    + ".post-footer{border-top-color:#1E293B !important;}"
+                    + ".cat-btn{background:#131D33 !important;border-color:#263554 !important;color:#CBD5E1 !important;}"
+                    + ".cat-count{background:#1E293B !important;color:#94A3B8 !important;}"
+                    + ".read-hint{background:#1E3A8A !important;color:#BFDBFE !important;}"
+                    + ".bookmark-btn{background:#1E293B !important;border-color:#334155 !important;color:#CBD5E1 !important;}"
+                    + ".quiz-progress-box{background:#0F172A !important;border-color:#23314D !important;color:#CBD5E1 !important;}"
+                    + "input,select,textarea{background:#0F172A !important;color:#F8FAFC !important;border-color:#334155 !important;}"
+                    + "table th{background:#1E293B !important;color:#F8FAFC !important;}table td,table th{border-color:#334155 !important;}";
+
+            String escaped = darkCss.replace("\\", "\\\\").replace("'", "\\'");
+            String js = "(function(){"
+                    + "var d=document.getElementById('hyj-app-dark-css');"
+                    + "if(!d){d=document.createElement('style');d.id='hyj-app-dark-css';"
+                    + "(document.head||document.documentElement).appendChild(d);}"
+                    + "d.textContent='" + escaped + "';"
                     + "})();";
             view.evaluateJavascript(js, null);
         } catch (Throwable ignored) {
@@ -911,8 +1051,11 @@ public class MainActivity extends Activity {
                 if (!hasMainFrameError) {
                     hideErrorOverlay();
                 }
+                if (nativeNavBar != null) {
+                    nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
+                }
+                injectAppExperience(view, url);
                 scheduleDismissSplash();
-                injectNestedScrollDetector(view, url);
                 flushCookiesSafely();
             }
 
@@ -924,7 +1067,6 @@ public class MainActivity extends Activity {
                     }
                     scheduleDismissSplash();
                     int code = error != null ? error.getErrorCode() : -1;
-                    // Ignore cancellation errors triggered by quick link clicks
                     if (code == WebViewClient.ERROR_UNKNOWN) {
                         return;
                     }
@@ -1023,7 +1165,7 @@ public class MainActivity extends Activity {
                 fullscreenContainer.addView(view, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 fullscreenContainer.setVisibility(View.VISIBLE);
-                if (reminderFab != null) reminderFab.setVisibility(View.GONE);
+                if (nativeNavBar != null) nativeNavBar.setVisibility(View.GONE);
                 webView.setVisibility(View.GONE);
             }
 
@@ -1049,7 +1191,7 @@ public class MainActivity extends Activity {
         if ("http".equals(scheme) || "https".equals(scheme)) {
             String host = uri.getHost();
             if (isInternalHost(host)) {
-                return false; // Stay inside main WebView
+                return false;
             }
             if (allowAuthInCurrent && isAuthHost(host)) {
                 return false;
@@ -1086,7 +1228,6 @@ public class MainActivity extends Activity {
                 String host = uri.getHost();
 
                 if (("http".equals(scheme) || "https".equals(scheme)) && isInternalHost(host)) {
-                    // Open HYJ quiz links right inside the main app WebView!
                     if (webView != null) {
                         applyNetworkCacheMode(false);
                         webView.loadUrl(uri.toString());
@@ -1100,7 +1241,6 @@ public class MainActivity extends Activity {
                     return false;
                 }
 
-                // External link (e.g. Google Drive) -> open in system app/browser
                 openExternalUri(uri);
                 dismissPopupDialog();
                 return true;
@@ -1144,16 +1284,15 @@ public class MainActivity extends Activity {
         Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
         LinearLayout wrapper = new LinearLayout(this);
         wrapper.setOrientation(LinearLayout.VERTICAL);
-        wrapper.setBackgroundColor(Color.parseColor("#0F172A"));
+        wrapper.setBackgroundColor(Color.parseColor("#0B132B"));
         if (Build.VERSION.SDK_INT >= 30) {
             Api30Helper.attachPaddingInsets(wrapper);
         }
 
-        // Top bar with title and close button
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(Color.parseColor("#0F172A"));
+        header.setBackgroundColor(Color.parseColor("#0B132B"));
         header.setPadding(dp(16), dp(12), dp(12), dp(12));
 
         TextView title = new TextView(this);
@@ -1218,7 +1357,6 @@ public class MainActivity extends Activity {
         Uri uri = Uri.parse(url);
         String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
 
-        // Google Drive downloads are best opened by the Drive app or Chrome
         if (host.endsWith("drive.google.com") || host.endsWith("docs.google.com")
                 || (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme()))) {
             openExternalUri(uri);
@@ -1317,7 +1455,9 @@ public class MainActivity extends Activity {
         if (customView == null) return;
         fullscreenContainer.removeView(customView);
         fullscreenContainer.setVisibility(View.GONE);
-        if (reminderFab != null) reminderFab.setVisibility(View.VISIBLE);
+        if (nativeNavBar != null && splashDismissed) {
+            nativeNavBar.setVisibility(View.VISIBLE);
+        }
         if (webView != null) {
             webView.setVisibility(View.VISIBLE);
         }
@@ -1409,6 +1549,9 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateReminderBadge();
+        if (nativeNavBar != null) {
+            nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
+        }
         if (webView != null) {
             webView.onResume();
         }
@@ -1461,22 +1604,23 @@ public class MainActivity extends Activity {
      * Isolated API 30+ (Android 11+) helpers so older ART versions never touch API 30 classes.
      */
     private static final class Api30Helper {
-        static void configureSystemBars(Window window, View decorView) {
+        static void configureSystemBars(Window window, View decorView, boolean lightNavIcons) {
             window.setDecorFitsSystemWindows(false);
-            applyBarAppearance(window);
+            applyBarAppearance(window, lightNavIcons);
             decorView.post(() -> {
                 try {
-                    applyBarAppearance(window);
+                    applyBarAppearance(window, lightNavIcons);
                 } catch (Throwable ignored) {
                 }
             });
         }
 
-        private static void applyBarAppearance(Window window) {
+        private static void applyBarAppearance(Window window, boolean lightNavIcons) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
+                int appearance = lightNavIcons ? WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0;
                 controller.setSystemBarsAppearance(
-                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                        appearance,
                         WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
                 );
