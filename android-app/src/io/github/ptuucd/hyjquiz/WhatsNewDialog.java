@@ -30,15 +30,18 @@ public final class WhatsNewDialog {
     private static final String PREFS_META = "hyj_app_meta_prefs";
     private static final String KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code";
 
+    private static final String PREFS_UI = "hyj_app_ui_prefs";
+    private static final String KEY_DARK_MODE = "dark_mode_enabled";
+
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🫧", "#DBEAFE", "懸浮液態玻璃底部導覽列",
-                    "底部導覽列改為半透明圓角玻璃膠囊懸浮設計，帶頂部高光反光與立體玻璃邊框，並自動避讓題庫懸浮同步列。"},
-            {"📝", "#DCFCE7", "修復題庫內頁標題與按鈕樣式衝突",
-                    "首頁專屬樣式不再干擾刷題子頁面，修復內頁頂部標題變暗看不清、按鈕強制變藍底與底部同步列重疊的問題。"},
-            {"🌙", "#EDE9FE", "深色模式全面精調（含工具列與內頁）",
-                    "修正黃底螢光筆在深色模式反白看不清的問題，工具設定彈窗與各題庫子頁皆支援高對比護眼深色配色。"},
+            {"✨", "#DBEAFE", "全新現代化檢查更新彈窗",
+                    "淘汰舊版系統白框與原始網址文字，改為品牌化圓角更新卡片，自動解析重點條列並同步支援深色模式。"},
+            {"🫧", "#EDE9FE", "懸浮液態玻璃底部導覽列",
+                    "半透明圓角玻璃膠囊懸浮設計，帶頂部玻璃高光反光與立體邊框，並自動避讓題庫懸浮同步列。"},
+            {"📝", "#DCFCE7", "題庫內頁樣式與深色模式全面優化",
+                    "修復刷題子頁頂部標題、按鈕與同步列衝突，首頁螢光筆、工具選單、更新彈窗與題庫子頁皆支援護眼深色。"},
             {"⚡", "#FEF3C7", "EE 徽章對比重校＋消除按鈕列裁切",
-                    "改為深藍金框玻璃 EE 徽章搭配平衡字重 HYJ，並修復頂部按鈕列右側硬切與下方陰影被截斷問題。"}
+                    "深藍金框玻璃 EE 徽章搭配平衡字重 HYJ，頂部按鈕列滿版延伸並加入右側柔光淡出。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -55,6 +58,15 @@ public final class WhatsNewDialog {
     private WhatsNewDialog() {
     }
 
+    private static boolean isDarkModeEnabled(Context ctx) {
+        try {
+            return ctx.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_DARK_MODE, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     @SuppressWarnings("deprecation")
     public static long getCurrentVersionCode(Context context) {
         try {
@@ -67,7 +79,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 6L;
+        return 9L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {
@@ -110,7 +122,9 @@ public final class WhatsNewDialog {
     }
 
     private static void showSheet(Activity activity, boolean isUpgrade, Runnable onOpenReminders) {
-        final Dialog sheet = new Dialog(activity, android.R.style.Theme_Material_Light_Dialog);
+        final boolean dark = isDarkModeEnabled(activity);
+        final Dialog sheet = new Dialog(activity,
+                dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
         sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         String versionName = UpdateChecker.getCurrentVersionName(activity);
@@ -118,9 +132,12 @@ public final class WhatsNewDialog {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable rootBg = new GradientDrawable();
-        rootBg.setColor(Color.WHITE);
+        rootBg.setColor(Color.parseColor(dark ? "#111827" : "#FFFFFF"));
         float r = dp(activity, 24);
         rootBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        if (dark) {
+            rootBg.setStroke(dp(activity, 1), Color.argb(36, 226, 232, 240));
+        }
         root.setBackground(rootBg);
 
         // Top Hero Banner inside Sheet
@@ -128,7 +145,9 @@ public final class WhatsNewDialog {
         hero.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable heroBg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.parseColor("#0B132B"), Color.parseColor("#1D3B8B")}
+                dark
+                        ? new int[]{Color.parseColor("#0B1120"), Color.parseColor("#182C58")}
+                        : new int[]{Color.parseColor("#0B132B"), Color.parseColor("#1D3B8B")}
         );
         heroBg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         hero.setBackground(heroBg);
@@ -207,32 +226,32 @@ public final class WhatsNewDialog {
         body.setPadding(dp(activity, 18), dp(activity, 16), dp(activity, 18), dp(activity, 12));
 
         if (isUpgrade) {
-            body.addView(createGroupHeader(activity, "✨ v" + versionName + " 本次更新亮點"));
+            body.addView(createGroupHeader(activity, "✨ v" + versionName + " 本次更新亮點", dark));
             for (String[] row : UPDATE_NOTES_V120) {
-                body.addView(createFeatureCard(activity, row[0], row[1], row[2], row[3]));
+                body.addView(createFeatureCard(activity, row[0], row[1], row[2], row[3], dark));
             }
-            TextView secondHeader = createGroupHeader(activity, "📱 App 版專屬強化特色");
+            TextView secondHeader = createGroupHeader(activity, "📱 App 版專屬強化特色", dark);
             LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             shLp.topMargin = dp(activity, 8);
             shLp.bottomMargin = dp(activity, 8);
             body.addView(secondHeader, shLp);
             for (String[] row : APP_EXCLUSIVE_FEATURES) {
-                body.addView(createFeatureCard(activity, row[0], row[1], row[2], row[3]));
+                body.addView(createFeatureCard(activity, row[0], row[1], row[2], row[3], dark));
             }
         } else {
-            body.addView(createGroupHeader(activity, "📱 App 版比網頁版多了什麼？"));
+            body.addView(createGroupHeader(activity, "📱 App 版比網頁版多了什麼？", dark));
             for (String[] row : APP_EXCLUSIVE_FEATURES) {
-                body.addView(createFeatureCard(activity, row[0], row[1], row[2], row[3]));
+                body.addView(createFeatureCard(activity, row[0], row[1], row[2], row[3], dark));
             }
-            TextView secondHeader = createGroupHeader(activity, "✨ v" + versionName + " 最新機能");
+            TextView secondHeader = createGroupHeader(activity, "✨ v" + versionName + " 最新機能", dark);
             LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             shLp.topMargin = dp(activity, 8);
             shLp.bottomMargin = dp(activity, 8);
             body.addView(secondHeader, shLp);
             for (String[] row : UPDATE_NOTES_V120) {
-                body.addView(createFeatureCard(activity, row[0], row[1], row[2], row[3]));
+                body.addView(createFeatureCard(activity, row[0], row[1], row[2], row[3], dark));
             }
         }
 
@@ -243,7 +262,7 @@ public final class WhatsNewDialog {
         // Footer Buttons
         LinearLayout footer = new LinearLayout(activity);
         footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setBackgroundColor(Color.WHITE);
+        footer.setBackgroundColor(Color.parseColor(dark ? "#131B2E" : "#FFFFFF"));
         footer.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 16));
         footer.setElevation(dp(activity, 8));
 
@@ -251,7 +270,7 @@ public final class WhatsNewDialog {
             Button remBtn = new Button(activity);
             remBtn.setText("⏰ 設定提醒");
             remBtn.setAllCaps(false);
-            remBtn.setTextColor(Color.parseColor("#1D4ED8"));
+            remBtn.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#1D4ED8"));
             remBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             remBtn.setTypeface(Typeface.DEFAULT_BOLD);
             remBtn.setPadding(dp(activity, 16), dp(activity, 12), dp(activity, 16), dp(activity, 12));
@@ -259,9 +278,9 @@ public final class WhatsNewDialog {
             remBtn.setMinimumHeight(0);
             remBtn.setStateListAnimator(null);
             GradientDrawable rBg = new GradientDrawable();
-            rBg.setColor(Color.parseColor("#EFF6FF"));
+            rBg.setColor(dark ? Color.argb(42, 59, 130, 246) : Color.parseColor("#EFF6FF"));
             rBg.setCornerRadius(dp(activity, 999));
-            rBg.setStroke(dp(activity, 1), Color.parseColor("#BFDBFE"));
+            rBg.setStroke(dp(activity, 1), dark ? Color.argb(80, 96, 165, 250) : Color.parseColor("#BFDBFE"));
             remBtn.setBackground(rBg);
             remBtn.setOnClickListener(v -> {
                 sheet.dismiss();
@@ -306,10 +325,10 @@ public final class WhatsNewDialog {
         sheet.show();
     }
 
-    private static TextView createGroupHeader(Context ctx, String text) {
+    private static TextView createGroupHeader(Context ctx, String text, boolean dark) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextColor(Color.parseColor("#0F172A"));
+        tv.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -320,15 +339,15 @@ public final class WhatsNewDialog {
     }
 
     private static LinearLayout createFeatureCard(Context ctx, String emoji, String iconBgHex,
-                                                  String titleText, String descText) {
+                                                  String titleText, String descText, boolean dark) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#F8FAFC"));
+        bg.setColor(Color.parseColor(dark ? "#1A243C" : "#F8FAFC"));
         bg.setCornerRadius(dp(ctx, 14));
-        bg.setStroke(dp(ctx, 1), Color.parseColor("#E2E8F0"));
+        bg.setStroke(dp(ctx, 1), dark ? Color.argb(26, 255, 255, 255) : Color.parseColor("#E2E8F0"));
         card.setBackground(bg);
 
         TextView icon = new TextView(ctx);
@@ -336,7 +355,7 @@ public final class WhatsNewDialog {
         icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         icon.setGravity(Gravity.CENTER);
         GradientDrawable iBg = new GradientDrawable();
-        iBg.setColor(Color.parseColor(iconBgHex));
+        iBg.setColor(dark ? Color.argb(46, 96, 165, 250) : Color.parseColor(iconBgHex));
         iBg.setCornerRadius(dp(ctx, 12));
         icon.setBackground(iBg);
         LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(ctx, 40), dp(ctx, 40));
@@ -348,14 +367,14 @@ public final class WhatsNewDialog {
 
         TextView t = new TextView(ctx);
         t.setText(titleText);
-        t.setTextColor(Color.parseColor("#0F172A"));
+        t.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         col.addView(t);
 
         TextView d = new TextView(ctx);
         d.setText(descText);
-        d.setTextColor(Color.parseColor("#475569"));
+        d.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#475569"));
         d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         d.setLineSpacing(dp(ctx, 2), 1.0f);
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
