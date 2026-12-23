@@ -66,8 +66,8 @@ public class MainActivity extends Activity {
     private static final String INTERNAL_HOST = "ptuucd.github.io";
     private static final int FILE_CHOOSER_REQUEST_CODE = 1001;
     private static final long BACK_EXIT_INTERVAL_MS = 2000L;
-    private static final long SPLASH_MIN_MS = 450L;
-    private static final long SPLASH_MAX_MS = 2000L;
+    private static final long SPLASH_MIN_MS = 1650L;
+    private static final long SPLASH_MAX_MS = 2800L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -82,8 +82,8 @@ public class MainActivity extends Activity {
     private TextView errorDetailText;
     private volatile boolean innerContainerScrolled = false;
 
-    // Branded EE Splash Screen overlay
-    private LinearLayout splashOverlay;
+    // Branded EE Lightning Strike Splash Screen overlay
+    private SplashAnimationView splashOverlay;
     private long splashStartMs = 0L;
     private boolean splashDismissed = false;
     private final Runnable splashForceHideRunnable = this::dismissSplashNow;
@@ -278,79 +278,38 @@ public class MainActivity extends Activity {
         contentFrame.addView(fullscreenContainer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Branded EE Lightning Splash Screen overlay (cold launch only)
+        // Branded EE Lightning Strike Splash Screen overlay (cold launch only)
         if (showSplash) {
-            splashOverlay = buildSplashOverlay();
+            topInsetSpacer.setBackgroundColor(Color.parseColor("#070C1D"));
+            splashOverlay = new SplashAnimationView(this);
+            splashOverlay.setOnClickListener(v -> {
+                if (SystemClock.uptimeMillis() - splashStartMs > 950L) {
+                    dismissSplashNow();
+                }
+            });
             contentFrame.addView(splashOverlay, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             splashStartMs = SystemClock.uptimeMillis();
             splashDismissed = false;
+            splashOverlay.post(() -> {
+                if (!splashDismissed && splashOverlay != null) {
+                    splashStartMs = SystemClock.uptimeMillis();
+                    splashOverlay.startAnimation();
+                }
+            });
             mainHandler.postDelayed(splashForceHideRunnable, SPLASH_MAX_MS);
         } else {
             splashDismissed = true;
         }
 
         bottomInsetSpacer = new View(this);
-        bottomInsetSpacer.setBackgroundColor(Color.parseColor("#F8FAFC"));
+        bottomInsetSpacer.setBackgroundColor(showSplash
+                ? Color.parseColor("#070C1D")
+                : Color.parseColor("#F8FAFC"));
         rootLayout.addView(bottomInsetSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
         setContentView(rootLayout);
-    }
-
-    private LinearLayout buildSplashOverlay() {
-        LinearLayout overlay = new LinearLayout(this);
-        overlay.setOrientation(LinearLayout.VERTICAL);
-        overlay.setGravity(Gravity.CENTER);
-        overlay.setBackgroundColor(Color.parseColor("#0D142B"));
-        overlay.setClickable(true);
-        overlay.setFocusable(true);
-
-        ImageView logo = new ImageView(this);
-        try {
-            logo.setImageResource(R.drawable.splash_logo);
-        } catch (Throwable ignored) {
-        }
-        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(116), dp(116));
-        logoLp.bottomMargin = dp(20);
-        overlay.addView(logo, logoLp);
-
-        TextView title = new TextView(this);
-        title.setText("HYJ 刷題");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setGravity(Gravity.CENTER);
-        overlay.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("EE 刷題導覽・錯題雲端同步");
-        subtitle.setTextColor(Color.parseColor("#93C5FD"));
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        subtitle.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(6);
-        subLp.bottomMargin = dp(28);
-        overlay.addView(subtitle, subLp);
-
-        ProgressBar spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
-        overlay.addView(spinner);
-
-        // Subtle entrance scale animation
-        logo.setScaleX(0.86f);
-        logo.setScaleY(0.86f);
-        logo.setAlpha(0.2f);
-        logo.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .alpha(1f)
-                .setDuration(320)
-                .setInterpolator(new DecelerateInterpolator())
-                .start();
-
-        return overlay;
     }
 
     private void scheduleDismissSplash() {
@@ -369,12 +328,19 @@ public class MainActivity extends Activity {
         if (splashDismissed || splashOverlay == null) return;
         splashDismissed = true;
         mainHandler.removeCallbacks(splashForceHideRunnable);
-        final View target = splashOverlay;
+        if (topInsetSpacer != null) {
+            topInsetSpacer.setBackgroundColor(Color.parseColor("#0F172A"));
+        }
+        if (bottomInsetSpacer != null) {
+            bottomInsetSpacer.setBackgroundColor(Color.parseColor("#F8FAFC"));
+        }
+        final SplashAnimationView target = splashOverlay;
         target.animate()
                 .alpha(0f)
-                .setDuration(260)
+                .setDuration(280)
                 .setInterpolator(new DecelerateInterpolator())
                 .withEndAction(() -> {
+                    target.stopAnimation();
                     target.setVisibility(View.GONE);
                     if (target.getParent() instanceof ViewGroup) {
                         ((ViewGroup) target.getParent()).removeView(target);
