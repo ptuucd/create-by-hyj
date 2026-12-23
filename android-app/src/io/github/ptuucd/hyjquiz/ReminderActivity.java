@@ -569,14 +569,8 @@ public class ReminderActivity extends Activity {
                 Toast.makeText(this, "請先允許通知權限再測試提醒", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (!item.enabled || item.isCompleted()) {
-                item.enabled = true;
-                item.completedDate = "";
-                ReminderManager.addOrUpdateReminder(this, item);
-            }
             ReminderManager.triggerTestReminderNow(this, item.id);
-            Toast.makeText(this, "已發送測試通知！", Toast.LENGTH_SHORT).show();
-            refreshUi();
+            Toast.makeText(this, "已發送測試通知（不會影響正式提醒與排程）", Toast.LENGTH_SHORT).show();
         });
         addWithRightMargin(actionsRow, testBtn, dp(8));
 

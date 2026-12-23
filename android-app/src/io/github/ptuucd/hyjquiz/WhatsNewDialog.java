@@ -34,14 +34,14 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
+            {"🧪", "#DCFCE7", "修復「測試提醒」誤關閉正式提醒問題",
+                    "按下「測試」改為純通知預覽，不再自動標記已完成、不會關閉單次提醒開關，也不會干擾原本設定的正式排程。"},
             {"✨", "#DBEAFE", "全新現代化檢查更新彈窗",
                     "淘汰舊版系統白框與原始網址文字，改為品牌化圓角更新卡片，自動解析重點條列並同步支援深色模式。"},
             {"🫧", "#EDE9FE", "懸浮液態玻璃底部導覽列",
                     "半透明圓角玻璃膠囊懸浮設計，帶頂部玻璃高光反光與立體邊框，並自動避讓題庫懸浮同步列。"},
-            {"📝", "#DCFCE7", "題庫內頁樣式與深色模式全面優化",
-                    "修復刷題子頁頂部標題、按鈕與同步列衝突，首頁螢光筆、工具選單、更新彈窗與題庫子頁皆支援護眼深色。"},
-            {"⚡", "#FEF3C7", "EE 徽章對比重校＋消除按鈕列裁切",
-                    "深藍金框玻璃 EE 徽章搭配平衡字重 HYJ，頂部按鈕列滿版延伸並加入右側柔光淡出。"}
+            {"🌙", "#FEF3C7", "首頁／題庫內頁樣式與深色模式優化",
+                    "修復刷題子頁標頭與按鈕衝突、深色模式螢光筆與 Logo 對比，並全面同步彈窗深色介面。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -79,7 +79,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 9L;
+        return 10L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

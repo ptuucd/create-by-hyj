@@ -28,6 +28,10 @@ public class ReminderReceiver extends BroadcastReceiver {
                         : ("✅ 已完成「" + done.title + "」，今日不再重複提醒！");
                 Toast.makeText(context.getApplicationContext(), msg, Toast.LENGTH_SHORT).show();
             }
+        } else if (ReminderManager.ACTION_DISMISS_TEST.equals(action)) {
+            ReminderManager.cancelTestNotification(context.getApplicationContext(), id);
+            Toast.makeText(context.getApplicationContext(),
+                    "已關閉測試通知（正式提醒維持不變）", Toast.LENGTH_SHORT).show();
         }
     }
 }

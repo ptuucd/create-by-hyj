@@ -29,8 +29,10 @@ public final class ReminderManager {
 
     public static final String ACTION_REMINDER_TRIGGER = "io.github.ptuucd.hyjquiz.ACTION_REMINDER_TRIGGER";
     public static final String ACTION_MARK_DONE = "io.github.ptuucd.hyjquiz.ACTION_MARK_DONE";
+    public static final String ACTION_DISMISS_TEST = "io.github.ptuucd.hyjquiz.ACTION_DISMISS_TEST";
     public static final String ACTION_REMINDERS_CHANGED = "io.github.ptuucd.hyjquiz.ACTION_REMINDERS_CHANGED";
     public static final String EXTRA_REMINDER_ID = "reminder_id";
+    private static final int TEST_NOTIFY_ID_OFFSET = 500000;
 
     public static final int MODE_ONCE = 0;
     public static final int MODE_DAILY = 1;
@@ -482,7 +484,7 @@ public final class ReminderManager {
         target.naggingActive = true;
 
         // Display heads-up notification with custom title, custom/template message, and "✓ 已完成"
-        showReminderNotification(context, target);
+        showReminderNotification(context, target, false);
 
         if (target.repeatIntervalMinutes > 0) {
             saveReminders(context, items);
@@ -500,8 +502,22 @@ public final class ReminderManager {
         }
     }
 
+    /**
+     * Fires a pure preview notification without mutating reminder state, completion status,
+     * enabled toggle, or scheduled AlarmManager alarms.
+     */
     public static synchronized void triggerTestReminderNow(Context context, int id) {
-        handleAlarmTrigger(context, id);
+        List<ReminderItem> items = loadReminders(context);
+        for (ReminderItem item : items) {
+            if (item.id == id) {
+                showReminderNotification(context, item, true);
+                return;
+            }
+        }
+    }
+
+    public static void cancelTestNotification(Context context, int id) {
+        cancelNotification(context, id + TEST_NOTIFY_ID_OFFSET);
     }
 
     public static synchronized void rescheduleAll(Context context) {
@@ -677,8 +693,20 @@ public final class ReminderManager {
         );
     }
 
+    private static PendingIntent buildDismissTestPendingIntent(Context context, int id) {
+        Intent intent = new Intent(context, ReminderReceiver.class);
+        intent.setAction(ACTION_DISMISS_TEST);
+        intent.putExtra(EXTRA_REMINDER_ID, id);
+        return PendingIntent.getBroadcast(
+                context,
+                id + 400000,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
     @SuppressWarnings("deprecation")
-    private static void showReminderNotification(Context context, ReminderItem item) {
+    private static void showReminderNotification(Context context, ReminderItem item, boolean isTest) {
         ensureNotificationChannel(context);
 
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -688,7 +716,7 @@ public final class ReminderManager {
         openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent contentPi = PendingIntent.getActivity(
                 context,
-                item.id + 200000,
+                item.id + (isTest ? 600000 : 200000),
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
@@ -697,12 +725,15 @@ public final class ReminderManager {
         manageIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent managePi = PendingIntent.getActivity(
                 context,
-                item.id + 300000,
+                item.id + (isTest ? 700000 : 300000),
                 manageIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        PendingIntent donePi = buildMarkDonePendingIntent(context, item.id);
+        PendingIntent primaryActionPi = isTest
+                ? buildDismissTestPendingIntent(context, item.id)
+                : buildMarkDonePendingIntent(context, item.id);
+        String primaryActionLabel = isTest ? "關閉測試" : "✓ 已完成";
 
         String displayTitle = formatNotificationTitle(item);
         String bodyText = formatNotificationBody(item);
@@ -722,21 +753,24 @@ public final class ReminderManager {
                 .setContentText(bodyText)
                 .setStyle(new Notification.BigTextStyle().bigText(bodyText))
                 .setContentIntent(contentPi)
-                .setAutoCancel(false)
+                .setAutoCancel(isTest)
                 .setOnlyAlertOnce(false)
                 .setWhen(System.currentTimeMillis())
                 .setShowWhen(true)
                 .addAction(new Notification.Action.Builder(
-                        null, "✓ 已完成", donePi).build())
+                        null, primaryActionLabel, primaryActionPi).build())
                 .addAction(new Notification.Action.Builder(
                         null, "管理提醒", managePi).build());
 
-        if (item.snoozeCount >= 2) {
+        if (isTest) {
+            builder.setSubText("測試預覽（不影響正式提醒）");
+        } else if (item.snoozeCount >= 2) {
             builder.setSubText("第 " + item.snoozeCount + " 次提醒");
         }
 
+        int notifyId = isTest ? (item.id + TEST_NOTIFY_ID_OFFSET) : item.id;
         try {
-            nm.notify(item.id, builder.build());
+            nm.notify(notifyId, builder.build());
         } catch (SecurityException ignored) {
         } catch (Throwable ignored) {
         }
