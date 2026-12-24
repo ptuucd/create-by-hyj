@@ -1378,7 +1378,7 @@ public class ReminderActivity extends Activity {
         sheetRoot.addView(footer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        sheet.setContentView(sheetRoot);
+        sheet.setContentView(BottomSheetDragHelper.wrap(sheet, sheetRoot, true));
         Window w = sheet.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

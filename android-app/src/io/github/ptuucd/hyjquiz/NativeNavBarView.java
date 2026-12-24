@@ -1,5 +1,6 @@
 package io.github.ptuucd.hyjquiz;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -13,9 +14,13 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -24,7 +29,8 @@ import android.widget.TextView;
  * Floating translucent Liquid-Glass bottom navigation dock with:
  * - Translucent frosted glass capsule body (content subtly shows through as you scroll!)
  * - Directional light-refracting glass rim stroke & upper specular sheen highlight
- * - Glossy active inner glass lens pill + custom crisp vector Canvas icons
+ * - Interactive sliding glass lens pill: tap OR slide your finger horizontally across
+ *   the bottom bar to smoothly glide the glowing lens between tabs with haptic feedback!
  * - Reminder pending counter badge & update availability dot
  */
 public class NativeNavBarView extends FrameLayout {
@@ -45,14 +51,32 @@ public class NativeNavBarView extends FrameLayout {
     private final TextView reminderBadge;
     private final View updateDot;
 
-    // Pre-allocated glass surface paints
+    // Pre-allocated glass surface & sliding lens paints
     private final Paint glassFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glassSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glassBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lensFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lensBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lensSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     private final RectF capsuleRect = new RectF();
     private final RectF sheenRect = new RectF();
+    private final RectF lensRect = new RectF();
+    private final RectF lensSheenRect = new RectF();
 
     private int activeTab = TAB_HOME;
+    private int highlightedTab = TAB_HOME;
+    private float lensPos = 0f; // Continuous 0.0 .. 3.0 index for smooth glide
+    private ValueAnimator lensAnim;
+
+    // Interactive horizontal finger-slide state
+    private final int touchSlop;
+    private boolean isDragging = false;
+    private float downX = 0f;
+    private float downY = 0f;
+    private int downTab = TAB_HOME;
+    private float dragStretch = 0f; // Subtle plump/brighten feedback while sliding finger
+
     private boolean darkMode = false;
     private OnTabSelectedListener listener;
 
@@ -64,11 +88,19 @@ public class NativeNavBarView extends FrameLayout {
         setClipChildren(false);
         setClipToPadding(false);
         setElevation(dp(12));
+        setClickable(true);
+
+        touchSlop = Math.max(dp(8), ViewConfiguration.get(context).getScaledTouchSlop() / 2);
 
         glassFillPaint.setStyle(Paint.Style.FILL);
         glassSheenPaint.setStyle(Paint.Style.FILL);
         glassBorderPaint.setStyle(Paint.Style.STROKE);
         glassBorderPaint.setStrokeWidth(dpf(1.2f));
+
+        lensFillPaint.setStyle(Paint.Style.FILL);
+        lensBorderPaint.setStyle(Paint.Style.STROKE);
+        lensBorderPaint.setStrokeWidth(dpf(1.1f));
+        lensSheenPaint.setStyle(Paint.Style.FILL);
 
         setOutlineProvider(new ViewOutlineProvider() {
             @Override
@@ -93,16 +125,9 @@ public class NativeNavBarView extends FrameLayout {
             LinearLayout tabItem = new LinearLayout(context);
             tabItem.setOrientation(LinearLayout.VERTICAL);
             tabItem.setGravity(Gravity.CENTER);
-            tabItem.setClickable(true);
-            tabItem.setFocusable(true);
+            tabItem.setClickable(false);
+            tabItem.setFocusable(false);
             tabItem.setPadding(dp(4), dp(5), dp(4), dp(5));
-            tabItem.setOnClickListener(v -> {
-                v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(75).withEndAction(() ->
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()).start();
-                if (listener != null) {
-                    listener.onTabSelected(tabIdx);
-                }
-            });
 
             FrameLayout iconBox = new FrameLayout(context);
             iconBox.setClipChildren(false);
@@ -175,6 +200,8 @@ public class NativeNavBarView extends FrameLayout {
     public void setActiveTab(int index) {
         if (index < 0 || index >= 4) return;
         this.activeTab = index;
+        this.highlightedTab = index;
+        animateLensTo(index, 220L);
         applyStyle();
     }
 
@@ -202,6 +229,149 @@ public class NativeNavBarView extends FrameLayout {
     }
 
     @Override
+    public boolean onInterceptTouchEvent(MotionEvent ev) {
+        // Handle all taps and horizontal drags cleanly at dock level so finger slides never break
+        return true;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        int w = getWidth();
+        if (w <= 0) return true;
+
+        float x = ev.getX();
+        float y = ev.getY();
+
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                cancelLensAnim();
+                downX = x;
+                downY = y;
+                downTab = xToTabIndex(x);
+                isDragging = false;
+                dragStretch = 0f;
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                return true;
+
+            case MotionEvent.ACTION_MOVE:
+                float dx = x - downX;
+                if (!isDragging && Math.abs(dx) >= touchSlop) {
+                    isDragging = true;
+                }
+                if (isDragging) {
+                    dragStretch = 1f;
+                    float targetPos = xToContinuousPos(x);
+                    lensPos = targetPos;
+                    int hovered = Math.max(0, Math.min(3, Math.round(targetPos)));
+                    if (hovered != highlightedTab) {
+                        highlightedTab = hovered;
+                        applyStyle();
+                        try {
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    invalidate();
+                }
+                return true;
+
+            case MotionEvent.ACTION_UP: {
+                int targetTab;
+                if (isDragging) {
+                    int nearest = Math.max(0, Math.min(3, Math.round(lensPos)));
+                    float totalDx = x - downX;
+                    // Support quick short swipe left/right even if finger didn't cross full tab width
+                    if (nearest == downTab && Math.abs(totalDx) >= dp(26)) {
+                        targetTab = Math.max(0, Math.min(3, downTab + (totalDx > 0 ? 1 : -1)));
+                    } else {
+                        targetTab = nearest;
+                    }
+                } else {
+                    targetTab = xToTabIndex(x);
+                }
+                isDragging = false;
+                dragStretch = 0f;
+                selectAndTrigger(targetTab);
+                return true;
+            }
+
+            case MotionEvent.ACTION_CANCEL:
+                isDragging = false;
+                dragStretch = 0f;
+                highlightedTab = activeTab;
+                applyStyle();
+                animateLensTo(activeTab, 180L);
+                return true;
+        }
+        return super.onTouchEvent(ev);
+    }
+
+    private void selectAndTrigger(int targetTab) {
+        if (targetTab < 0 || targetTab >= 4) return;
+        highlightedTab = targetTab;
+        applyStyle();
+        animateLensTo(targetTab, 210L);
+
+        View tabView = tabContainers[targetTab];
+        if (tabView != null) {
+            tabView.animate().scaleX(0.93f).scaleY(0.93f).setDuration(70).withEndAction(() ->
+                    tabView.animate().scaleX(1f).scaleY(1f).setDuration(130).start()).start();
+        }
+        if (listener != null) {
+            listener.onTabSelected(targetTab);
+        }
+    }
+
+    private float xToContinuousPos(float x) {
+        float pad = dp(8);
+        float innerW = Math.max(1f, getWidth() - pad * 2f);
+        float slotW = innerW / 4f;
+        float pos = (x - pad - slotW * 0.5f) / slotW;
+        return Math.max(0f, Math.min(3f, pos));
+    }
+
+    private int xToTabIndex(float x) {
+        float pad = dp(8);
+        float innerW = Math.max(1f, getWidth() - pad * 2f);
+        int idx = (int) ((x - pad) / (innerW / 4f));
+        return Math.max(0, Math.min(3, idx));
+    }
+
+    private void animateLensTo(int targetIndex, long durationMs) {
+        cancelLensAnim();
+        float start = lensPos;
+        float end = (float) targetIndex;
+        if (Math.abs(end - start) < 0.002f) {
+            lensPos = end;
+            invalidate();
+            return;
+        }
+        lensAnim = ValueAnimator.ofFloat(start, end);
+        lensAnim.setDuration(durationMs);
+        lensAnim.setInterpolator(new DecelerateInterpolator(1.6f));
+        lensAnim.addUpdateListener(a -> {
+            lensPos = (Float) a.getAnimatedValue();
+            invalidate();
+        });
+        lensAnim.start();
+    }
+
+    private void cancelLensAnim() {
+        if (lensAnim != null) {
+            lensAnim.cancel();
+            lensAnim = null;
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelLensAnim();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         updateGlassShaders(w, h);
@@ -211,17 +381,15 @@ public class NativeNavBarView extends FrameLayout {
         if (w <= 0 || h <= 0) return;
 
         if (darkMode) {
-            // Smoked translucent obsidian liquid-glass gradient
             glassFillPaint.setShader(new LinearGradient(
                     0f, 0f, 0f, h,
                     new int[]{
-                            Color.argb(205, 22, 32, 54),  // Translucent frosted midnight top
-                            Color.argb(226, 12, 18, 34)   // Deep smoked glass base
+                            Color.argb(208, 22, 32, 54),
+                            Color.argb(230, 12, 18, 34)
                     },
                     null,
                     Shader.TileMode.CLAMP
             ));
-            // Subtle top specular light reflection across glass
             glassSheenPaint.setShader(new LinearGradient(
                     0f, 0f, 0f, h * 0.48f,
                     new int[]{
@@ -231,7 +399,6 @@ public class NativeNavBarView extends FrameLayout {
                     null,
                     Shader.TileMode.CLAMP
             ));
-            // Luminous frosted rim (brighter along top-left light catch, softer at bottom)
             glassBorderPaint.setShader(new LinearGradient(
                     0f, 0f, w * 0.25f, h,
                     new int[]{
@@ -242,13 +409,28 @@ public class NativeNavBarView extends FrameLayout {
                     new float[]{0f, 0.55f, 1f},
                     Shader.TileMode.CLAMP
             ));
+            lensFillPaint.setShader(new LinearGradient(
+                    0f, dp(6), 0f, h - dp(6),
+                    new int[]{
+                            Color.argb(82, 96, 165, 250),
+                            Color.argb(44, 37, 99, 235)
+                    },
+                    null,
+                    Shader.TileMode.CLAMP
+            ));
+            lensBorderPaint.setColor(Color.argb(110, 147, 197, 253));
+            lensSheenPaint.setShader(new LinearGradient(
+                    0f, dp(6), 0f, h * 0.5f,
+                    new int[]{Color.argb(58, 255, 255, 255), Color.argb(0, 255, 255, 255)},
+                    null,
+                    Shader.TileMode.CLAMP
+            ));
         } else {
-            // Frosted ice-white translucent liquid-glass gradient
             glassFillPaint.setShader(new LinearGradient(
                     0f, 0f, 0f, h,
                     new int[]{
-                            Color.argb(224, 255, 255, 255),
-                            Color.argb(204, 241, 245, 249)
+                            Color.argb(226, 255, 255, 255),
+                            Color.argb(206, 241, 245, 249)
                     },
                     null,
                     Shader.TileMode.CLAMP
@@ -268,6 +450,22 @@ public class NativeNavBarView extends FrameLayout {
                             Color.argb(235, 255, 255, 255),
                             Color.argb(48, 15, 23, 42)
                     },
+                    null,
+                    Shader.TileMode.CLAMP
+            ));
+            lensFillPaint.setShader(new LinearGradient(
+                    0f, dp(6), 0f, h - dp(6),
+                    new int[]{
+                            Color.argb(54, 37, 99, 235),
+                            Color.argb(30, 79, 70, 229)
+                    },
+                    null,
+                    Shader.TileMode.CLAMP
+            ));
+            lensBorderPaint.setColor(Color.argb(72, 37, 99, 235));
+            lensSheenPaint.setShader(new LinearGradient(
+                    0f, dp(6), 0f, h * 0.5f,
+                    new int[]{Color.argb(115, 255, 255, 255), Color.argb(0, 255, 255, 255)},
                     null,
                     Shader.TileMode.CLAMP
             ));
@@ -292,7 +490,31 @@ public class NativeNavBarView extends FrameLayout {
         sheenRect.set(sheenPad, dpf(1.5f), w - sheenPad, h * 0.46f);
         canvas.drawRoundRect(sheenRect, radius * 0.7f, radius * 0.7f, glassSheenPaint);
 
-        // 3. Light-catching glass border rim
+        // 3. Smoothly sliding Liquid-Glass Active Lens Pill
+        float padH = dp(8);
+        float padV = dp(6) - dragStretch * dpf(1.5f);
+        float innerW = w - padH * 2f;
+        float slotW = innerW / 4f;
+        float extraW = dragStretch * dpf(4f);
+        float lensLeft = padH + lensPos * slotW - extraW * 0.5f;
+        float lensRight = lensLeft + slotW + extraW;
+        if (lensLeft < padH - dpf(2f)) {
+            lensLeft = padH - dpf(2f);
+            lensRight = lensLeft + slotW + extraW;
+        }
+        if (lensRight > w - padH + dpf(2f)) {
+            lensRight = w - padH + dpf(2f);
+            lensLeft = lensRight - slotW - extraW;
+        }
+        lensRect.set(lensLeft, padV, lensRight, h - padV);
+        float lensRadius = lensRect.height() * 0.5f;
+        canvas.drawRoundRect(lensRect, lensRadius, lensRadius, lensFillPaint);
+
+        lensSheenRect.set(lensLeft + dp(4), padV + dpf(1f), lensRight - dp(4), padV + lensRect.height() * 0.46f);
+        canvas.drawRoundRect(lensSheenRect, lensRadius * 0.65f, lensRadius * 0.65f, lensSheenPaint);
+        canvas.drawRoundRect(lensRect, lensRadius, lensRadius, lensBorderPaint);
+
+        // 4. Outer light-catching glass border rim
         canvas.drawRoundRect(capsuleRect, radius, radius, glassBorderPaint);
 
         super.onDraw(canvas);
@@ -303,26 +525,10 @@ public class NativeNavBarView extends FrameLayout {
         int inactiveTint = Color.parseColor(darkMode ? "#94A3B8" : "#64748B");
 
         for (int i = 0; i < 4; i++) {
-            boolean isActive = (i == activeTab);
-            if (isActive) {
-                GradientDrawable lensBg = new GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        darkMode
-                                ? new int[]{Color.argb(66, 96, 165, 250), Color.argb(38, 37, 99, 235)}
-                                : new int[]{Color.argb(46, 37, 99, 235), Color.argb(26, 79, 70, 229)}
-                );
-                lensBg.setCornerRadius(dp(999));
-                lensBg.setStroke(dp(1), darkMode
-                        ? Color.argb(85, 147, 197, 253)
-                        : Color.argb(55, 37, 99, 235));
-                tabContainers[i].setBackground(lensBg);
-            } else {
-                tabContainers[i].setBackground(null);
-            }
-
-            iconViews[i].setIconState(isActive ? activeTint : inactiveTint, isActive);
-            labelViews[i].setTextColor(isActive ? activeTint : inactiveTint);
-            labelViews[i].setTypeface(isActive ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            boolean isHighlighted = (i == highlightedTab);
+            iconViews[i].setIconState(isHighlighted ? activeTint : inactiveTint, isHighlighted);
+            labelViews[i].setTextColor(isHighlighted ? activeTint : inactiveTint);
+            labelViews[i].setTypeface(isHighlighted ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
     }
 

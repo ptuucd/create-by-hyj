@@ -3,13 +3,18 @@ package io.github.ptuucd.hyjquiz;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Locale;
 import java.util.Random;
 
 /**
- * Virtual "EE 閃電電子寵物" companion engine:
- * - Charges battery & earns EXP automatically from active study time, daily check-ins, and checklist wins
- * - Evolves across 5 EE-themed stages from Lv.1 微電火花 to Lv.5 電機雷神
- * - Gently drains battery after days of inactivity (never dies, just gets sleepy!)
+ * Virtual "EE 閃電電子寵物" companion engine (v2.0):
+ * - 10 progressive evolution forms from Lv.1 微電火花 up to Lv.10 終極創世雷皇
+ * - Full appearance customization (6 color themes, 4 body silhouettes, 4 eye visors, 5 aura/gear modes,
+ *   plus persistent unlocked form selection)
+ * - Anti-spam tap XP protection: 30s reward cooldown + 5 rewarded pats/day cap + rapid-tap detector
+ * - Live Quiz Companion rewards (+2 EXP correct / +1 EXP wrong, 4s cooldown & 120 EXP/day cap)
  */
 public final class EEPetManager {
 
@@ -20,20 +25,117 @@ public final class EEPetManager {
     private static final String KEY_PATS = "pet_total_pats";
     private static final String KEY_LAST_INTERACT_MS = "pet_last_interact_ms";
 
-    private static final int MAX_BONUS_CHARGE = 45;
-    private static final int[] LEVEL_EXP_THRESHOLDS = {0, 60, 180, 420, 850};
-    private static final String[] STAGE_TITLES = {
+    // Anti-spam tap reward tracking
+    private static final String KEY_PAT_REWARD_DATE = "pet_pat_reward_date";
+    private static final String KEY_PAT_REWARD_COUNT = "pet_pat_reward_count";
+    private static final String KEY_LAST_PAT_REWARD_MS = "pet_last_pat_reward_ms";
+    private static final String KEY_RECENT_TAP_WINDOW_MS = "pet_recent_tap_window_ms";
+    private static final String KEY_RECENT_TAP_BURST = "pet_recent_tap_burst";
+
+    // Quiz answer reward anti-spam tracking
+    private static final String KEY_QUIZ_REWARD_DATE = "pet_quiz_reward_date";
+    private static final String KEY_QUIZ_REWARD_EXP = "pet_quiz_reward_exp";
+    private static final String KEY_LAST_QUIZ_REWARD_MS = "pet_last_quiz_reward_ms";
+
+    // Appearance customization & floating quiz companion preferences
+    private static final String KEY_COLOR_THEME = "pet_color_theme";
+    private static final String KEY_BODY_STYLE = "pet_body_style";
+    private static final String KEY_EYE_STYLE = "pet_eye_style";
+    private static final String KEY_ACCESSORY_STYLE = "pet_accessory_style";
+    private static final String KEY_EQUIPPED_FORM_LV = "pet_equipped_form_lv"; // 0 = auto highest
+    private static final String KEY_COMPANION_ENABLED = "pet_quiz_companion_enabled";
+    private static final String KEY_COMPANION_SNAP_RIGHT = "pet_companion_snap_right";
+    private static final String KEY_COMPANION_Y_RATIO = "pet_companion_y_ratio";
+
+    public static final int MAX_LEVEL = 10;
+    public static final int MAX_BONUS_CHARGE = 45;
+    public static final long PAT_REWARD_COOLDOWN_MS = 30_000L;
+    public static final int MAX_DAILY_PAT_REWARDS = 5;
+    public static final int PAT_EXP_REWARD = 2;
+    public static final int PAT_CHARGE_REWARD = 4;
+
+    public static final long QUIZ_ANSWER_COOLDOWN_MS = 4_000L;
+    public static final int MAX_DAILY_QUIZ_EXP = 120;
+
+    public static final int[] LEVEL_EXP_THRESHOLDS = {
+            0,      // Lv.1
+            60,     // Lv.2
+            160,    // Lv.3
+            320,    // Lv.4
+            560,    // Lv.5
+            900,    // Lv.6
+            1350,   // Lv.7
+            1950,   // Lv.8
+            2700,   // Lv.9
+            3600    // Lv.10
+    };
+
+    public static final String[] STAGE_TITLES = {
             "微電火花",
             "閃電學徒",
             "高壓工程師",
             "超載電能體",
-            "電機雷神"
+            "電機雷神",
+            "磁暴機甲",
+            "等離子蒼龍",
+            "量子超導霸主",
+            "天穹電磁帝尊",
+            "終極創世雷皇"
+    };
+
+    public static final String[] STAGE_ICONS = {
+            "✨", "⚡", "👑", "🪽", "🌩️",
+            "⚔️", "🔥", "🌌", "☄️", "🌠"
+    };
+
+    public static final String[] STAGE_TRAITS = {
+            "初心電能核心",
+            "脈衝天線・單軌星核",
+            "黃金雷冠・能量增幅",
+            "雙側電漿閃電翼",
+            "寶石雷冠・雷霆光環",
+            "戰術肩甲・雙雷光刃",
+            "六芒電磁陣・蒼龍雙翼",
+            "雙層量子軌道・超導角",
+            "六翼熾天雷翅・浮游雷槍",
+            "極光星環・創世雷霆領域"
+    };
+
+    public static final String[] COLOR_THEME_NAMES = {
+            "⚡ 雷霆電藍",
+            "🔥 緋紅超載",
+            "🌌 量子幻紫",
+            "💚 駭客翡翠",
+            "👑 聖耀黑金",
+            "❄️ 冰霜極光"
+    };
+
+    public static final String[] BODY_STYLE_NAMES = {
+            "🔋 經典電寶",
+            "🛡️ 機甲戰核",
+            "💎 量子晶體",
+            "🐱 電能萌貓"
+    };
+
+    public static final String[] EYE_STYLE_NAMES = {
+            "✨ 經典大眼",
+            "🕶️ 戰術護目鏡",
+            "⚡ 雷神銳眼",
+            "😎 酷炫墨鏡"
+    };
+
+    public static final String[] ACCESSORY_STYLE_NAMES = {
+            "⚡ 依等級自動",
+            "🪽 雷電雙翼",
+            "👑 皇冠光環",
+            "⚔️ 雙雷光刃",
+            "🌌 簡約電核"
     };
 
     private static final String[] QUOTES_HIGH = {
             "⚡ 電力爆棚！趁手感火熱再多刷幾題！",
             "🔋 滿電狀態超載中～這次段考穩拿高分！",
-            "✨ 嘿嘿被你充到發光了，一起把錯題清光吧！",
+            "✨ 嘿嘿充能完成！一起把錯題清光吧！",
             "⚡ 第摩根定理記得嗎？(A+B)' = A'·B' 喔！",
             "💪 你的專注力直接幫我升壓到 220V 啦！"
     };
@@ -41,15 +143,36 @@ public final class EEPetManager {
     private static final String[] QUOTES_MID = {
             "⚡ 穩定供電中～再刷個 10 分鐘就能充飽電！",
             "📝 畫卡諾圖時別忘記 2 的次方相鄰化簡喔～",
-            "🔋 電力還不錯！把待辦複習清單打勾能幫我加速充電！",
+            "🔋 電力還不錯！寫題目或勾選複習清單能加速升級！",
             "💡 刷累了記得喝口水、眨眨眼睛休息一下～",
-            "✨ 每多刷一分鐘，我就離下個進化形態更近一步！"
+            "✨ 每寫一題都在幫我累積進化能量喔！"
     };
 
     private static final String[] QUOTES_LOW = {
-            "🪫 好睏喔…電力偏低，快刷幾題幫我充個電嘛…",
-            "💤 電池剩一點點了…點題庫刷 5 分鐘我就醒過來！",
-            "🔋 只要打卡或完成一項複習清單，我馬上滿血復活⚡"
+            "🪫 好睏喔…電力偏低，快寫幾題幫我充個電嘛…",
+            "💤 電池剩一點點了…點題庫刷幾題我就醒過來！",
+            "🔋 只要打卡、刷題或完成複習清單，我馬上滿血復活⚡"
+    };
+
+    private static final String[] QUOTES_SPAM_BLOCKED = {
+            "🛑 欸別狂戳啦！連點不會給經驗喔～去寫題目升超快 ⚡",
+            "😵 頭暈了啦！別想刷點數，寫題庫才給大量經驗值喔！",
+            "🙅 系統防刷機制啟動！想進化就去多刷幾題吧～"
+    };
+
+    private static final String[] QUOTES_QUIZ_CORRECT = {
+            "⚡ 太強了！這題秒殺！",
+            "🔥 漂亮！手感火熱繼續衝！",
+            "✨ 穩穩拿下！離進化又更近一步！",
+            "💪 正確率 UP！我感覺電力在飆升！",
+            "🎯 完美命中！段考穩了！"
+    };
+
+    private static final String[] QUOTES_QUIZ_WRONG = {
+            "💪 沒關係！現在錯比段考錯更賺！",
+            "📝 快看詳解記起來，下次一定秒殺！",
+            "⚡ 別氣餒！收進錯題本等等復仇！",
+            "🔋 吸取教訓也是升級能量，繼續加油！"
     };
 
     private static final Random RANDOM = new Random();
@@ -57,20 +180,50 @@ public final class EEPetManager {
     private EEPetManager() {
     }
 
+    public static final class PetAppearance {
+        public final int colorTheme;      // 0..5
+        public final int bodyStyle;       // 0..3
+        public final int eyeStyle;        // 0..3
+        public final int accessoryStyle;  // 0..4
+        public final int equippedFormLv;  // 0 = auto highest, 1..10 = locked unlocked form
+
+        public PetAppearance(int colorTheme, int bodyStyle, int eyeStyle,
+                             int accessoryStyle, int equippedFormLv) {
+            this.colorTheme = clamp(colorTheme, 0, COLOR_THEME_NAMES.length - 1);
+            this.bodyStyle = clamp(bodyStyle, 0, BODY_STYLE_NAMES.length - 1);
+            this.eyeStyle = clamp(eyeStyle, 0, EYE_STYLE_NAMES.length - 1);
+            this.accessoryStyle = clamp(accessoryStyle, 0, ACCESSORY_STYLE_NAMES.length - 1);
+            this.equippedFormLv = clamp(equippedFormLv, 0, MAX_LEVEL);
+        }
+
+        public int resolveDisplayLevel(int actualLevel) {
+            if (equippedFormLv >= 1 && equippedFormLv <= actualLevel) {
+                return equippedFormLv;
+            }
+            return clamp(actualLevel, 1, MAX_LEVEL);
+        }
+    }
+
     public static final class PetState {
         public final String name;
-        public final int level; // 1..5
+        public final int level; // 1..10
         public final String stageTitle;
         public final int totalExp;
         public final int currentLevelExp;
         public final int nextLevelExp;
         public final int batteryPercent; // 15..100
         public final int totalPats;
+        public final int dailyPatRewardsUsed;
+        public final int dailyPatRewardsMax;
+        public final int dailyQuizExpEarned;
+        public final int dailyQuizExpMax;
         public final boolean sleepy;
         public final boolean supercharged;
+        public final PetAppearance appearance;
 
         PetState(String name, int level, String stageTitle, int totalExp,
-                 int currentLevelExp, int nextLevelExp, int batteryPercent, int totalPats) {
+                 int currentLevelExp, int nextLevelExp, int batteryPercent, int totalPats,
+                 int dailyPatRewardsUsed, int dailyQuizExpEarned, PetAppearance appearance) {
             this.name = name;
             this.level = level;
             this.stageTitle = stageTitle;
@@ -79,9 +232,95 @@ public final class EEPetManager {
             this.nextLevelExp = nextLevelExp;
             this.batteryPercent = batteryPercent;
             this.totalPats = totalPats;
+            this.dailyPatRewardsUsed = dailyPatRewardsUsed;
+            this.dailyPatRewardsMax = MAX_DAILY_PAT_REWARDS;
+            this.dailyQuizExpEarned = dailyQuizExpEarned;
+            this.dailyQuizExpMax = MAX_DAILY_QUIZ_EXP;
             this.sleepy = batteryPercent < 30;
             this.supercharged = batteryPercent >= 85;
+            this.appearance = appearance;
         }
+
+        public int effectiveDisplayLevel() {
+            return appearance.resolveDisplayLevel(level);
+        }
+    }
+
+    public static final class TapResult {
+        public final String quote;
+        public final int expGained;
+        public final int chargeGained;
+        public final int cooldownRemainingSec;
+        public final int dailyRemaining;
+        public final boolean spamBlocked;
+        public final boolean dailyCapReached;
+        public final boolean leveledUp;
+        public final int newLevel;
+
+        TapResult(String quote, int expGained, int chargeGained, int cooldownRemainingSec,
+                  int dailyRemaining, boolean spamBlocked, boolean dailyCapReached,
+                  boolean leveledUp, int newLevel) {
+            this.quote = quote;
+            this.expGained = expGained;
+            this.chargeGained = chargeGained;
+            this.cooldownRemainingSec = cooldownRemainingSec;
+            this.dailyRemaining = dailyRemaining;
+            this.spamBlocked = spamBlocked;
+            this.dailyCapReached = dailyCapReached;
+            this.leveledUp = leveledUp;
+            this.newLevel = newLevel;
+        }
+    }
+
+    public static final class QuizRewardResult {
+        public final String message;
+        public final int expGained;
+        public final boolean leveledUp;
+        public final int newLevel;
+        public final String newStageTitle;
+
+        QuizRewardResult(String message, int expGained, boolean leveledUp, int newLevel, String newStageTitle) {
+            this.message = message;
+            this.expGained = expGained;
+            this.leveledUp = leveledUp;
+            this.newLevel = newLevel;
+            this.newStageTitle = newStageTitle;
+        }
+    }
+
+    /**
+     * Pure-JVM testable evaluation of whether a tap earns XP/charge or is blocked by anti-spam rules.
+     */
+    static final class TapRewardDecision {
+        final boolean granted;
+        final int expGain;
+        final int chargeGain;
+        final int cooldownRemainingSec;
+        final boolean dailyCapReached;
+        final boolean rapidSpam;
+
+        TapRewardDecision(boolean granted, int expGain, int chargeGain,
+                          int cooldownRemainingSec, boolean dailyCapReached, boolean rapidSpam) {
+            this.granted = granted;
+            this.expGain = expGain;
+            this.chargeGain = chargeGain;
+            this.cooldownRemainingSec = cooldownRemainingSec;
+            this.dailyCapReached = dailyCapReached;
+            this.rapidSpam = rapidSpam;
+        }
+    }
+
+    static TapRewardDecision evaluateTapReward(long nowMs, long lastRewardMs,
+                                               int dailyUsedCount, int burstTapsInWindow) {
+        if (dailyUsedCount >= MAX_DAILY_PAT_REWARDS) {
+            return new TapRewardDecision(false, 0, 0, 0, true, burstTapsInWindow >= 4);
+        }
+        long elapsed = (lastRewardMs > 0L) ? Math.max(0L, nowMs - lastRewardMs) : PAT_REWARD_COOLDOWN_MS;
+        if (lastRewardMs > 0L && elapsed < PAT_REWARD_COOLDOWN_MS) {
+            int remSec = (int) Math.ceil((PAT_REWARD_COOLDOWN_MS - elapsed) / 1000.0);
+            return new TapRewardDecision(false, 0, 0, Math.max(1, remSec), false, burstTapsInWindow >= 4);
+        }
+        return new TapRewardDecision(true, PAT_EXP_REWARD, PAT_CHARGE_REWARD, 0, false, false);
     }
 
     public static synchronized PetState getState(Context ctx) {
@@ -91,23 +330,29 @@ public final class EEPetManager {
         int bonusCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
         int pats = prefs.getInt(KEY_PATS, 0);
 
+        String today = todayDateKey();
+        int dailyPatUsed = today.equals(prefs.getString(KEY_PAT_REWARD_DATE, ""))
+                ? prefs.getInt(KEY_PAT_REWARD_COUNT, 0) : 0;
+        int dailyQuizExp = today.equals(prefs.getString(KEY_QUIZ_REWARD_DATE, ""))
+                ? prefs.getInt(KEY_QUIZ_REWARD_EXP, 0) : 0;
+
         StudyStatsManager.StatsSnapshot study = StudyStatsManager.getSnapshot(ctx);
-        // EXP = 3 per active study minute + 15 per check-in day + bonus from checklist/interactions
         int totalExp = Math.max(0, study.totalMinutes * 3 + study.totalCheckInDays * 15 + bonusExp);
 
         int level = computeLevel(totalExp);
         int curBase = LEVEL_EXP_THRESHOLDS[level - 1];
         int nextTarget = level < LEVEL_EXP_THRESHOLDS.length
                 ? LEVEL_EXP_THRESHOLDS[level]
-                : (curBase + 500);
+                : (curBase + 1000);
 
-        // Battery: base 38% + today's study minutes*3 + streak*5 + bonusCharge (up to 45), capped 15..100
         long lastInteract = prefs.getLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis());
         long idleHours = Math.max(0L, (System.currentTimeMillis() - lastInteract) / 3_600_000L);
         int decay = (int) Math.min(35L, idleHours / 4L);
         int rawBattery = 38 + Math.min(45, study.todayMinutes * 3) + Math.min(25, study.currentStreak * 5)
                 + Math.min(MAX_BONUS_CHARGE, bonusCharge) - decay;
         int battery = Math.max(15, Math.min(100, rawBattery));
+
+        PetAppearance appearance = loadAppearance(prefs);
 
         return new PetState(
                 name,
@@ -117,11 +362,92 @@ public final class EEPetManager {
                 Math.max(0, totalExp - curBase),
                 Math.max(1, nextTarget - curBase),
                 battery,
-                pats
+                pats,
+                Math.min(MAX_DAILY_PAT_REWARDS, Math.max(0, dailyPatUsed)),
+                Math.min(MAX_DAILY_QUIZ_EXP, Math.max(0, dailyQuizExp)),
+                appearance
         );
     }
 
-    static int computeLevel(int totalExp) {
+    private static PetAppearance loadAppearance(SharedPreferences prefs) {
+        return new PetAppearance(
+                prefs.getInt(KEY_COLOR_THEME, 0),
+                prefs.getInt(KEY_BODY_STYLE, 0),
+                prefs.getInt(KEY_EYE_STYLE, 0),
+                prefs.getInt(KEY_ACCESSORY_STYLE, 0),
+                prefs.getInt(KEY_EQUIPPED_FORM_LV, 0)
+        );
+    }
+
+    public static synchronized void saveAppearance(Context ctx, int colorTheme, int bodyStyle,
+                                                   int eyeStyle, int accessoryStyle, int equippedFormLv) {
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_COLOR_THEME, clamp(colorTheme, 0, COLOR_THEME_NAMES.length - 1))
+                .putInt(KEY_BODY_STYLE, clamp(bodyStyle, 0, BODY_STYLE_NAMES.length - 1))
+                .putInt(KEY_EYE_STYLE, clamp(eyeStyle, 0, EYE_STYLE_NAMES.length - 1))
+                .putInt(KEY_ACCESSORY_STYLE, clamp(accessoryStyle, 0, ACCESSORY_STYLE_NAMES.length - 1))
+                .putInt(KEY_EQUIPPED_FORM_LV, clamp(equippedFormLv, 0, MAX_LEVEL))
+                .apply();
+    }
+
+    public static synchronized void setEquippedFormLevel(Context ctx, int formLv) {
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_EQUIPPED_FORM_LV, clamp(formLv, 0, MAX_LEVEL))
+                .apply();
+    }
+
+    public static boolean isCompanionEnabled(Context ctx) {
+        try {
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_COMPANION_ENABLED, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    public static void setCompanionEnabled(Context ctx, boolean enabled) {
+        try {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_COMPANION_ENABLED, enabled)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static boolean isCompanionSnappedRight(Context ctx) {
+        try {
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_COMPANION_SNAP_RIGHT, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    public static float getCompanionYRatio(Context ctx) {
+        try {
+            float v = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getFloat(KEY_COMPANION_Y_RATIO, 0.62f);
+            return Math.max(0.14f, Math.min(0.76f, v));
+        } catch (Throwable ignored) {
+            return 0.62f;
+        }
+    }
+
+    public static void saveCompanionPosition(Context ctx, boolean snapRight, float yRatio) {
+        try {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_COMPANION_SNAP_RIGHT, snapRight)
+                    .putFloat(KEY_COMPANION_Y_RATIO, Math.max(0.14f, Math.min(0.76f, yRatio)))
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static int computeLevel(int totalExp) {
         int lv = 1;
         for (int i = LEVEL_EXP_THRESHOLDS.length - 1; i >= 0; i--) {
             if (totalExp >= LEVEL_EXP_THRESHOLDS[i]) {
@@ -143,7 +469,7 @@ public final class EEPetManager {
     }
 
     /**
-     * Awards bonus EXP & battery when user completes a checklist task or reminder.
+     * Awards bonus EXP & battery when user completes a checklist task or study milestone.
      */
     public static synchronized void rewardStudyMilestone(Context ctx, int expGain, int chargeGain) {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -157,31 +483,149 @@ public final class EEPetManager {
     }
 
     /**
-     * Records a playful pat/tap on the EE Pet and returns a contextual quote.
+     * Awards real quiz-answering EXP when the user answers a question on a quiz page
+     * (4-second anti-spam cooldown + 120 EXP/day cap).
      */
-    public static synchronized String onPetTapped(Context ctx) {
+    public static synchronized QuizRewardResult rewardQuizAnswer(Context ctx, boolean correct) {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        int pats = prefs.getInt(KEY_PATS, 0) + 1;
-        int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
-        int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
-        // Gentle reward for interacting (+1 exp every 3 pats; charge never decreases)
-        int addExp = (pats % 3 == 0) ? 1 : 0;
-        int nextCharge = Math.max(curCharge, Math.min(MAX_BONUS_CHARGE, curCharge + 2));
-        prefs.edit()
-                .putInt(KEY_PATS, pats)
-                .putInt(KEY_BONUS_EXP, curExp + addExp)
-                .putInt(KEY_BONUS_CHARGE, nextCharge)
-                .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis())
-                .apply();
+        long now = System.currentTimeMillis();
+        String today = todayDateKey();
 
-        PetState s = getState(ctx);
-        String[] pool = s.sleepy ? QUOTES_LOW : (s.supercharged ? QUOTES_HIGH : QUOTES_MID);
-        return pool[RANDOM.nextInt(pool.length)];
+        int prevLevel = getState(ctx).level;
+        String savedDate = prefs.getString(KEY_QUIZ_REWARD_DATE, "");
+        int todayEarned = today.equals(savedDate) ? prefs.getInt(KEY_QUIZ_REWARD_EXP, 0) : 0;
+        long lastQuizMs = prefs.getLong(KEY_LAST_QUIZ_REWARD_MS, 0L);
+
+        int desiredExp = correct ? 2 : 1;
+        int chargeGain = correct ? 2 : 1;
+        int awarded = 0;
+
+        boolean cooldownOk = (lastQuizMs == 0L) || (now - lastQuizMs >= QUIZ_ANSWER_COOLDOWN_MS);
+        if (cooldownOk && todayEarned < MAX_DAILY_QUIZ_EXP) {
+            awarded = Math.min(desiredExp, MAX_DAILY_QUIZ_EXP - todayEarned);
+            int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
+            int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
+            prefs.edit()
+                    .putInt(KEY_BONUS_EXP, curExp + awarded)
+                    .putInt(KEY_BONUS_CHARGE, Math.min(MAX_BONUS_CHARGE, curCharge + chargeGain))
+                    .putString(KEY_QUIZ_REWARD_DATE, today)
+                    .putInt(KEY_QUIZ_REWARD_EXP, todayEarned + awarded)
+                    .putLong(KEY_LAST_QUIZ_REWARD_MS, now)
+                    .putLong(KEY_LAST_INTERACT_MS, now)
+                    .apply();
+        }
+
+        PetState after = getState(ctx);
+        boolean leveledUp = after.level > prevLevel;
+        String baseQuote = correct
+                ? QUOTES_QUIZ_CORRECT[RANDOM.nextInt(QUOTES_QUIZ_CORRECT.length)]
+                : QUOTES_QUIZ_WRONG[RANDOM.nextInt(QUOTES_QUIZ_WRONG.length)];
+        String msg;
+        if (leveledUp) {
+            msg = "🎉 進化解鎖！Lv." + after.level + " " + after.stageTitle + " ⚡";
+        } else if (awarded > 0) {
+            msg = baseQuote + " (+" + awarded + " EXP)";
+        } else {
+            msg = baseQuote;
+        }
+        return new QuizRewardResult(msg, awarded, leveledUp, after.level, after.stageTitle);
+    }
+
+    /**
+     * Records a playful pat/tap with strict anti-spam XP protection:
+     * - 30s cooldown between rewarded taps
+     * - Max 5 rewarded taps per day (+2 EXP & +4% charge each = max +10 EXP/day)
+     * - Rapid tapping still animates & responds playfully, but awards ZERO EXP/charge.
+     */
+    public static synchronized TapResult onPetTappedDetailed(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        String today = todayDateKey();
+
+        int prevLevel = getState(ctx).level;
+        int pats = prefs.getInt(KEY_PATS, 0) + 1;
+
+        long winStart = prefs.getLong(KEY_RECENT_TAP_WINDOW_MS, 0L);
+        int burst = prefs.getInt(KEY_RECENT_TAP_BURST, 0);
+        if (now - winStart > 6_000L) {
+            winStart = now;
+            burst = 1;
+        } else {
+            burst++;
+        }
+
+        String savedDate = prefs.getString(KEY_PAT_REWARD_DATE, "");
+        int dailyUsed = today.equals(savedDate) ? prefs.getInt(KEY_PAT_REWARD_COUNT, 0) : 0;
+        long lastRewardMs = prefs.getLong(KEY_LAST_PAT_REWARD_MS, 0L);
+
+        TapRewardDecision decision = evaluateTapReward(now, lastRewardMs, dailyUsed, burst);
+
+        SharedPreferences.Editor ed = prefs.edit()
+                .putInt(KEY_PATS, pats)
+                .putLong(KEY_RECENT_TAP_WINDOW_MS, winStart)
+                .putInt(KEY_RECENT_TAP_BURST, burst)
+                .putString(KEY_PAT_REWARD_DATE, today);
+
+        if (decision.granted) {
+            int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
+            int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
+            int nextCharge = Math.max(curCharge, Math.min(MAX_BONUS_CHARGE, curCharge + decision.chargeGain));
+            dailyUsed++;
+            ed.putInt(KEY_BONUS_EXP, curExp + decision.expGain)
+              .putInt(KEY_BONUS_CHARGE, nextCharge)
+              .putInt(KEY_PAT_REWARD_COUNT, dailyUsed)
+              .putLong(KEY_LAST_PAT_REWARD_MS, now)
+              .putLong(KEY_LAST_INTERACT_MS, now);
+        }
+        ed.apply();
+
+        PetState after = getState(ctx);
+        boolean leveledUp = after.level > prevLevel;
+        int remainingToday = Math.max(0, MAX_DAILY_PAT_REWARDS - dailyUsed);
+
+        String quote;
+        if (leveledUp) {
+            quote = "🎉 進化解鎖！Lv." + after.level + " " + after.stageTitle + " ⚡";
+        } else if (decision.granted) {
+            String[] pool = after.sleepy ? QUOTES_LOW : (after.supercharged ? QUOTES_HIGH : QUOTES_MID);
+            quote = pool[RANDOM.nextInt(pool.length)]
+                    + " (+" + decision.expGain + " EXP・今日剩 " + remainingToday + " 次)";
+        } else if (decision.rapidSpam) {
+            quote = QUOTES_SPAM_BLOCKED[RANDOM.nextInt(QUOTES_SPAM_BLOCKED.length)];
+        } else if (decision.dailyCapReached) {
+            quote = "✨ 今日摸摸獎勵已領滿 (5/5)！寫題目或完成複習清單可拿大量經驗喔 ⚡";
+        } else {
+            quote = "⏳ 摸摸充能冷卻中（剩 " + decision.cooldownRemainingSec + " 秒），去寫題目升級更快喔！";
+        }
+
+        return new TapResult(
+                quote,
+                decision.expGain,
+                decision.chargeGain,
+                decision.cooldownRemainingSec,
+                remainingToday,
+                decision.rapidSpam,
+                decision.dailyCapReached,
+                leveledUp,
+                after.level
+        );
+    }
+
+    public static synchronized String onPetTapped(Context ctx) {
+        return onPetTappedDetailed(ctx).quote;
     }
 
     public static String getAmbientGreeting(PetState s) {
         if (s.sleepy) return "🪫 電量不足想睡覺…快去刷題幫我充電吧！";
-        if (s.supercharged) return "⚡ 電力滿載超進化中！今天也火力全開刷題吧！";
-        return "⚡ 狀態穩定！戳戳我互動，刷題或完成清單都能幫我升級喔～";
+        if (s.supercharged) return "⚡ 電力滿載超載中！寫題目時我也會在旁邊幫你加油！";
+        return "⚡ 狀態穩定！寫題目、打卡或完成複習清單都能快速幫我升級喔～";
+    }
+
+    private static String todayDateKey() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().getTime());
+    }
+
+    private static int clamp(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
     }
 }

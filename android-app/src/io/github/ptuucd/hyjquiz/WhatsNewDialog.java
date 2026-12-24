@@ -34,19 +34,19 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"⏳", "#DBEAFE", "首頁頂部直接顯示「段考倒數看板」",
-                    "打開 App 第一眼就能看見最近一場考試剩幾天、目標日期與應援語；剩 3 天內自動切換暖橘／赤紅衝刺警示色，有多場考試也會列出下方快速標籤，點擊即可編輯。"},
-            {"🔔", "#FEF3C7", "倒數快到自動發送系統通知提醒",
-                    "每個倒數牌皆支援自動考前通知（剩 7 天、剩 3 天、剩 1 天及考試當天早上 07:30），可自由開關與自訂提醒時間，手機重開機後也會自動保留排程。"},
-            {"🔥", "#DCFCE7", "考前 3 天內開啟 App 主動提示",
-                    "距離段考 3 天內每天首次打開 App 時，除了首頁警示看板外還會跳出貼心衝刺提示，不怕考前忘記準備。"},
-            {"🌙", "#EDE9FE", "首頁倒數看板深色／淺色即時同步",
-                    "在工具列切換深色模式或編輯完倒數後返回首頁，倒數看板外觀與天數皆即時刷新免重載。"}
+            {"🌠", "#EDE9FE", "EE 寵物大改版：Lv.6～Lv.10＋帥氣自訂樣態",
+                    "新增磁暴機甲、等離子蒼龍、量子超導霸主、天穹電磁帝尊與終極創世雷皇共 10 階形態，並開放自訂 4 種機體、6 種配色、4 種護目鏡／銳眼與專屬背飾特效！"},
+            {"🎮", "#DBEAFE", "寫題目時寵物浮動陪伴＋防刷點機制",
+                    "進入題庫後小寵物會浮動在側邊陪你（可自由拖曳靠邊、長按換裝），答對／答錯即時互動並送經驗；同時加入 30 秒冷卻與每日 5 次上限防止連點刷經驗。"},
+            {"🌙", "#DCFCE7", "全題庫深色模式高對比全面重製",
+                    "徹底修正題目選項、答對／答錯高亮文字、統計卡片、進度條、分類標籤與登入排行榜視窗的深色配色，夜間刷題超清晰不刺眼。"},
+            {"👆", "#FEF3C7", "底部導覽列滑動切換＋全彈窗下滑關閉",
+                    "底部液態玻璃導覽列可直接左右滑動切換分頁並附觸覺震動；所有底部彈窗皆支援順滑往下拉關閉。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
-            {"⚡", "#FEF3C7", "首頁段考倒數＋考前衝刺中心＋EE 寵物",
-                    "首頁即時顯示段考倒數與考前自動提醒，整合 5 階進化電子寵物、複習進度清單、考程／課表、重點便利貼與雙指縮放黑板圖庫。"},
+            {"⚡", "#FEF3C7", "首頁段考倒數＋10 階自訂 EE 寵物陪伴",
+                    "首頁即時顯示段考倒數與考前自動提醒，寫題目時可開啟可拖曳 10 階自訂電子寵物即時互動加油，並整合複習清單、考程課表、便利貼與黑板圖庫。"},
             {"✍️", "#DBEAFE", "懸浮手寫算式板＆每日刷題打卡",
                     "題目上直接拉出半透明手寫草稿紙（含卡諾圖方格紙），並自動記錄每日刷題天數與 28 天學習熱力圖。"},
             {"⏰", "#DCFCE7", "未按「已完成」自動重複提醒",
@@ -79,7 +79,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 15L;
+        return 16L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {
@@ -314,7 +314,7 @@ public final class WhatsNewDialog {
         root.addView(footer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        sheet.setContentView(root);
+        sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, true));
         Window w = sheet.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

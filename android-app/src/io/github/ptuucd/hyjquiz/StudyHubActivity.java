@@ -80,9 +80,6 @@ public class StudyHubActivity extends Activity {
             "🐾 EE寵物", "⏳ 倒數牌", "✅ 清單", "🗓️ 考程表", "🗒️ 便利貼", "📷 圖庫"
     };
     private static final String[] WEEKDAY_LABELS = {"週一", "週二", "週三", "週四", "週五"};
-    private static final String[] STAGE_NAMES = {
-            "Lv.1 微電火花", "Lv.2 閃電學徒", "Lv.3 高壓工程師", "Lv.4 超載電能體", "Lv.5 電機雷神"
-    };
 
     private boolean darkMode = false;
     private int activeTab = TAB_PET;
@@ -107,19 +104,20 @@ public class StudyHubActivity extends Activity {
     private Button fabButton;
     private LinearLayout notesListHolder;
 
-    // Live Pet tab views (kept in sync on tap, evolution, and onResume)
+    // Live Pet tab views (kept in sync on tap, customization, evolution, and onResume)
     private EEPetView petViewRef;
     private TextView petStageTv;
     private TextView petBubbleTv;
+    private TextView petAppearanceSummaryTv;
     private TextView petBatteryLabel;
     private LinearLayout petBatteryBar;
     private TextView petExpLabel;
     private LinearLayout petExpBar;
+    private TextView petAntiSpamTv;
     private TextView petStreakValueTv;
     private TextView petMinutesValueTv;
     private TextView petPatsValueTv;
     private LinearLayout petEvoRowsContainer;
-    private int petPreviewLevel = 0; // 0 = show actual current level, 1..5 = preview unlocked stage
     private int lastKnownPetLevel = 0;
 
     // Lightweight thumbnail cache (~6MB cap) for photo grid
@@ -446,10 +444,12 @@ public class StudyHubActivity extends Activity {
         petViewRef = null;
         petStageTv = null;
         petBubbleTv = null;
+        petAppearanceSummaryTv = null;
         petBatteryLabel = null;
         petBatteryBar = null;
         petExpLabel = null;
         petExpBar = null;
+        petAntiSpamTv = null;
         petStreakValueTv = null;
         petMinutesValueTv = null;
         petPatsValueTv = null;
@@ -477,21 +477,17 @@ public class StudyHubActivity extends Activity {
         }
     }
 
-    // ==================== TAB 0: EE 閃電電子寵物 ====================
+    // ==================== TAB 0: EE 閃電電子寵物 (Lv.1~10 + 外觀自訂 + 防刷點) ====================
 
     private void renderPetTab() {
         EEPetManager.PetState pet = EEPetManager.getState(this);
         lastKnownPetLevel = pet.level;
-        if (petPreviewLevel > pet.level) {
-            petPreviewLevel = 0;
-        }
 
-        // Hero Interactive Pet Stage Card
+        // 1. Hero Interactive Pet Stage Card
         LinearLayout stageCard = createCard(true);
         stageCard.setGravity(Gravity.CENTER_HORIZONTAL);
         stageCard.setPadding(dp(16), dp(16), dp(16), dp(18));
 
-        // Top name & level row
         LinearLayout headRow = new LinearLayout(this);
         headRow.setOrientation(LinearLayout.HORIZONTAL);
         headRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -513,6 +509,13 @@ public class StudyHubActivity extends Activity {
         nameCol.addView(petStageTv);
 
         headRow.addView(nameCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button styleBtn = createSmallChipButton("🎨 換裝", true);
+        styleBtn.setOnClickListener(v -> showCustomizePetSheet());
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbLp.rightMargin = dp(6);
+        headRow.addView(styleBtn, sbLp);
 
         Button renameBtn = createSmallChipButton("✏️ 改名", false);
         renameBtn.setOnClickListener(v -> showRenamePetSheet(EEPetManager.getState(this).name));
@@ -536,23 +539,85 @@ public class StudyHubActivity extends Activity {
         bLp.topMargin = dp(12);
         stageCard.addView(petBubbleTv, bLp);
 
-        // 60fps Animated EEPetView
+        // 60fps Animated EEPetView (Lv.1~10 + Custom Appearance!)
         petViewRef = new EEPetView(this);
         LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(235));
         pvLp.topMargin = dp(6);
         stageCard.addView(petViewRef, pvLp);
 
+        // Quick Customize Appearance Strip (tappable!)
+        LinearLayout styleSummaryRow = new LinearLayout(this);
+        styleSummaryRow.setOrientation(LinearLayout.HORIZONTAL);
+        styleSummaryRow.setGravity(Gravity.CENTER_VERTICAL);
+        styleSummaryRow.setPadding(dp(12), dp(9), dp(12), dp(9));
+        GradientDrawable ssBg = new GradientDrawable();
+        ssBg.setColor(Color.parseColor(darkMode ? "#162035" : "#F8FAFC"));
+        ssBg.setCornerRadius(dp(12));
+        ssBg.setStroke(dp(1), borderColor());
+        styleSummaryRow.setBackground(ssBg);
+        styleSummaryRow.setOnClickListener(v -> showCustomizePetSheet());
+
+        petAppearanceSummaryTv = new TextView(this);
+        petAppearanceSummaryTv.setTextColor(textSecondary());
+        petAppearanceSummaryTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        styleSummaryRow.addView(petAppearanceSummaryTv,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView editStyleCue = new TextView(this);
+        editStyleCue.setText("自訂樣態 ›");
+        editStyleCue.setTextColor(Color.parseColor(darkMode ? "#93C5FD" : "#2563EB"));
+        editStyleCue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        editStyleCue.setTypeface(Typeface.DEFAULT_BOLD);
+        styleSummaryRow.addView(editStyleCue);
+        stageCard.addView(styleSummaryRow, createMarginLp(0, dp(4), 0, dp(8)));
+
         TextView tapHint = new TextView(this);
-        tapHint.setText("👆 點點電寶互動充電！點擊下方已解鎖形態可切換預覽外觀");
+        tapHint.setText("👆 點點互動（每日 5 次充能獎勵・冷卻 30 秒防刷點）｜寫題目與完成清單升最快！");
         tapHint.setTextColor(textSecondary());
-        tapHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        tapHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         tapHint.setGravity(Gravity.CENTER);
         stageCard.addView(tapHint);
 
         contentContainer.addView(stageCard);
 
-        // Status Gauges Card (Battery + EXP + Mini Stats)
+        // 2. Quiz-Side Floating Companion Switch Card
+        LinearLayout companionCard = createCard(false);
+        LinearLayout compRow = new LinearLayout(this);
+        compRow.setOrientation(LinearLayout.HORIZONTAL);
+        compRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout compCol = new LinearLayout(this);
+        compCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView compTitle = new TextView(this);
+        compTitle.setText("🎮 寫題目時隨身陪伴");
+        compTitle.setTextColor(textPrimary());
+        compTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        compTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        compCol.addView(compTitle);
+
+        TextView compDesc = new TextView(this);
+        compDesc.setText("進入任何題庫時自動浮現在畫面旁，可拖曳移動、答對／答錯即時幫你加油並賺經驗值！");
+        compDesc.setTextColor(textSecondary());
+        compDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        compDesc.setLineSpacing(dp(2), 1f);
+        compCol.addView(compDesc, createMarginLp(0, dp(2), dp(10), 0));
+        compRow.addView(compCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch compSwitch = new Switch(this);
+        compSwitch.setChecked(EEPetManager.isCompanionEnabled(this));
+        compSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            EEPetManager.setCompanionEnabled(this, isChecked);
+            Toast.makeText(this, isChecked
+                    ? "⚡ 已開啟寫題陪伴！打開題庫就能看到小寵物喔"
+                    : "已關閉寫題陪伴", Toast.LENGTH_SHORT).show();
+        });
+        compRow.addView(compSwitch);
+        companionCard.addView(compRow);
+        contentContainer.addView(companionCard);
+
+        // 3. Status Gauges Card (Battery + EXP + Anti-Spam Daily Caps + Mini Stats)
         LinearLayout metersCard = createCard(false);
 
         petBatteryLabel = new TextView(this);
@@ -578,10 +643,20 @@ public class StudyHubActivity extends Activity {
         LinearLayout.LayoutParams ebLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
         ebLp.topMargin = dp(6);
-        ebLp.bottomMargin = dp(12);
+        ebLp.bottomMargin = dp(10);
         metersCard.addView(petExpBar, ebLp);
 
-        // Mini stats strip (store value TextViews so they stay 100% live!)
+        petAntiSpamTv = new TextView(this);
+        petAntiSpamTv.setTextColor(textSecondary());
+        petAntiSpamTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        petAntiSpamTv.setPadding(dp(11), dp(7), dp(11), dp(7));
+        GradientDrawable asBg = new GradientDrawable();
+        asBg.setColor(Color.parseColor(darkMode ? "#162035" : "#F8FAFC"));
+        asBg.setCornerRadius(dp(10));
+        asBg.setStroke(dp(1), borderColor());
+        petAntiSpamTv.setBackground(asBg);
+        metersCard.addView(petAntiSpamTv, createMarginLp(0, 0, 0, dp(12)));
+
         LinearLayout statRow = new LinearLayout(this);
         statRow.setOrientation(LinearLayout.HORIZONTAL);
         TextView[] streakOut = new TextView[1];
@@ -593,7 +668,7 @@ public class StudyHubActivity extends Activity {
         statRow.addView(createMiniStatBox("⏱️ 累計刷題", "0 分鐘", minOut),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         statRow.addView(createSpacer(dp(8), 1));
-        statRow.addView(createMiniStatBox("👋 互動次數", "0 次", patOut),
+        statRow.addView(createMiniStatBox("👋 總互動", "0 次", patOut),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         petStreakValueTv = streakOut[0];
         petMinutesValueTv = minOut[0];
@@ -602,10 +677,10 @@ public class StudyHubActivity extends Activity {
 
         contentContainer.addView(metersCard);
 
-        // Evolution Roadmap Card (dynamically rebuilt whenever level or preview changes!)
+        // 4. Evolution Roadmap Card (All 10 Stages Lv.1 ~ Lv.10!)
         LinearLayout evoCard = createCard(false);
         TextView evoTitle = new TextView(this);
-        evoTitle.setText("⚡ 進化圖鑑（共 5 階形態・已解鎖可點擊預覽）");
+        evoTitle.setText("⚡ 進化圖鑑（Lv.1 ～ Lv.10・點擊已解鎖形態可設為外觀）");
         evoTitle.setTextColor(textPrimary());
         evoTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         evoTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -620,20 +695,18 @@ public class StudyHubActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         contentContainer.addView(evoCard);
 
-        // Live Pet Tap Binding (syncs EVERY meter, counter, badge, and evolution roadmap!)
+        // Live Pet Tap Binding with anti-spam feedback!
         petViewRef.setOnPetTapListener(() -> {
-            int prevLevel = lastKnownPetLevel;
-            petPreviewLevel = 0; // Return to current highest form on live interaction
-            lastPetQuote = EEPetManager.onPetTapped(this);
-            EEPetManager.PetState updated = EEPetManager.getState(this);
-            boolean leveledUp = updated.level > prevLevel && prevLevel > 0;
-            lastKnownPetLevel = updated.level;
-            refreshPetLiveViews(true);
-            if (leveledUp) {
-                petViewRef.triggerCelebration();
-                Toast.makeText(this, "🎉 進化解鎖！Lv." + updated.level + " " + updated.stageTitle + " ⚡",
-                        Toast.LENGTH_LONG).show();
+            EEPetManager.TapResult res = EEPetManager.onPetTappedDetailed(this);
+            lastPetQuote = res.quote;
+            if (res.spamBlocked) {
+                petViewRef.triggerReaction(EEPetView.REACTION_WRONG);
+            } else if (res.leveledUp) {
+                petViewRef.triggerReaction(EEPetView.REACTION_CORRECT);
+                Toast.makeText(this, "🎉 進化解鎖！Lv." + res.newLevel + " "
+                        + EEPetManager.STAGE_TITLES[res.newLevel - 1] + " ⚡", Toast.LENGTH_LONG).show();
             }
+            refreshPetLiveViews(true);
         });
 
         refreshPetLiveViews(false);
@@ -645,23 +718,29 @@ public class StudyHubActivity extends Activity {
         StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(this);
         lastKnownPetLevel = pet.level;
 
-        if (petPreviewLevel > pet.level) {
-            petPreviewLevel = 0;
-        }
-        int displayLevel = (petPreviewLevel >= 1 && petPreviewLevel <= pet.level) ? petPreviewLevel : pet.level;
-        boolean isPreviewing = (displayLevel != pet.level);
+        int displayLevel = pet.effectiveDisplayLevel();
+        boolean isCustomFormLocked = (pet.appearance.equippedFormLv >= 1
+                && pet.appearance.equippedFormLv <= pet.level
+                && pet.appearance.equippedFormLv != pet.level);
 
         petViewRef.updateState(pet, darkMode, displayLevel);
 
         if (petStageTv != null) {
             String baseText = "Lv." + pet.level + "  " + pet.stageTitle
                     + (pet.supercharged ? " · ⚡ 超載中" : (pet.sleepy ? " · 💤 電力偏低" : " · 穩定供電"));
-            petStageTv.setText(isPreviewing ? (baseText + "（預覽 Lv." + displayLevel + "）") : baseText);
+            petStageTv.setText(isCustomFormLocked ? (baseText + "（外觀 Lv." + displayLevel + "）") : baseText);
         }
         if (petBubbleTv != null) {
             petBubbleTv.setText((fromTap && lastPetQuote != null)
                     ? lastPetQuote
                     : (lastPetQuote != null ? lastPetQuote : EEPetManager.getAmbientGreeting(pet)));
+        }
+        if (petAppearanceSummaryTv != null) {
+            EEPetManager.PetAppearance ap = pet.appearance;
+            petAppearanceSummaryTv.setText(
+                    EEPetManager.BODY_STYLE_NAMES[ap.bodyStyle] + " · "
+                            + EEPetManager.COLOR_THEME_NAMES[ap.colorTheme] + " · "
+                            + EEPetManager.EYE_STYLE_NAMES[ap.eyeStyle]);
         }
         if (petBatteryLabel != null) {
             petBatteryLabel.setText("🔋 電池狀態  " + pet.batteryPercent + "%");
@@ -671,14 +750,18 @@ public class StudyHubActivity extends Activity {
                     : (pet.batteryPercent < 30 ? "#EF4444" : "#2563EB");
             updateProgressBar(petBatteryBar, pet.batteryPercent, 100, batteryColor);
         }
-        boolean maxLv = pet.level >= STAGE_NAMES.length;
+        boolean maxLv = pet.level >= EEPetManager.MAX_LEVEL;
         if (petExpLabel != null) {
             petExpLabel.setText(maxLv
-                    ? ("✨ 已達最高形態！總經驗值 " + pet.totalExp + " EXP")
+                    ? ("🌠 已達終極最高階 Lv.10！總經驗值 " + pet.totalExp + " EXP")
                     : ("✨ 進化經驗值  " + pet.currentLevelExp + " / " + pet.nextLevelExp + " EXP（總計 " + pet.totalExp + "）"));
         }
         if (petExpBar != null) {
             updateProgressBar(petExpBar, maxLv ? 100 : pet.currentLevelExp, maxLv ? 100 : pet.nextLevelExp, "#6366F1");
+        }
+        if (petAntiSpamTv != null) {
+            petAntiSpamTv.setText("🛡️ 防刷點統計：今日摸摸獎勵 " + pet.dailyPatRewardsUsed + "/" + pet.dailyPatRewardsMax
+                    + " 次  •  今日寫題經驗 " + pet.dailyQuizExpEarned + "/" + pet.dailyQuizExpMax + " EXP");
         }
         if (petStreakValueTv != null) petStreakValueTv.setText(stats.currentStreak + " 天");
         if (petMinutesValueTv != null) petMinutesValueTv.setText(stats.totalMinutes + " 分鐘");
@@ -692,13 +775,12 @@ public class StudyHubActivity extends Activity {
         if (petEvoRowsContainer == null) return;
         petEvoRowsContainer.removeAllViews();
 
-        int[] reqExps = {0, 60, 180, 420, 850};
-        String[] stageIcons = {"✨", "⚡", "👑", "🪽", "🌩️"};
-        for (int i = 0; i < STAGE_NAMES.length; i++) {
+        for (int i = 0; i < EEPetManager.MAX_LEVEL; i++) {
             final int stageLv = i + 1;
             boolean unlocked = pet.level >= stageLv;
             boolean isCurrent = pet.level == stageLv;
             boolean isShowing = displayLevel == stageLv;
+            boolean isHighTier = stageLv >= 6;
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -706,37 +788,53 @@ public class StudyHubActivity extends Activity {
             row.setPadding(dp(12), dp(10), dp(12), dp(10));
             GradientDrawable rBg = new GradientDrawable();
             if (isShowing) {
-                rBg.setColor(darkMode ? Color.argb(58, 59, 130, 246) : Color.parseColor("#DBEAFE"));
+                rBg.setColor(darkMode ? Color.argb(62, 59, 130, 246) : Color.parseColor("#DBEAFE"));
                 rBg.setStroke(dp(1), Color.parseColor("#3B82F6"));
             } else if (unlocked) {
                 rBg.setColor(darkMode ? Color.argb(30, 16, 185, 129) : Color.parseColor("#ECFDF5"));
                 rBg.setStroke(dp(1), darkMode ? Color.argb(72, 52, 211, 153) : Color.parseColor("#A7F3D0"));
+            } else if (isHighTier) {
+                rBg.setColor(darkMode ? Color.argb(28, 139, 92, 246) : Color.parseColor("#F5F3FF"));
+                rBg.setStroke(dp(1), darkMode ? Color.argb(56, 167, 139, 250) : Color.parseColor("#DDD6FE"));
             } else {
                 rBg.setColor(Color.parseColor(darkMode ? "#162035" : "#F8FAFC"));
                 rBg.setStroke(dp(1), borderColor());
             }
-            rBg.setCornerRadius(dp(12));
+            rBg.setCornerRadius(dp(13));
             row.setBackground(rBg);
 
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+
             TextView stName = new TextView(this);
-            stName.setText(stageIcons[i] + "  " + STAGE_NAMES[i]);
+            stName.setText(EEPetManager.STAGE_ICONS[i] + "  Lv." + stageLv + " " + EEPetManager.STAGE_TITLES[i]);
             stName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            stName.setTypeface(isShowing || isCurrent ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            stName.setTypeface(isShowing || isCurrent || isHighTier ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             stName.setTextColor(unlocked ? textPrimary() : textSecondary());
-            row.addView(stName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            textCol.addView(stName);
+
+            TextView traitTv = new TextView(this);
+            traitTv.setText(EEPetManager.STAGE_TRAITS[i]);
+            traitTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            traitTv.setTextColor(textSecondary());
+            textCol.addView(traitTv, createMarginLp(0, dp(2), 0, 0));
+
+            row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView badge = new TextView(this);
             if (!unlocked) {
-                badge.setText("🔒 " + reqExps[i] + " EXP");
-                badge.setTextColor(textSecondary());
+                badge.setText("🔒 " + EEPetManager.LEVEL_EXP_THRESHOLDS[i] + " EXP");
+                badge.setTextColor(Color.parseColor(isHighTier
+                        ? (darkMode ? "#C4B5FD" : "#6D28D9")
+                        : (darkMode ? "#94A3B8" : "#64748B")));
             } else if (isCurrent && isShowing) {
-                badge.setText("⚡ 目前形態");
+                badge.setText("⚡ 使用中");
                 badge.setTextColor(Color.parseColor(darkMode ? "#93C5FD" : "#1D4ED8"));
             } else if (isShowing) {
-                badge.setText("👁️ 預覽中");
+                badge.setText("🎨 已鎖定外觀");
                 badge.setTextColor(Color.parseColor(darkMode ? "#FEF08A" : "#B45309"));
             } else {
-                badge.setText(isCurrent ? "⚡ 點此切回" : "✓ 已解鎖");
+                badge.setText(isCurrent ? "⚡ 切回最高" : "✓ 套用外觀");
                 badge.setTextColor(Color.parseColor(darkMode ? "#6EE7B7" : "#047857"));
             }
             badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
@@ -745,23 +843,192 @@ public class StudyHubActivity extends Activity {
 
             row.setOnClickListener(v -> {
                 if (!unlocked) {
-                    int need = Math.max(0, reqExps[stageLv - 1] - pet.totalExp);
-                    Toast.makeText(this, "再累積 " + need + " EXP 即可解鎖「" + STAGE_NAMES[stageLv - 1] + "」⚡",
-                            Toast.LENGTH_SHORT).show();
+                    int need = Math.max(0, EEPetManager.LEVEL_EXP_THRESHOLDS[stageLv - 1] - pet.totalExp);
+                    Toast.makeText(this, "再累積 " + need + " EXP 即可解鎖「Lv." + stageLv + " "
+                            + EEPetManager.STAGE_TITLES[stageLv - 1] + "」⚡", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                petPreviewLevel = (stageLv == pet.level) ? 0 : stageLv;
+                int targetForm = (stageLv == pet.level) ? 0 : stageLv;
+                EEPetManager.setEquippedFormLevel(this, targetForm);
                 if (petViewRef != null) {
                     petViewRef.triggerCelebration();
                 }
                 refreshPetLiveViews(false);
+                Toast.makeText(this, targetForm == 0
+                        ? "⚡ 已切回目前最高形態外觀"
+                        : ("🎨 已將外觀鎖定為 Lv." + stageLv + " " + EEPetManager.STAGE_TITLES[stageLv - 1]),
+                        Toast.LENGTH_SHORT).show();
             });
 
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i < STAGE_NAMES.length - 1) rowLp.bottomMargin = dp(6);
+            if (i < EEPetManager.MAX_LEVEL - 1) rowLp.bottomMargin = dp(6);
             petEvoRowsContainer.addView(row, rowLp);
         }
+    }
+
+    /**
+     * Interactive live-preview Pet Appearance Customizer Bottom Sheet (pinned 165dp preview + 4 style axes).
+     */
+    private void showCustomizePetSheet() {
+        EEPetManager.PetState pet = EEPetManager.getState(this);
+        final int[] colorSel = {pet.appearance.colorTheme};
+        final int[] bodySel = {pet.appearance.bodyStyle};
+        final int[] eyeSel = {pet.appearance.eyeStyle};
+        final int[] accSel = {pet.appearance.accessoryStyle};
+        final int equippedForm = pet.appearance.equippedFormLv;
+
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout outerRoot = new LinearLayout(this);
+        outerRoot.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(darkMode ? "#111827" : "#FFFFFF"));
+        float r = dp(24);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        if (darkMode) {
+            bg.setStroke(dp(1), Color.argb(38, 226, 232, 240));
+        }
+        outerRoot.setBackground(bg);
+
+        // Fixed Top Header + Live Preview Stage (stays pinned while scrolling options!)
+        LinearLayout topArea = new LinearLayout(this);
+        topArea.setOrientation(LinearLayout.VERTICAL);
+        topArea.setPadding(dp(20), dp(12), dp(20), dp(10));
+
+        View handle = new View(this);
+        GradientDrawable hBg = new GradientDrawable();
+        hBg.setColor(Color.parseColor(darkMode ? "#475569" : "#CBD5E1"));
+        hBg.setCornerRadius(dp(99));
+        handle.setBackground(hBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp(10);
+        topArea.addView(handle, hLp);
+
+        topArea.addView(createSheetTitle("🎨 自訂 EE 寵物外觀樣態"));
+
+        final EEPetView previewView = new EEPetView(this);
+        previewView.setClickable(false);
+        GradientDrawable pvCardBg = new GradientDrawable();
+        pvCardBg.setColor(Color.parseColor(darkMode ? "#0E1525" : "#F1F5F9"));
+        pvCardBg.setCornerRadius(dp(18));
+        pvCardBg.setStroke(dp(1), borderColor());
+        previewView.setBackground(pvCardBg);
+        topArea.addView(previewView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(168)));
+        outerRoot.addView(topArea);
+
+        final Runnable updatePreview = () -> {
+            EEPetManager.PetAppearance draftAp = new EEPetManager.PetAppearance(
+                    colorSel[0], bodySel[0], eyeSel[0], accSel[0], equippedForm);
+            EEPetManager.PetState draftState = new EEPetManager.PetState(
+                    pet.name, pet.level, pet.stageTitle, pet.totalExp,
+                    pet.currentLevelExp, pet.nextLevelExp, pet.batteryPercent, pet.totalPats,
+                    pet.dailyPatRewardsUsed, pet.dailyQuizExpEarned, draftAp);
+            previewView.updateState(draftState, darkMode, draftState.effectiveDisplayLevel());
+            previewView.triggerCelebration();
+        };
+        updatePreview.run();
+
+        // Scrollable 4-Axis Option Pickers
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout opts = new LinearLayout(this);
+        opts.setOrientation(LinearLayout.VERTICAL);
+        opts.setPadding(dp(20), dp(6), dp(20), dp(12));
+
+        opts.addView(createFieldLabel("1. 機體樣態"));
+        opts.addView(createOptionChipStrip(EEPetManager.BODY_STYLE_NAMES, bodySel, updatePreview),
+                createMarginLp(0, dp(6), 0, dp(12)));
+
+        opts.addView(createFieldLabel("2. 配色主題"));
+        opts.addView(createOptionChipStrip(EEPetManager.COLOR_THEME_NAMES, colorSel, updatePreview),
+                createMarginLp(0, dp(6), 0, dp(12)));
+
+        opts.addView(createFieldLabel("3. 眼部與護目鏡風格"));
+        opts.addView(createOptionChipStrip(EEPetManager.EYE_STYLE_NAMES, eyeSel, updatePreview),
+                createMarginLp(0, dp(6), 0, dp(12)));
+
+        opts.addView(createFieldLabel("4. 專屬裝備與背飾特效"));
+        opts.addView(createOptionChipStrip(EEPetManager.ACCESSORY_STYLE_NAMES, accSel, updatePreview),
+                createMarginLp(0, dp(6), 0, dp(8)));
+
+        scroll.addView(opts);
+        outerRoot.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Footer Save Bar
+        LinearLayout footer = new LinearLayout(this);
+        footer.setPadding(dp(20), dp(10), dp(20), dp(16));
+        footer.addView(createSheetButtonRow(sheet, "✨ 套用新外觀", () -> {
+            EEPetManager.saveAppearance(this, colorSel[0], bodySel[0], eyeSel[0], accSel[0], equippedForm);
+            sheet.dismiss();
+            refreshPetLiveViews(false);
+            if (petViewRef != null) {
+                petViewRef.triggerCelebration();
+            }
+            Toast.makeText(this, "🎨 新外觀已套用！寫題陪伴寵物也會同步換裝 ⚡", Toast.LENGTH_SHORT).show();
+        }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        outerRoot.addView(footer);
+
+        sheet.setContentView(BottomSheetDragHelper.wrap(sheet, outerRoot, true));
+        Window w = sheet.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setGravity(Gravity.BOTTOM);
+            int maxHeight = Math.round(getResources().getDisplayMetrics().heightPixels * 0.86f);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxHeight);
+        }
+        sheet.show();
+    }
+
+    private HorizontalScrollView createOptionChipStrip(String[] labels, int[] selectedIdx, Runnable onChanged) {
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView[] chips = new TextView[labels.length];
+
+        Runnable refreshChips = () -> {
+            for (int i = 0; i < chips.length; i++) {
+                boolean active = (i == selectedIdx[0]);
+                TextView tv = chips[i];
+                GradientDrawable bg = new GradientDrawable();
+                if (active) {
+                    bg.setColors(new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")});
+                    bg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+                    tv.setTextColor(Color.WHITE);
+                    tv.setTypeface(Typeface.DEFAULT_BOLD);
+                } else {
+                    bg.setColor(inputBgColor());
+                    bg.setStroke(dp(1), borderColor());
+                    tv.setTextColor(textPrimary());
+                    tv.setTypeface(Typeface.DEFAULT);
+                }
+                bg.setCornerRadius(dp(999));
+                tv.setBackground(bg);
+            }
+        };
+
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            TextView chip = new TextView(this);
+            chip.setText(labels[i]);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            chip.setPadding(dp(13), dp(8), dp(13), dp(8));
+            chip.setOnClickListener(v -> {
+                selectedIdx[0] = idx;
+                refreshChips.run();
+                onChanged.run();
+            });
+            chips[i] = chip;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < labels.length - 1) lp.rightMargin = dp(8);
+            row.addView(chip, lp);
+        }
+        refreshChips.run();
+        hsv.addView(row);
+        return hsv;
     }
 
     private void showRenamePetSheet(String currentName) {
@@ -2896,7 +3163,7 @@ public class StudyHubActivity extends Activity {
     private void finishBottomSheet(Dialog sheet, LinearLayout root) {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
-        sheet.setContentView(scroll);
+        sheet.setContentView(BottomSheetDragHelper.wrap(sheet, scroll, false));
         Window w = sheet.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

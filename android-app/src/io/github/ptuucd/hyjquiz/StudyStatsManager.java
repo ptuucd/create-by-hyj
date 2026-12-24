@@ -555,7 +555,7 @@ public final class StudyStatsManager {
             root.addView(footer, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            sheet.setContentView(root);
+            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, true));
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

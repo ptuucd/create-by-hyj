@@ -109,7 +109,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.5.2";
+        return "1.5.3";
     }
 
     public interface UpdateStatusCallback {
@@ -121,15 +121,31 @@ public final class UpdateChecker {
     }
 
     public static void checkForUpdate(Activity activity, boolean manual, UpdateStatusCallback statusCallback) {
-        if (activity == null || activity.isFinishing()) return;
+        checkForUpdate(activity, manual, statusCallback, null);
+    }
+
+    public static void checkForUpdate(Activity activity, boolean manual,
+                                      UpdateStatusCallback statusCallback,
+                                      Runnable onFinished) {
+        if (activity == null || activity.isFinishing()) {
+            if (onFinished != null) onFinished.run();
+            return;
+        }
 
         final WeakReference<Activity> activityRef = new WeakReference<>(activity);
         final Context appContext = activity.getApplicationContext();
         final SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+        final Runnable notifyDone = () -> {
+            if (onFinished != null) {
+                mainHandler.post(onFinished);
+            }
+        };
 
         if (!manual) {
             long lastCheck = prefs.getLong(KEY_LAST_CHECK_MS, 0L);
             if (System.currentTimeMillis() - lastCheck < AUTO_CHECK_INTERVAL_MS) {
+                notifyDone.run();
                 return;
             }
         } else {
@@ -137,10 +153,10 @@ public final class UpdateChecker {
         }
 
         final String currentVersion = getCurrentVersionName(appContext);
-        final Handler mainHandler = new Handler(Looper.getMainLooper());
 
         Thread worker = new Thread(() -> {
             HttpURLConnection conn = null;
+            boolean handedToSheet = false;
             try {
                 URL url = new URL(RELEASES_API_URL);
                 conn = (HttpURLConnection) url.openConnection();
@@ -207,11 +223,14 @@ public final class UpdateChecker {
                 List<ReleaseHighlight> highlights = parseReleaseHighlights(body);
                 String conciseSubtitle = extractReleaseSubtitle(releaseTitle);
 
+                handedToSheet = true;
                 mainHandler.post(() -> {
                     Activity act = activityRef.get();
                     if (act != null && !act.isFinishing() && !act.isDestroyed()) {
                         showUpdateSheet(act, prefs, currentVersion, tagName,
-                                conciseSubtitle, highlights, downloadUrl, manual);
+                                conciseSubtitle, highlights, downloadUrl, manual, onFinished);
+                    } else if (onFinished != null) {
+                        onFinished.run();
                     }
                 });
             } catch (Throwable e) {
@@ -221,6 +240,9 @@ public final class UpdateChecker {
             } finally {
                 if (conn != null) {
                     conn.disconnect();
+                }
+                if (!handedToSheet) {
+                    notifyDone.run();
                 }
             }
         }, "hyj-update-checker");
@@ -450,8 +472,12 @@ public final class UpdateChecker {
                                         String conciseSubtitle,
                                         List<ReleaseHighlight> highlights,
                                         String downloadUrl,
-                                        boolean manual) {
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+                                        boolean manual,
+                                        Runnable onFinished) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            if (onFinished != null) onFinished.run();
+            return;
+        }
         try {
             final boolean dark = isDarkModeEnabled(activity);
             final Dialog sheet = new Dialog(activity,
@@ -855,8 +881,13 @@ public final class UpdateChecker {
             root.addView(footer, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            sheet.setOnDismissListener(d -> cancelled.set(true));
-            sheet.setContentView(root);
+            sheet.setOnDismissListener(d -> {
+                cancelled.set(true);
+                if (onFinished != null) {
+                    onFinished.run();
+                }
+            });
+            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, true));
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -866,6 +897,9 @@ public final class UpdateChecker {
             }
             sheet.show();
         } catch (Throwable ignored) {
+            if (onFinished != null) {
+                onFinished.run();
+            }
         }
     }
 

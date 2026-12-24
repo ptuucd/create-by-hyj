@@ -90,6 +90,7 @@ public class MainActivity extends Activity {
     private LinearLayout errorOverlay;
     private TextView errorDetailText;
     private NativeNavBarView nativeNavBar;
+    private FloatingPetOverlayView floatingPetOverlay;
     private ScratchpadOverlayView scratchpadOverlay;
     private volatile boolean innerContainerScrolled = false;
     private boolean firstCheckInTodayPending = false;
@@ -344,6 +345,14 @@ public class MainActivity extends Activity {
         navLp.bottomMargin = dp(12);
         contentFrame.addView(nativeNavBar, navLp);
 
+        // Draggable Floating EE Pet Quiz Companion (appears beside you on quiz pages!)
+        floatingPetOverlay = new FloatingPetOverlayView(this);
+        floatingPetOverlay.setDarkMode(darkModeEnabled);
+        floatingPetOverlay.setVisibility(View.GONE);
+        floatingPetOverlay.setOnCompanionActionListener(this::showFloatingPetQuickMenu);
+        contentFrame.addView(floatingPetOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         // Translucent Floating Finger-Drawing Scratchpad Overlay for Calculations / Karnaugh Maps
         scratchpadOverlay = new ScratchpadOverlayView(this);
         scratchpadOverlay.setDarkMode(darkModeEnabled);
@@ -392,6 +401,109 @@ public class MainActivity extends Activity {
         setContentView(rootLayout);
     }
 
+    private void updateFloatingPetVisibility(String url) {
+        if (floatingPetOverlay == null) return;
+        boolean onQuizOrSubPage = false;
+        if (url != null && !url.isEmpty()) {
+            try {
+                Uri uri = Uri.parse(url);
+                onQuizOrSubPage = isInternalHost(uri.getHost()) && !isHomeUrl(url);
+            } catch (Throwable ignored) {
+            }
+        }
+        boolean shouldShow = splashDismissed
+                && onQuizOrSubPage
+                && customView == null
+                && (scratchpadOverlay == null || scratchpadOverlay.getVisibility() != View.VISIBLE)
+                && (errorOverlay == null || errorOverlay.getVisibility() != View.VISIBLE)
+                && EEPetManager.isCompanionEnabled(this);
+
+        if (shouldShow) {
+            floatingPetOverlay.refreshFromStore(darkModeEnabled);
+            if (floatingPetOverlay.getVisibility() != View.VISIBLE) {
+                floatingPetOverlay.setAlpha(0f);
+                floatingPetOverlay.setVisibility(View.VISIBLE);
+                floatingPetOverlay.animate()
+                        .alpha(1f)
+                        .setDuration(220L)
+                        .setInterpolator(new DecelerateInterpolator())
+                        .start();
+                floatingPetOverlay.showQuizArrivalGreetingIfNeeded();
+            }
+        } else {
+            floatingPetOverlay.animate().cancel();
+            floatingPetOverlay.hideSpeechBubble();
+            floatingPetOverlay.setVisibility(View.GONE);
+        }
+    }
+
+    private void showFloatingPetQuickMenu() {
+        try {
+            final boolean dark = darkModeEnabled;
+            Dialog sheet = new Dialog(this,
+                    dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
+            sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+            EEPetManager.PetState pet = EEPetManager.getState(this);
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(dp(20), dp(14), dp(20), dp(22));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor(dark ? "#131B2E" : "#FFFFFF"));
+            float r = dp(24);
+            bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+            if (dark) {
+                bg.setStroke(dp(1), Color.argb(38, 226, 232, 240));
+            }
+            root.setBackground(bg);
+
+            View handle = new View(this);
+            GradientDrawable hBg = new GradientDrawable();
+            hBg.setColor(Color.parseColor(dark ? "#475569" : "#CBD5E1"));
+            hBg.setCornerRadius(dp(99));
+            handle.setBackground(hBg);
+            LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
+            hLp.gravity = Gravity.CENTER_HORIZONTAL;
+            hLp.bottomMargin = dp(12);
+            root.addView(handle, hLp);
+
+            TextView title = new TextView(this);
+            title.setText("🐾 " + pet.name + "  ·  Lv." + pet.level + " " + pet.stageTitle);
+            title.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tLp.bottomMargin = dp(12);
+            root.addView(title, tLp);
+
+            addQuickToolItem(root, "🎨 自訂外觀與查看 10 階進化圖鑑",
+                    "切換配色、機甲／晶體／萌貓機體、護目鏡與專屬光刃特效",
+                    dark, v -> {
+                        sheet.dismiss();
+                        openStudyHub(StudyHubActivity.TAB_PET);
+                    });
+            addQuickToolItem(root, "🙈 隱藏寫題陪伴寵物",
+                    "需要時可隨時從「工具」或「EE 寵物」分頁重新開啟",
+                    dark, v -> {
+                        sheet.dismiss();
+                        EEPetManager.setCompanionEnabled(this, false);
+                        updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
+                        Toast.makeText(this, "已隱藏寫題陪伴寵物，可至工具或寵物頁重新開啟", Toast.LENGTH_SHORT).show();
+                    });
+
+            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, false));
+            Window w = sheet.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                w.setGravity(Gravity.BOTTOM);
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            sheet.show();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void handleBottomTabSelected(int tabIndex) {
         switch (tabIndex) {
             case NativeNavBarView.TAB_HOME:
@@ -416,6 +528,10 @@ public class MainActivity extends Activity {
                     if (nativeNavBar != null) {
                         nativeNavBar.setUpdateAvailableDot(hasUpdate);
                     }
+                }, () -> {
+                    if (nativeNavBar != null) {
+                        nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
+                    }
                 });
                 break;
 
@@ -439,6 +555,7 @@ public class MainActivity extends Activity {
         if (nativeNavBar != null) {
             nativeNavBar.setVisibility(View.GONE);
         }
+        updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
     }
 
     private void hideScratchpad() {
@@ -454,6 +571,7 @@ public class MainActivity extends Activity {
                     if (nativeNavBar != null && customView == null && splashDismissed) {
                         nativeNavBar.setVisibility(View.VISIBLE);
                     }
+                    updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
                 })
                 .start();
     }
@@ -516,6 +634,7 @@ public class MainActivity extends Activity {
         if (bottomInsetSpacer != null) {
             bottomInsetSpacer.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7"));
         }
+        updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
         final SplashAnimationView target = splashOverlay;
         target.animate()
                 .alpha(0f)
@@ -546,6 +665,7 @@ public class MainActivity extends Activity {
         }
         if (webView != null) webView.setBackgroundColor(pageBg);
         if (nativeNavBar != null) nativeNavBar.setDarkMode(darkModeEnabled);
+        if (floatingPetOverlay != null) floatingPetOverlay.setDarkMode(darkModeEnabled);
         if (scratchpadOverlay != null) scratchpadOverlay.setDarkMode(darkModeEnabled);
         if (bottomInsetSpacer != null && splashDismissed) {
             bottomInsetSpacer.setBackgroundColor(pageBg);
@@ -562,6 +682,7 @@ public class MainActivity extends Activity {
             Dialog sheet = new Dialog(this,
                     darkModeEnabled ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
             sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            final boolean[] reopeningForTheme = {false};
 
             final boolean dark = darkModeEnabled;
             LinearLayout outerRoot = new LinearLayout(this);
@@ -646,11 +767,20 @@ public class MainActivity extends Activity {
                 darkModeEnabled = checked;
                 saveUserPreferences();
                 applyAppearanceMode();
+                reopeningForTheme[0] = true;
                 sheet.dismiss();
                 mainHandler.post(this::showToolsSheet);
             });
 
-            // Toggle 2: Keep Screen On
+            // Toggle 2: Quiz-Side Floating EE Pet Companion
+            addToolsSwitchRow(root, "🐾 寫題目時寵物隨身陪伴", "在題庫頁側邊浮動陪伴，答對／答錯即時互動並送經驗",
+                    EEPetManager.isCompanionEnabled(this), dark, checked -> {
+                        EEPetManager.setCompanionEnabled(this, checked);
+                        updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
+                        Toast.makeText(this, checked ? "⚡ 已開啟寫題陪伴寵物" : "已關閉寫題陪伴寵物", Toast.LENGTH_SHORT).show();
+                    });
+
+            // Toggle 3: Keep Screen On
             addToolsSwitchRow(root, "💡 刷題螢幕常亮", "看詳解與重點整理時保持螢幕不熄滅", keepScreenOnEnabled, dark, checked -> {
                 keepScreenOnEnabled = checked;
                 saveUserPreferences();
@@ -684,7 +814,12 @@ public class MainActivity extends Activity {
             outerRoot.addView(scroll, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            sheet.setContentView(outerRoot);
+            sheet.setOnDismissListener(d -> {
+                if (!reopeningForTheme[0] && nativeNavBar != null) {
+                    nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
+                }
+            });
+            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, outerRoot, false));
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -1311,6 +1446,18 @@ public class MainActivity extends Activity {
                 openStudyHub(StudyHubActivity.TAB_COUNTDOWN);
             });
         }
+
+        @JavascriptInterface
+        public void onQuizAnswer(boolean correct) {
+            mainHandler.post(() -> {
+                if (!isCurrentWebViewInternal()) return;
+                if (floatingPetOverlay != null && floatingPetOverlay.getVisibility() == View.VISIBLE) {
+                    floatingPetOverlay.onQuizAnswered(correct);
+                } else {
+                    EEPetManager.rewardQuizAnswer(MainActivity.this, correct);
+                }
+            });
+        }
     }
 
     /**
@@ -1373,6 +1520,30 @@ public class MainActivity extends Activity {
                    .append(".modal-backdrop{backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);}");
             }
 
+            String quizPetHookJs = onHome ? ""
+                    : ("if(!window.__hyjQuizPetBound){window.__hyjQuizPetBound=true;"
+                    + "document.addEventListener('click',function(e){"
+                    + "try{"
+                    + "var btn=e.target&&e.target.closest?e.target.closest('.option-btn,.opt-btn'):null;"
+                    + "if(!btn||btn.disabled||btn.classList.contains('correct')||btn.classList.contains('wrong'))return;"
+                    + "setTimeout(function(){"
+                    + "try{"
+                    + "var isWrong=btn.classList.contains('wrong');"
+                    + "var isRight=btn.classList.contains('correct')&&!isWrong;"
+                    + "if(!isRight&&!isWrong){"
+                    + "var fb=document.querySelector('.feedback-banner.ok,.feedback.ok,.feedback-box.ok');"
+                    + "var fe=document.querySelector('.feedback-banner.err,.feedback.err,.feedback-box.err');"
+                    + "if(fb&&fb.offsetParent!==null)isRight=true;"
+                    + "else if(fe&&fe.offsetParent!==null)isWrong=true;"
+                    + "}"
+                    + "if((isRight||isWrong)&&window.HYJAppBridge&&window.HYJAppBridge.onQuizAnswer){"
+                    + "window.HYJAppBridge.onQuizAnswer(!!isRight);"
+                    + "}"
+                    + "}catch(_){}"
+                    + "},95);"
+                    + "}catch(_){}"
+                    + "},true);}");
+
             String escapedCss = css.toString().replace("\\", "\\\\").replace("'", "\\'");
             String js = "(function(){"
                     + "var st=document.getElementById('hyj-app-polish-css');"
@@ -1389,6 +1560,7 @@ public class MainActivity extends Activity {
                     + "if(window.HYJRefreshBridge)window.HYJRefreshBridge.setInnerScrolled(s);"
                     + "}catch(_){}"
                     + "},{passive:true,capture:true});}"
+                    + quizPetHookJs
                     + "})();";
 
             view.evaluateJavascript(js, null);
@@ -1524,6 +1696,30 @@ public class MainActivity extends Activity {
                 return;
             }
             boolean onHome = isHomeUrl(url);
+
+            // Shared hyj-sync.js auth / profile / leaderboard modal dark overrides (used on BOTH homepage and quiz sub-pages)
+            String sharedSyncDarkCss =
+                    ".hyj-auth-card{background:#131B2E !important;color:#E2E8F0 !important;border:1px solid rgba(148,163,184,0.22) !important;box-shadow:0 24px 56px rgba(0,0,0,0.58) !important;}"
+                    + ".hyj-auth-title,.hyj-stat-val,.hyj-loading-text{color:#F8FAFC !important;}"
+                    + ".hyj-auth-sub,.hyj-stat-lbl,.hyj-lb-sub{color:#94A3B8 !important;}"
+                    + ".hyj-auth-close{background:#1E293B !important;color:#E2E8F0 !important;border:1px solid rgba(148,163,184,0.22) !important;}"
+                    + ".hyj-auth-tabs{background:#0E1525 !important;border:1px solid rgba(148,163,184,0.16) !important;}"
+                    + ".hyj-auth-tab{color:#94A3B8 !important;}"
+                    + ".hyj-auth-tab.active{background:#2563EB !important;color:#FFFFFF !important;}"
+                    + ".hyj-btn-outline{background:#1A243C !important;color:#E2E8F0 !important;border-color:rgba(148,163,184,0.28) !important;}"
+                    + ".hyj-stat-cell{background:#1A243C !important;border-color:rgba(148,163,184,0.18) !important;}"
+                    + ".hyj-verify-card{background:rgba(245,158,11,0.16) !important;color:#FDE68A !important;border-color:rgba(251,191,36,0.38) !important;}"
+                    + ".hyj-lb-tab{background:#1A243C !important;color:#CBD5E1 !important;border-color:rgba(148,163,184,0.20) !important;}"
+                    + ".hyj-lb-tab.active{background:#2563EB !important;color:#FFFFFF !important;border-color:#3B82F6 !important;}"
+                    + ".hyj-lb-podium{background:#1A243C !important;color:#E2E8F0 !important;border-color:rgba(148,163,184,0.20) !important;}"
+                    + ".hyj-lb-podium.r1{background:rgba(245,158,11,0.20) !important;border-color:rgba(251,191,36,0.48) !important;}"
+                    + ".hyj-lb-podium.r2{background:rgba(148,163,184,0.20) !important;border-color:rgba(203,213,225,0.42) !important;}"
+                    + ".hyj-lb-podium.r3{background:rgba(217,119,6,0.20) !important;border-color:rgba(251,146,60,0.42) !important;}"
+                    + ".hyj-badge-ok{background:rgba(16,185,129,0.22) !important;color:#6EE7B7 !important;}"
+                    + ".hyj-badge-warn{background:rgba(245,158,11,0.22) !important;color:#FDE68A !important;}"
+                    + ".hyj-badge-admin{background:rgba(139,92,246,0.24) !important;color:#DDD6FE !important;}"
+                    + ".hyj-divider{background:rgba(148,163,184,0.18) !important;}";
+
             String darkCss;
             if (onHome) {
                 darkCss =
@@ -1570,10 +1766,11 @@ public class MainActivity extends Activity {
                         + ".timeline-dot{border-color:#131B2E !important;box-shadow:0 0 0 2px rgba(59,130,246,0.35) !important;}"
                         + ".timeline-date{background:rgba(59,130,246,0.18) !important;color:#93C5FD !important;}"
                         + "input,select,textarea{background:#0E1525 !important;color:#F8FAFC !important;border-color:rgba(255,255,255,0.14) !important;}"
-                        + "table th{background:#1E293B !important;color:#F8FAFC !important;}table td,table th{border-color:rgba(255,255,255,0.10) !important;}";
+                        + "table th{background:#1E293B !important;color:#F8FAFC !important;}table td,table th{border-color:rgba(255,255,255,0.10) !important;}"
+                        + sharedSyncDarkCss;
             } else {
-                // Quiz sub-pages & inner tools: override :root semantic tokens so each quiz site's
-                // native header, semantic button variants, and answer highlights stay crisp & readable!
+                // Comprehensive dark mode across ALL 5 quiz sites (ee-ma-125, ee115-2-C-1-2, na-q,
+                // pe2-115up, qu2-hea-workbook-) + portal sub-pages (space/admin/privacy).
                 darkCss =
                         ":root{"
                         + "--bg:#0B0F1A !important;"
@@ -1582,35 +1779,98 @@ public class MainActivity extends Activity {
                         + "--card:#131B2E !important;"
                         + "--text:#E2E8F0 !important;"
                         + "--muted:#94A3B8 !important;"
-                        + "--border:rgba(255,255,255,0.14) !important;"
-                        + "--border-soft:rgba(255,255,255,0.09) !important;"
-                        + "--primary-soft:rgba(59,130,246,0.18) !important;"
-                        + "--accent-soft:rgba(56,189,248,0.18) !important;"
-                        + "--c1-soft:rgba(20,184,166,0.18) !important;"
+                        + "--border:rgba(148,163,184,0.22) !important;"
+                        + "--border-soft:rgba(148,163,184,0.13) !important;"
+                        + "--primary:#3B82F6 !important;"
+                        + "--primary-dark:#93C5FD !important;"
+                        + "--primary-light:rgba(59,130,246,0.22) !important;"
+                        + "--primary-soft:rgba(59,130,246,0.20) !important;"
+                        + "--accent-soft:rgba(56,189,248,0.20) !important;"
+                        + "--c1-soft:rgba(20,184,166,0.20) !important;"
+                        + "--c1-accent:#5EEAD4 !important;"
                         + "--success:#4ADE80 !important;"
-                        + "--success-bg:rgba(34,197,94,0.16) !important;"
-                        + "--success-soft:rgba(34,197,94,0.16) !important;"
+                        + "--success-bg:rgba(16,185,129,0.20) !important;"
+                        + "--success-soft:rgba(16,185,129,0.20) !important;"
                         + "--danger:#F87171 !important;"
-                        + "--danger-bg:rgba(239,68,68,0.16) !important;"
-                        + "--danger-soft:rgba(239,68,68,0.16) !important;"
+                        + "--danger-bg:rgba(239,68,68,0.20) !important;"
+                        + "--danger-soft:rgba(239,68,68,0.20) !important;"
                         + "--warn:#FBBF24 !important;"
-                        + "--warn-bg:rgba(245,158,11,0.16) !important;"
-                        + "--warn-soft:rgba(245,158,11,0.16) !important;"
-                        + "--crazy:#A78BFA !important;"
-                        + "--crazy-bg:rgba(139,92,246,0.18) !important;"
-                        + "--crazy-soft:rgba(139,92,246,0.18) !important;"
-                        + "--shadow:0 8px 24px rgba(0,0,0,0.38) !important;"
+                        + "--warn-bg:rgba(245,158,11,0.20) !important;"
+                        + "--warn-soft:rgba(245,158,11,0.20) !important;"
+                        + "--warning:#FBBF24 !important;"
+                        + "--warning-bg:rgba(245,158,11,0.20) !important;"
+                        + "--crazy:#C084FC !important;"
+                        + "--crazy-bg:rgba(139,92,246,0.22) !important;"
+                        + "--crazy-soft:rgba(139,92,246,0.22) !important;"
+                        + "--shadow:0 10px 26px rgba(0,0,0,0.42) !important;"
                         + "}"
                         + "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
-                        + ".app-header{background:rgba(14,21,37,0.92) !important;border-bottom-color:rgba(255,255,255,0.08) !important;}"
-                        + ".sub-unit-wrap,.unit-grid{background:#1A243C !important;border-color:rgba(255,255,255,0.09) !important;}"
-                        + "button:not(.active):not(.btn-primary):not(.btn-accent):not(.btn-crazy):not(.btn-danger):not(.btn-danger-outline):not(.wrong-btn):not(.page-tab):not(.hyj-btn):not(.hyj-dock-btn):not(.hyj-sync-btn):not(.correct):not(.wrong):not(.selected){background:#1A243C;color:#E2E8F0;border-color:rgba(255,255,255,0.14);}"
-                        + ".btn-danger-outline,.unit-btn.wrong-btn{background:rgba(239,68,68,0.14) !important;border-color:rgba(248,113,113,0.40) !important;color:#FCA5A5 !important;}"
+                        + ".app-header{background:rgba(14,21,37,0.94) !important;border-bottom-color:rgba(148,163,184,0.14) !important;}"
+                        + ".sub-unit-wrap,.unit-grid{background:#162035 !important;border-color:rgba(148,163,184,0.16) !important;}"
+                        // Stats cards, pills & progress tracks (fixes bright white cards & invisible progress numbers)
+                        + ".stat-box{background:#162035 !important;border:1px solid rgba(148,163,184,0.22) !important;color:#F1F5F9 !important;}"
+                        + ".stat-box .lbl{color:#94A3B8 !important;}"
+                        + ".progress-wrap,.progress-track{background:#1E293B !important;border:1px solid rgba(148,163,184,0.15) !important;}"
+                        + ".pill{background:#162035 !important;border-color:rgba(148,163,184,0.24) !important;color:#E2E8F0 !important;}"
+                        + ".pill.ok{background:rgba(16,185,129,0.20) !important;border-color:rgba(52,211,153,0.45) !important;color:#86EFAC !important;}"
+                        + ".pill.err{background:rgba(239,68,68,0.20) !important;border-color:rgba(248,113,113,0.45) !important;color:#FCA5A5 !important;}"
+                        // Question stem, inline code & category/unit badges
+                        + ".q-stem,.question-text,.q-title{color:#F8FAFC !important;}"
+                        + ".q-stem code,code{background:#1E293B !important;color:#93C5FD !important;border:1px solid rgba(148,163,184,0.22) !important;}"
+                        + ".badge-num,.badge-no,.q-tag{background:#1E293B !important;color:#CBD5E1 !important;border:1px solid rgba(148,163,184,0.20) !important;}"
+                        + ".badge-cat{background:rgba(99,102,241,0.24) !important;color:#C7D2FE !important;border:1px solid rgba(129,140,248,0.40) !important;}"
+                        + ".badge-cat.c1,.q-tag.u2{background:rgba(20,184,166,0.22) !important;color:#99F6E4 !important;border:1px solid rgba(45,212,191,0.38) !important;}"
+                        + ".badge-unit,.q-unit-badge,.unit-tag{background:rgba(59,130,246,0.22) !important;color:#93C5FD !important;border:1px solid rgba(96,165,250,0.38) !important;}"
+                        + ".badge-wrong,.q-tag.wrong-tag{background:rgba(239,68,68,0.22) !important;color:#FCA5A5 !important;border:1px solid rgba(248,113,113,0.40) !important;}"
+                        + ".badge-crazy{background:rgba(168,85,247,0.24) !important;color:#E9D5FF !important;border:1px solid rgba(192,132,252,0.42) !important;}"
+                        + ".q-cat-badge,.hl-star{background:rgba(245,158,11,0.22) !important;color:#FDE68A !important;border:1px solid rgba(251,191,36,0.38) !important;}"
+                        // High-contrast answer options (unselected, selected, correct, wrong & disabled!)
+                        + ".option-btn,.opt-btn{background:#17223B !important;border:1.5px solid rgba(148,163,184,0.26) !important;color:#F1F5F9 !important;box-shadow:0 2px 8px rgba(0,0,0,0.22) !important;}"
+                        + ".option-btn:disabled,.opt-btn:disabled{opacity:0.86 !important;}"
+                        + ".option-btn .opt-tag,.opt-btn .opt-idx,.opt-btn .option-key,.opt-tag,.opt-idx,.option-key{background:#253556 !important;color:#E2E8F0 !important;border:1px solid rgba(148,163,184,0.28) !important;}"
+                        + ".option-btn.selected,.opt-btn.selected{background:rgba(59,130,246,0.26) !important;border:2px solid #60A5FA !important;color:#EFF6FF !important;opacity:1 !important;}"
+                        + ".option-btn.selected .opt-tag,.opt-btn.selected .opt-idx,.opt-btn.selected .option-key{background:#3B82F6 !important;color:#FFFFFF !important;border-color:transparent !important;}"
+                        + ".option-btn.correct,.opt-btn.correct{background:linear-gradient(135deg,rgba(16,185,129,0.30),rgba(5,150,105,0.22)) !important;border:2px solid #34D399 !important;color:#ECFDF5 !important;opacity:1 !important;box-shadow:0 0 0 1px rgba(52,211,153,0.20),0 4px 14px rgba(16,185,129,0.20) !important;}"
+                        + ".option-btn.correct *,.opt-btn.correct *{color:#ECFDF5 !important;}"
+                        + ".option-btn.correct .opt-tag,.opt-btn.correct .opt-idx,.opt-btn.correct .option-key{background:#10B981 !important;color:#FFFFFF !important;border-color:transparent !important;}"
+                        + ".option-btn.wrong,.opt-btn.wrong{background:linear-gradient(135deg,rgba(239,68,68,0.30),rgba(220,38,38,0.22)) !important;border:2px solid #F87171 !important;color:#FEF2F2 !important;opacity:1 !important;box-shadow:0 0 0 1px rgba(248,113,113,0.20),0 4px 14px rgba(239,68,68,0.20) !important;}"
+                        + ".option-btn.wrong *,.opt-btn.wrong *{color:#FEF2F2 !important;}"
+                        + ".option-btn.wrong .opt-tag,.opt-btn.wrong .opt-idx,.opt-btn.wrong .option-key{background:#EF4444 !important;color:#FFFFFF !important;border-color:transparent !important;}"
+                        // High-contrast feedback banners, explanations & callouts
+                        + ".feedback-banner.ok,.feedback.ok,.feedback-box.ok{background:rgba(16,185,129,0.22) !important;border:1.5px solid #34D399 !important;color:#D1FAE5 !important;}"
+                        + ".feedback-banner.err,.feedback.err,.feedback-box.err{background:rgba(239,68,68,0.22) !important;border:1.5px solid #F87171 !important;color:#FEE2E2 !important;}"
+                        + ".feedback-banner.crazy-wait,.notice-tip,.callout-warn,.browse-note{background:rgba(245,158,11,0.20) !important;border:1.5px solid #FBBF24 !important;color:#FEF3C7 !important;}"
+                        + ".feedback-banner.info,.feedback.study,.callout{background:rgba(59,130,246,0.20) !important;border:1.5px solid #60A5FA !important;color:#DBEAFE !important;}"
+                        + ".explanation,.explain-box,.q-explain{background:#162035 !important;border-color:rgba(148,163,184,0.22) !important;color:#E2E8F0 !important;}"
+                        // Nav jump grid, overview, browse mode, tables & portal sub-pages
+                        + ".nav-cell,.jump-btn{background:#162035 !important;border-color:rgba(148,163,184,0.22) !important;color:#CBD5E1 !important;}"
+                        + ".nav-cell.current,.jump-btn.current{background:#2563EB !important;border-color:#60A5FA !important;color:#FFFFFF !important;}"
+                        + ".nav-cell.answered-ok,.nav-cell.done-ok,.jump-btn.done-ok{background:rgba(16,185,129,0.24) !important;border-color:#34D399 !important;color:#A7F3D0 !important;}"
+                        + ".nav-cell.answered-err,.nav-cell.done-err,.jump-btn.done-err{background:rgba(239,68,68,0.24) !important;border-color:#F87171 !important;color:#FECACA !important;}"
+                        + ".overview-item,.modal-box,.wrap,.panel,.auth-box,.card,.quiz-card{background:#131B2E !important;border-color:rgba(148,163,184,0.18) !important;color:#E2E8F0 !important;}"
+                        + ".browse-opt,.toggle-chip,.att-file-card,.att-video-bar,.att-video-hint,.sug-card,.sug-config-box{background:#1A243C !important;border-color:rgba(148,163,184,0.20) !important;color:#E2E8F0 !important;}"
+                        + ".browse-opt.ans,.ov-opt.ans{background:rgba(16,185,129,0.22) !important;border-color:#34D399 !important;color:#A7F3D0 !important;}"
+                        + ".complete-banner,.modal-rules{background:linear-gradient(135deg,#162340,#1E293B) !important;border-color:rgba(96,165,250,0.32) !important;color:#E2E8F0 !important;}"
+                        + ".note-card-head h4,.study-section h4,.card-title,.att-file-name{color:#F1F5F9 !important;}"
+                        + ".rich-content,.sug-text{color:#CBD5E1 !important;}"
+                        + ".tt-table{background:#131B2E !important;color:#E2E8F0 !important;}"
+                        + ".tt-table th{background:#1E293B !important;color:#F8FAFC !important;}"
+                        + ".tt-table td.y-col{background:rgba(59,130,246,0.22) !important;color:#93C5FD !important;}"
+                        // Generic buttons & semantic variants
+                        + "button:not(.active):not(.btn-primary):not(.btn-accent):not(.btn-crazy):not(.btn-danger):not(.btn-danger-outline):not(.wrong-btn):not(.page-tab):not(.hyj-btn):not(.hyj-dock-btn):not(.hyj-sync-btn):not(.correct):not(.wrong):not(.selected):not(.option-btn):not(.opt-btn):not(.nav-cell):not(.jump-btn){background:#1A243C;color:#E2E8F0;border-color:rgba(148,163,184,0.24);}"
+                        + ".btn-danger-outline,.unit-btn.wrong-btn,.btn.danger-btn{background:rgba(239,68,68,0.18) !important;border-color:rgba(248,113,113,0.44) !important;color:#FECACA !important;}"
+                        + ".btn.warn-btn{background:rgba(245,158,11,0.20) !important;border-color:rgba(251,191,36,0.44) !important;color:#FDE68A !important;}"
+                        + ".mode-btn.crazy-mode-btn{background:rgba(139,92,246,0.22) !important;border-color:rgba(167,139,250,0.46) !important;color:#DDD6FE !important;}"
                         + ".unit-btn.wrong-btn.active{background:#DC2626 !important;border-color:#DC2626 !important;color:#FFF !important;}"
-                        + ".badge-num,.q-tag{background:rgba(255,255,255,0.10) !important;color:#CBD5E1 !important;}"
+                        + ".btn-outline,.select-input,.search-input{background:#162035 !important;border-color:rgba(148,163,184,0.24) !important;color:#E2E8F0 !important;}"
+                        + ".order-bar,.draft-recover-bar,.deploy-banner{background:#1A243C !important;border-color:rgba(96,165,250,0.30) !important;color:#E2E8F0 !important;}"
                         + ".rules-table tbody tr:nth-child(even),.mini-table tbody tr:nth-child(even){background:rgba(255,255,255,0.03) !important;}"
-                        + "input,select,textarea{background:#0E1525 !important;color:#F8FAFC !important;border-color:rgba(255,255,255,0.14) !important;}"
-                        + "table th{background:#1E293B !important;color:#F8FAFC !important;}table td,table th{border-color:rgba(255,255,255,0.10) !important;}";
+                        + "input,select,textarea{background:#0E1525 !important;color:#F8FAFC !important;border-color:rgba(148,163,184,0.22) !important;}"
+                        + "table th{background:#1E293B !important;color:#F8FAFC !important;}table td,table th{border-color:rgba(148,163,184,0.16) !important;}"
+                        // Preserve black-stroke logic circuit & figure SVGs on a soft cool-paper card
+                        + ".figure-box,.diagram-box,.modal-box.lightbox{background:#E2E8F0 !important;color:#0F172A !important;border:1.5px solid rgba(148,163,184,0.45) !important;border-radius:12px !important;}"
+                        + ".figure-box figcaption,.diagram-box figcaption{color:#1E293B !important;}"
+                        + sharedSyncDarkCss;
             }
 
             String escaped = darkCss.replace("\\", "\\\\").replace("'", "\\'");
@@ -1662,6 +1922,7 @@ public class MainActivity extends Activity {
                     nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
                 }
                 injectAppExperience(view, url);
+                updateFloatingPetVisibility(url);
                 scheduleDismissSplash();
                 flushCookiesSafely();
             }
@@ -1773,6 +2034,7 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 fullscreenContainer.setVisibility(View.VISIBLE);
                 if (nativeNavBar != null) nativeNavBar.setVisibility(View.GONE);
+                updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
                 webView.setVisibility(View.GONE);
             }
 
@@ -2062,12 +2324,14 @@ public class MainActivity extends Activity {
         if (errorOverlay != null) {
             errorOverlay.setVisibility(View.VISIBLE);
         }
+        updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
     }
 
     private void hideErrorOverlay() {
         if (errorOverlay != null) {
             errorOverlay.setVisibility(View.GONE);
         }
+        updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
     }
 
     private void exitFullscreenView() {
@@ -2086,6 +2350,7 @@ public class MainActivity extends Activity {
             customViewCallback = null;
         }
         customView = null;
+        updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
     }
 
     private void setupBackNavigation() {
@@ -2185,6 +2450,7 @@ public class MainActivity extends Activity {
             String currentUrl = webView.getUrl();
             if (currentUrl != null) {
                 injectHomeCountdownWidget(webView, currentUrl);
+                updateFloatingPetVisibility(currentUrl);
             }
         }
     }
@@ -2209,6 +2475,9 @@ public class MainActivity extends Activity {
         }
         if (nativeNavBar != null) {
             nativeNavBar.animate().cancel();
+        }
+        if (floatingPetOverlay != null) {
+            floatingPetOverlay.animate().cancel();
         }
         if (scratchpadOverlay != null) {
             scratchpadOverlay.animate().cancel();

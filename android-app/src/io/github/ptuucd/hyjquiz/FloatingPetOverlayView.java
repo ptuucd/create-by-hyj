@@ -1,0 +1,376 @@
+package io.github.ptuucd.hyjquiz;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+/**
+ * Draggable edge-snapping floating EE Pet companion that stays alongside the user
+ * during quiz sessions, reacts live to right/wrong answers, and supports tap cheers
+ * (with anti-spam XP protection) & long-press quick menu.
+ *
+ * Non-clickable container: touches outside the 72dp pet pod pass straight to the WebView.
+ */
+public class FloatingPetOverlayView extends FrameLayout {
+
+    public interface OnCompanionActionListener {
+        void onLongPressCompanion();
+    }
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final FrameLayout petPod;
+    private final EEPetView petView;
+    private final TextView levelBadge;
+    private final TextView speechBubble;
+    private final int touchSlop;
+    private final int podSize;
+
+    private boolean darkMode = false;
+    private boolean snapRight = true;
+    private float yRatio = 0.62f;
+    private boolean positionedOnce = false;
+    private boolean sessionGreeted = false;
+    private OnCompanionActionListener actionListener;
+
+    // Drag & long-press state
+    private float downRawX;
+    private float downRawY;
+    private float startTransX;
+    private float startTransY;
+    private boolean dragging = false;
+    private boolean longPressTriggered = false;
+
+    private final Runnable hideBubbleRunnable = this::hideSpeechBubble;
+    private final Runnable longPressRunnable = () -> {
+        longPressTriggered = true;
+        dragging = false;
+        try {
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        } catch (Throwable ignored) {
+        }
+        if (actionListener != null) {
+            actionListener.onLongPressCompanion();
+        }
+    };
+
+    public FloatingPetOverlayView(Context context) {
+        super(context);
+        setClickable(false);
+        setFocusable(false);
+        setClipChildren(false);
+        setClipToPadding(false);
+
+        touchSlop = Math.max(dp(8), ViewConfiguration.get(context).getScaledTouchSlop());
+        podSize = dp(74);
+
+        snapRight = EEPetManager.isCompanionSnappedRight(context);
+        yRatio = EEPetManager.getCompanionYRatio(context);
+
+        // Compact speech bubble (pops beside the pet pod, auto-hides after ~3.2s)
+        speechBubble = new TextView(context);
+        speechBubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        speechBubble.setTypeface(Typeface.DEFAULT_BOLD);
+        speechBubble.setMaxWidth(dp(215));
+        speechBubble.setPadding(dp(12), dp(8), dp(12), dp(8));
+        speechBubble.setElevation(dp(8));
+        speechBubble.setVisibility(GONE);
+        speechBubble.setOnClickListener(v -> hideSpeechBubble());
+        addView(speechBubble, new LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Floating draggable Pet Pod
+        petPod = new FrameLayout(context);
+        petPod.setClipChildren(false);
+        petPod.setClipToPadding(false);
+        petPod.setElevation(dp(8));
+
+        petView = new EEPetView(context);
+        petView.setCompactMode(true);
+        petPod.addView(petView, new LayoutParams(podSize, podSize, Gravity.CENTER));
+
+        levelBadge = new TextView(context);
+        levelBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        levelBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        levelBadge.setTextColor(Color.WHITE);
+        levelBadge.setPadding(dp(6), dp(1), dp(6), dp(1));
+        levelBadge.setGravity(Gravity.CENTER);
+        LayoutParams lbLp = new LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lbLp.bottomMargin = -dp(2);
+        petPod.addView(levelBadge, lbLp);
+
+        petPod.setOnTouchListener(this::handlePodTouch);
+        addView(petPod, new LayoutParams(podSize, podSize));
+
+        applyThemeStyles();
+        refreshFromStore(false);
+    }
+
+    public void setOnCompanionActionListener(OnCompanionActionListener listener) {
+        this.actionListener = listener;
+    }
+
+    public void setDarkMode(boolean dark) {
+        this.darkMode = dark;
+        applyThemeStyles();
+        refreshFromStore(dark);
+    }
+
+    public void refreshFromStore(boolean dark) {
+        this.darkMode = dark;
+        EEPetManager.PetState state = EEPetManager.getState(getContext());
+        petView.updateState(state, dark, state.effectiveDisplayLevel());
+        levelBadge.setText("Lv." + state.level);
+        applyThemeStyles();
+    }
+
+    public void showQuizArrivalGreetingIfNeeded() {
+        if (sessionGreeted) return;
+        sessionGreeted = true;
+        EEPetManager.PetState s = EEPetManager.getState(getContext());
+        showSpeechBubble("⚡ " + s.name + " 陪你寫題目！拖曳可移動・長按可換裝", 3600L);
+    }
+
+    public void onQuizAnswered(boolean correct) {
+        EEPetManager.QuizRewardResult res = EEPetManager.rewardQuizAnswer(getContext(), correct);
+        refreshFromStore(darkMode);
+        petView.triggerReaction(correct ? EEPetView.REACTION_CORRECT : EEPetView.REACTION_WRONG);
+        showSpeechBubble(res.message, res.leveledUp ? 4200L : 2900L);
+    }
+
+    private void applyThemeStyles() {
+        GradientDrawable podBg = new GradientDrawable();
+        podBg.setShape(GradientDrawable.OVAL);
+        if (darkMode) {
+            podBg.setColor(Color.argb(185, 19, 27, 46));
+            podBg.setStroke(dp(1), Color.argb(95, 147, 197, 253));
+        } else {
+            podBg.setColor(Color.argb(215, 255, 255, 255));
+            podBg.setStroke(dp(1), Color.argb(110, 59, 130, 246));
+        }
+        petPod.setBackground(podBg);
+
+        GradientDrawable lbBg = new GradientDrawable();
+        lbBg.setColor(Color.parseColor(darkMode ? "#1D4ED8" : "#2563EB"));
+        lbBg.setCornerRadius(dp(999));
+        lbBg.setStroke(dp(1), Color.argb(180, 255, 255, 255));
+        levelBadge.setBackground(lbBg);
+
+        GradientDrawable bBg = new GradientDrawable();
+        if (darkMode) {
+            bBg.setColor(Color.argb(242, 22, 32, 56));
+            bBg.setStroke(dp(1), Color.argb(120, 96, 165, 250));
+            speechBubble.setTextColor(Color.parseColor("#F1F5F9"));
+        } else {
+            bBg.setColor(Color.argb(248, 255, 255, 255));
+            bBg.setStroke(dp(1), Color.parseColor("#BFDBFE"));
+            speechBubble.setTextColor(Color.parseColor("#0F172A"));
+        }
+        bBg.setCornerRadius(dp(14));
+        speechBubble.setBackground(bBg);
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w > 0 && h > 0) {
+            positionPodForSavedState(false);
+        }
+    }
+
+    private void positionPodForSavedState(boolean animate) {
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) return;
+
+        float marginX = dp(8);
+        float minY = dp(56);
+        float maxY = Math.max(minY, h - podSize - dp(104));
+        float targetX = snapRight ? Math.max(marginX, w - podSize - marginX) : marginX;
+        float targetY = Math.max(minY, Math.min(maxY, h * yRatio));
+
+        if (animate && positionedOnce) {
+            petPod.animate()
+                    .translationX(targetX)
+                    .translationY(targetY)
+                    .setDuration(220L)
+                    .setInterpolator(new DecelerateInterpolator(1.6f))
+                    .withEndAction(this::repositionSpeechBubble)
+                    .start();
+        } else {
+            petPod.setTranslationX(targetX);
+            petPod.setTranslationY(targetY);
+            repositionSpeechBubble();
+        }
+        positionedOnce = true;
+    }
+
+    private boolean handlePodTouch(View v, MotionEvent ev) {
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) return true;
+
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                petPod.animate().cancel();
+                downRawX = ev.getRawX();
+                downRawY = ev.getRawY();
+                startTransX = petPod.getTranslationX();
+                startTransY = petPod.getTranslationY();
+                dragging = false;
+                longPressTriggered = false;
+                handler.removeCallbacks(longPressRunnable);
+                handler.postDelayed(longPressRunnable, 480L);
+                return true;
+
+            case MotionEvent.ACTION_MOVE: {
+                float dx = ev.getRawX() - downRawX;
+                float dy = ev.getRawY() - downRawY;
+                if (!dragging && !longPressTriggered
+                        && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
+                    dragging = true;
+                    handler.removeCallbacks(longPressRunnable);
+                    hideSpeechBubble();
+                }
+                if (dragging) {
+                    float minX = dp(4);
+                    float maxX = Math.max(minX, w - podSize - dp(4));
+                    float minY = dp(48);
+                    float maxY = Math.max(minY, h - podSize - dp(96));
+                    float nx = Math.max(minX, Math.min(maxX, startTransX + dx));
+                    float ny = Math.max(minY, Math.min(maxY, startTransY + dy));
+                    petPod.setTranslationX(nx);
+                    petPod.setTranslationY(ny);
+                }
+                return true;
+            }
+
+            case MotionEvent.ACTION_UP:
+                handler.removeCallbacks(longPressRunnable);
+                if (longPressTriggered) {
+                    longPressTriggered = false;
+                    return true;
+                }
+                if (dragging) {
+                    dragging = false;
+                    float centerX = petPod.getTranslationX() + podSize * 0.5f;
+                    snapRight = centerX >= (w * 0.5f);
+                    yRatio = Math.max(0.14f, Math.min(0.76f, petPod.getTranslationY() / Math.max(1f, (float) h)));
+                    EEPetManager.saveCompanionPosition(getContext(), snapRight, yRatio);
+                    positionPodForSavedState(true);
+                } else {
+                    handleShortTap();
+                }
+                return true;
+
+            case MotionEvent.ACTION_CANCEL:
+                handler.removeCallbacks(longPressRunnable);
+                dragging = false;
+                longPressTriggered = false;
+                positionPodForSavedState(true);
+                return true;
+        }
+        return false;
+    }
+
+    private void handleShortTap() {
+        try {
+            petPod.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        } catch (Throwable ignored) {
+        }
+        EEPetManager.TapResult res = EEPetManager.onPetTappedDetailed(getContext());
+        refreshFromStore(darkMode);
+        petView.triggerReaction(res.leveledUp ? EEPetView.REACTION_CORRECT
+                : (res.spamBlocked ? EEPetView.REACTION_WRONG : EEPetView.REACTION_NORMAL));
+        showSpeechBubble(res.quote, res.leveledUp ? 4200L : 3200L);
+    }
+
+    public void showSpeechBubble(String text, long durationMs) {
+        if (text == null || text.isEmpty()) return;
+        handler.removeCallbacks(hideBubbleRunnable);
+        speechBubble.animate().cancel();
+        speechBubble.setText(text);
+        speechBubble.setVisibility(VISIBLE);
+        speechBubble.setAlpha(0f);
+        speechBubble.setScaleX(0.92f);
+        speechBubble.setScaleY(0.92f);
+        speechBubble.post(() -> {
+            repositionSpeechBubble();
+            speechBubble.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(180L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+        });
+        handler.postDelayed(hideBubbleRunnable, durationMs);
+    }
+
+    private void repositionSpeechBubble() {
+        if (speechBubble.getVisibility() != VISIBLE) return;
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) return;
+
+        int bw = speechBubble.getWidth();
+        int bh = speechBubble.getHeight();
+        if (bw <= 0 || bh <= 0) {
+            speechBubble.measure(
+                    MeasureSpec.makeMeasureSpec(dp(215), MeasureSpec.AT_MOST),
+                    MeasureSpec.makeMeasureSpec(dp(120), MeasureSpec.AT_MOST));
+            bw = speechBubble.getMeasuredWidth();
+            bh = speechBubble.getMeasuredHeight();
+        }
+
+        float podX = petPod.getTranslationX();
+        float podY = petPod.getTranslationY();
+        float bx;
+        if (snapRight) {
+            bx = Math.max(dp(10), podX - bw - dp(8));
+        } else {
+            bx = Math.min(w - bw - dp(10), podX + podSize + dp(8));
+        }
+        float by = Math.max(dp(48), Math.min(h - bh - dp(104), podY + (podSize - bh) * 0.5f));
+        speechBubble.setTranslationX(bx);
+        speechBubble.setTranslationY(by);
+    }
+
+    public void hideSpeechBubble() {
+        handler.removeCallbacks(hideBubbleRunnable);
+        if (speechBubble.getVisibility() != VISIBLE) return;
+        speechBubble.animate().cancel();
+        speechBubble.animate()
+                .alpha(0f)
+                .setDuration(160L)
+                .withEndAction(() -> speechBubble.setVisibility(GONE))
+                .start();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        handler.removeCallbacksAndMessages(null);
+        petPod.animate().cancel();
+        speechBubble.animate().cancel();
+        super.onDetachedFromWindow();
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    }
+}
