@@ -41,6 +41,9 @@ import java.util.Set;
 public final class BroadcastNoticeManager {
 
     public static final String CHANNEL_ID = "hyj_broadcast_notices_v1";
+    public static final String PUSH_TOPIC = "hyj_quiz_push_7f3a9d2e5c1b84e6";
+    public static final String PUSH_PUBLISH_URL = "https://ntfy.sh/" + PUSH_TOPIC;
+    public static final String PUSH_SSE_URL = "https://ntfy.sh/" + PUSH_TOPIC + "/sse";
     public static final String ACTION_POLL_BROADCASTS = "io.github.ptuucd.hyjquiz.ACTION_POLL_BROADCASTS";
     public static final String ACTION_DISMISS_BROADCAST = "io.github.ptuucd.hyjquiz.ACTION_DISMISS_BROADCAST";
 
@@ -57,17 +60,46 @@ public final class BroadcastNoticeManager {
     private static final String KEY_API_URL = "sync_api_url";
     private static final String KEY_USER_TOKEN = "sync_user_token";
     private static final String KEY_DELIVERED_IDS = "delivered_notice_ids_json";
+    private static final String KEY_CONFIRMED_IDS = "confirmed_notice_ids_json";
     private static final String KEY_PERM_PROMPT_ASKED = "notif_perm_prompt_asked_v1";
+    private static final String KEY_REALTIME_PUSH_ENABLED = "realtime_push_service_enabled_v1";
 
     private static final int ALARM_REQ_POLL = 900001;
     private static final int NOTIFY_ID_BASE = 910000;
-    private static final long POLL_INTERVAL_MS = 15L * 60L * 1000L; // 15 minutes
+    private static final long POLL_INTERVAL_MS = 15L * 60L * 1000L; // 15 minutes fallback
     private static final int MAX_STORED_DELIVERED = 150;
     private static final int MAX_REDIRECTS = 4;
 
     private static final String PERM_POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
 
+    private static volatile Runnable foregroundNewNoticeListener;
+
     private BroadcastNoticeManager() {
+    }
+
+    public static void setForegroundNewNoticeListener(Runnable listener) {
+        foregroundNewNoticeListener = listener;
+    }
+
+    public static boolean isRealtimePushEnabled(Context context) {
+        if (context == null) return true;
+        try {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_REALTIME_PUSH_ENABLED, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    public static void setRealtimePushEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_REALTIME_PUSH_ENABLED, enabled)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     static final class ParsedNotice {
@@ -237,13 +269,26 @@ public final class BroadcastNoticeManager {
 
     private static synchronized boolean isAlreadyDelivered(Context context, String noticeId) {
         if (noticeId == null || noticeId.isEmpty()) return true;
-        return loadDeliveredSet(context).contains(noticeId);
+        return loadIdSet(context, KEY_DELIVERED_IDS).contains(noticeId);
+    }
+
+    public static synchronized boolean isConfirmedLocally(Context context, String noticeId) {
+        if (context == null || noticeId == null || noticeId.trim().isEmpty()) return false;
+        return loadIdSet(context, KEY_CONFIRMED_IDS).contains(noticeId.trim());
     }
 
     private static synchronized void markDeliveredLocally(Context context, String noticeId) {
-        if (context == null || noticeId == null || noticeId.isEmpty()) return;
-        Set<String> set = loadDeliveredSet(context);
-        set.add(noticeId);
+        addIdToSet(context, KEY_DELIVERED_IDS, noticeId);
+    }
+
+    private static synchronized void markConfirmedLocally(Context context, String noticeId) {
+        addIdToSet(context, KEY_CONFIRMED_IDS, noticeId);
+    }
+
+    private static void addIdToSet(Context context, String prefKey, String noticeId) {
+        if (context == null || noticeId == null || noticeId.trim().isEmpty()) return;
+        Set<String> set = loadIdSet(context, prefKey);
+        set.add(noticeId.trim());
         List<String> list = new ArrayList<>(set);
         if (list.size() > MAX_STORED_DELIVERED) {
             list = list.subList(list.size() - MAX_STORED_DELIVERED, list.size());
@@ -254,15 +299,15 @@ public final class BroadcastNoticeManager {
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_DELIVERED_IDS, arr.toString())
+                .putString(prefKey, arr.toString())
                 .apply();
     }
 
-    private static Set<String> loadDeliveredSet(Context context) {
+    private static Set<String> loadIdSet(Context context, String prefKey) {
         Set<String> out = new LinkedHashSet<>();
         try {
             String raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .getString(KEY_DELIVERED_IDS, "[]");
+                    .getString(prefKey, "[]");
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
                 String id = arr.optString(i, "");
@@ -309,7 +354,8 @@ public final class BroadcastNoticeManager {
                 ? message.trim()
                 : "點擊查看最新系統廣播內容";
 
-        // Tap notification -> launch MainActivity & open broadcast detail sheet + mark read
+        // Tap notification OR action button -> launch MainActivity & show mandatory "我收到了 / 我了解了" modal!
+        // Swiping away the notification intentionally does NOT dismiss it on GAS, so opening the App later still shows the modal.
         Intent openIntent = new Intent(context, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         openIntent.putExtra(EXTRA_NOTICE_ID, cleanId);
@@ -323,37 +369,13 @@ public final class BroadcastNoticeManager {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        // Action button "✓ 標記已讀"
-        Intent readActionIntent = new Intent(context, ReminderReceiver.class);
-        readActionIntent.setAction(ACTION_DISMISS_BROADCAST);
-        readActionIntent.putExtra(EXTRA_NOTICE_ID, cleanId);
-        readActionIntent.putExtra(EXTRA_FROM_ACTION_BTN, true);
-        PendingIntent readActionPi = PendingIntent.getBroadcast(
-                context,
-                notifId + 50000,
-                readActionIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-
-        // Swipe away -> also send read receipt quietly
-        Intent deleteIntent = new Intent(context, ReminderReceiver.class);
-        deleteIntent.setAction(ACTION_DISMISS_BROADCAST);
-        deleteIntent.putExtra(EXTRA_NOTICE_ID, cleanId);
-        deleteIntent.putExtra(EXTRA_FROM_ACTION_BTN, false);
-        PendingIntent deletePi = PendingIntent.getBroadcast(
-                context,
-                notifId + 100000,
-                deleteIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-
         Notification.Builder builder = (Build.VERSION.SDK_INT >= 26)
                 ? Api26ChannelHelper.newBuilder(context, CHANNEL_ID)
                 : new Notification.Builder(context);
 
-        String subText = "specific".equalsIgnoreCase(targetType) ? "專屬廣播訊息"
-                : ("registered".equalsIgnoreCase(targetType) ? "會員廣播訊息"
-                : ("guest".equalsIgnoreCase(targetType) ? "訪客廣播訊息" : "HYJ 刷題廣播"));
+        String subText = "specific".equalsIgnoreCase(targetType) ? "專屬系統通知"
+                : ("registered".equalsIgnoreCase(targetType) ? "會員系統通知"
+                : ("guest".equalsIgnoreCase(targetType) ? "訪客系統通知" : "HYJ 刷題通知"));
 
         builder.setSmallIcon(R.drawable.ic_stat_ee)
                 .setColor(Color.parseColor("#2563EB"))
@@ -363,9 +385,8 @@ public final class BroadcastNoticeManager {
                 .setStyle(new Notification.BigTextStyle().bigText(displayBody))
                 .setAutoCancel(true)
                 .setContentIntent(contentPi)
-                .setDeleteIntent(deletePi)
                 .setCategory(Notification.CATEGORY_MESSAGE)
-                .addAction(0, "✓ 標記已讀", readActionPi);
+                .addAction(0, "👀 開啟並確認已讀", contentPi);
 
         if (Build.VERSION.SDK_INT < 26) {
             builder.setPriority(Notification.PRIORITY_HIGH)
@@ -396,7 +417,29 @@ public final class BroadcastNoticeManager {
     }
 
     /**
-     * Schedules the next lightweight 15-minute background broadcast poll via AlarmManager.
+     * Called when the user confirms "我收到了 / 我了解了" inside the WebView modal,
+     * clearing any status-bar notification and preventing duplicate buzzes.
+     */
+    public static void onNoticeConfirmedLocally(Context context, String noticeId) {
+        if (context == null || noticeId == null || noticeId.trim().isEmpty()) return;
+        String cleanId = noticeId.trim();
+        markDeliveredLocally(context, cleanId);
+        markConfirmedLocally(context, cleanId);
+        cancelNotification(context, cleanId);
+    }
+
+    public static void notifyForegroundNewBroadcast() {
+        Runnable listener = foregroundNewNoticeListener;
+        if (listener != null) {
+            try {
+                listener.run();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * Schedules the next lightweight 15-minute background broadcast poll via AlarmManager (safety fallback).
      */
     public static void schedulePeriodicPoll(Context context) {
         if (context == null) return;
@@ -418,17 +461,17 @@ public final class BroadcastNoticeManager {
     }
 
     /**
-     * Polls the website GAS backend on a background thread for any new [APP] or all-platform notices
-     * and posts native phone notifications immediately.
+     * Polls the official website GAS backend on a background thread for any new [APP] or all-platform notices
+     * and posts native phone notifications immediately. Returns count of newly delivered notices.
      */
-    public static void pollNowSync(Context context) {
-        if (context == null) return;
-        if (!hasNotificationPermission(context)) return;
+    public static int pollNowSync(Context context) {
+        if (context == null) return 0;
 
         String apiUrl = getSyncApiUrl(context);
-        if (!isTrustedSyncApiUrl(apiUrl)) return;
+        if (!isTrustedSyncApiUrl(apiUrl)) return 0;
         String token = getUserToken(context);
 
+        int deliveredCount = 0;
         try {
             JSONObject req = new JSONObject();
             req.put("action", "getPlatformState");
@@ -437,14 +480,15 @@ public final class BroadcastNoticeManager {
             req.put("includeProgress", false);
 
             String respText = postJsonToGas(apiUrl, req.toString());
-            if (respText == null || respText.isEmpty()) return;
+            if (respText == null || respText.isEmpty()) return 0;
 
             JSONObject resp = new JSONObject(respText);
-            if (!resp.optBoolean("ok", false)) return;
+            if (!resp.optBoolean("ok", false)) return 0;
 
             JSONArray notices = resp.optJSONArray("notices");
-            if (notices == null || notices.length() == 0) return;
+            if (notices == null || notices.length() == 0) return 0;
 
+            boolean hasPerm = hasNotificationPermission(context);
             for (int i = 0; i < notices.length(); i++) {
                 JSONObject n = notices.optJSONObject(i);
                 if (n == null) continue;
@@ -452,24 +496,36 @@ public final class BroadcastNoticeManager {
                 String title = n.optString("title", "系統廣播通知");
                 String msg = n.optString("message", "");
                 String targetType = n.optString("targetType", "all");
-                if (nid.isEmpty()) continue;
+                if (nid.isEmpty() || isConfirmedLocally(context, nid)) continue;
 
                 ParsedNotice parsed = parseNoticeTitle(title);
                 if (shouldDeliverToApp(parsed.platform)) {
-                    showNotificationIfNew(context, nid, title, msg, targetType, false);
+                    boolean wasNew = !isAlreadyDelivered(context, nid);
+                    if (hasPerm) {
+                        showNotificationIfNew(context, nid, title, msg, targetType, false);
+                    }
+                    if (wasNew) {
+                        deliveredCount++;
+                    }
                 }
+            }
+            if (deliveredCount > 0) {
+                notifyForegroundNewBroadcast();
             }
         } catch (Throwable ignored) {
         }
+        return deliveredCount;
     }
 
     /**
      * Sends a read/dismissed receipt for a logged-in user back to GAS so admin.html updates ✅ 已讀.
+     * Invoked ONLY after the user explicitly clicks "我收到了 / 我了解了" in the confirmation modal.
      */
     public static void dismissNoticeSync(Context context, String noticeId) {
         if (context == null || noticeId == null || noticeId.trim().isEmpty()) return;
         String cleanId = noticeId.trim();
         markDeliveredLocally(context, cleanId);
+        markConfirmedLocally(context, cleanId);
         cancelNotification(context, cleanId);
 
         String token = getUserToken(context);
@@ -499,6 +555,42 @@ public final class BroadcastNoticeManager {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext();
         Thread t = new Thread(() -> pollNowSync(appCtx), "hyj-broadcast-poll");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /**
+     * Publishes a zero-PII wake-up ping via native HttpURLConnection (no browser Origin header,
+     * so ntfy.sh never blocks it with 403) so all listening App devices fetch from GAS within ~1-2s.
+     */
+    public static void publishPushWakeupAsync(String payloadJson) {
+        final String body = (payloadJson != null && !payloadJson.trim().isEmpty())
+                ? payloadJson.trim()
+                : "{\"event\":\"broadcast\"}";
+        Thread t = new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL u = new URL(PUSH_PUBLISH_URL);
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.5.6");
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                    os.flush();
+                }
+                conn.getResponseCode();
+            } catch (Throwable ignored) {
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }, "hyj-broadcast-wakeup-pub");
         t.setDaemon(true);
         t.start();
     }

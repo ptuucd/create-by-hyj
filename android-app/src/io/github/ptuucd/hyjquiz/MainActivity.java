@@ -167,6 +167,7 @@ public class MainActivity extends Activity {
             CountdownAlertManager.rescheduleAll(this);
             BroadcastNoticeManager.ensureNotificationChannel(this);
             BroadcastNoticeManager.schedulePeriodicPoll(this);
+            BroadcastPushService.startIfAllowed(this);
             updateReminderBadge();
             captureBroadcastTapIntent(getIntent());
             if (!showSplash) {
@@ -422,16 +423,16 @@ public class MainActivity extends Activity {
 
     private void updateFloatingPetVisibility(String url) {
         if (floatingPetOverlay == null) return;
-        boolean onQuizOrSubPage = false;
+        boolean onQuizPage = false;
         if (url != null && !url.isEmpty()) {
             try {
                 Uri uri = Uri.parse(url);
-                onQuizOrSubPage = isInternalHost(uri.getHost()) && !isHomeUrl(url);
+                onQuizPage = isInternalHost(uri.getHost()) && !isPortalPath(url);
             } catch (Throwable ignored) {
             }
         }
         boolean shouldShow = splashDismissed
-                && onQuizOrSubPage
+                && onQuizPage
                 && customView == null
                 && (scratchpadOverlay == null || scratchpadOverlay.getVisibility() != View.VISIBLE)
                 && (errorOverlay == null || errorOverlay.getVisibility() != View.VISIBLE)
@@ -824,6 +825,25 @@ public class MainActivity extends Activity {
                 applyKeepScreenOn();
                 Toast.makeText(this, checked ? "已開啟螢幕常亮" : "已恢復系統自動熄屏", Toast.LENGTH_SHORT).show();
             });
+
+            // Toggle 4: Instant Background Push Service
+            addToolsSwitchRow(root, "⚡ 即時通知常駐連線", "關閉 App 後也能於系統發布通知的當下即時推播到手機",
+                    BroadcastNoticeManager.isRealtimePushEnabled(this), dark, checked -> {
+                        BroadcastNoticeManager.setRealtimePushEnabled(this, checked);
+                        if (checked) {
+                            if (!BroadcastNoticeManager.hasNotificationPermission(this)) {
+                                awaitingSettingsReturnForNotif = true;
+                                BroadcastNoticeManager.requestNotificationPermissionOrSettings(
+                                        this, NOTIFICATION_PERM_REQUEST_CODE);
+                            } else {
+                                BroadcastPushService.startIfAllowed(this);
+                                Toast.makeText(this, "⚡ 已開啟即時通知常駐連線", Toast.LENGTH_SHORT).show();
+                            }
+                        } else {
+                            BroadcastPushService.stopServiceSafe(this);
+                            Toast.makeText(this, "已改為開啟 App 或背景定時檢查通知", Toast.LENGTH_SHORT).show();
+                        }
+                    });
 
             // Quick Actions
             addQuickToolItem(root, "🔄 重新整理目前頁面", "立即載入網站最新題庫與公告", dark, v -> {
@@ -1517,11 +1537,33 @@ public class MainActivity extends Activity {
                                               String targetType, long createdAt) {
             mainHandler.post(() -> {
                 if (!isCurrentWebViewInternal()) return;
-                boolean posted = BroadcastNoticeManager.showNotificationIfNew(
+                // Posts phone status-bar notification if not yet alerted (hyj-sync.js ALSO always shows
+                // the mandatory "✓ 我收到了 / 我了解了" confirmation modal inside the WebView!).
+                BroadcastNoticeManager.showNotificationIfNew(
                         MainActivity.this, noticeId, title, message, targetType, false);
-                if (!posted) {
-                    enqueueBroadcastDetailSheet(noticeId, title, message, targetType);
-                }
+            });
+        }
+
+        @JavascriptInterface
+        public void onBroadcastConfirmed(String noticeId) {
+            mainHandler.post(() -> {
+                if (!isCurrentWebViewInternal()) return;
+                BroadcastNoticeManager.onNoticeConfirmedLocally(MainActivity.this, noticeId);
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isBroadcastConfirmed(String noticeId) {
+            return BroadcastNoticeManager.isConfirmedLocally(MainActivity.this, noticeId);
+        }
+
+        @JavascriptInterface
+        public void triggerBroadcastPushWakeup(String payloadJson) {
+            mainHandler.post(() -> {
+                if (!isCurrentWebViewInternal()) return;
+                String currentUrl = webView != null ? webView.getUrl() : null;
+                if (!isAdminUrl(currentUrl)) return;
+                BroadcastNoticeManager.publishPushWakeupAsync(payloadJson);
             });
         }
     }
@@ -1548,6 +1590,7 @@ public class MainActivity extends Activity {
             Uri uri = Uri.parse(url);
             if (!isInternalHost(uri.getHost())) return;
             boolean onHome = isHomeUrl(url);
+            boolean onPortal = isPortalPath(url);
 
             StringBuilder css = new StringBuilder();
             // Shared mobile polish across ALL ptuucd.github.io pages (portal + quiz sub-pages)
@@ -1630,7 +1673,7 @@ public class MainActivity extends Activity {
                     + "setTimeout(window.__hyjSyncAdmin,700);"
                     + "setTimeout(window.__hyjSyncAdmin,2000);}";
 
-            String quizPetHookJs = onHome ? ""
+            String quizPetHookJs = onPortal ? ""
                     : ("if(!window.__hyjQuizPetBound){window.__hyjQuizPetBound=true;"
                     + "document.addEventListener('click',function(e){"
                     + "try{"
@@ -1829,8 +1872,11 @@ public class MainActivity extends Activity {
                     + ".hyj-badge-ok{background:rgba(16,185,129,0.22) !important;color:#6EE7B7 !important;}"
                     + ".hyj-badge-warn{background:rgba(245,158,11,0.22) !important;color:#FDE68A !important;}"
                     + ".hyj-badge-admin{background:rgba(139,92,246,0.24) !important;color:#DDD6FE !important;}"
-                    + ".hyj-divider{background:rgba(148,163,184,0.18) !important;}";
+                    + ".hyj-divider{background:rgba(148,163,184,0.18) !important;}"
+                    + "#hyj-notice-title{color:#F8FAFC !important;}"
+                    + "#hyj-notice-body{background:#1A243C !important;color:#E2E8F0 !important;border-color:rgba(148,163,184,0.24) !important;}";
 
+            boolean onAdmin = isAdminUrl(url);
             String darkCss;
             if (onHome) {
                 darkCss =
@@ -1879,9 +1925,105 @@ public class MainActivity extends Activity {
                         + "input,select,textarea{background:#0E1525 !important;color:#F8FAFC !important;border-color:rgba(255,255,255,0.14) !important;}"
                         + "table th{background:#1E293B !important;color:#F8FAFC !important;}table td,table th{border-color:rgba(255,255,255,0.10) !important;}"
                         + sharedSyncDarkCss;
+            } else if (onAdmin) {
+                // Dedicated full dark-mode theme for admin.html (zero white cards, crisp labels, full dark rich editor)
+                darkCss =
+                        "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
+                        + ".topbar{background:#0E1525 !important;border-bottom:1px solid rgba(148,163,184,0.18) !important;}"
+                        + ".topbar a,.topbar button{background:rgba(255,255,255,0.06) !important;border-color:rgba(148,163,184,0.28) !important;color:#E2E8F0 !important;}"
+                        + ".auth-box,.panel,.admin-role-bar,.mini-modal,.pv-card,.pv-full{background:#131B2E !important;border:1px solid rgba(148,163,184,0.20) !important;color:#E2E8F0 !important;box-shadow:0 10px 26px rgba(0,0,0,0.40) !important;}"
+                        + ".panel h3{color:#F8FAFC !important;border-bottom-color:rgba(148,163,184,0.18) !important;}"
+                        + ".panel h4,.auth-box h2,.mini-modal h4,#admin-identity-summary,.admin-user-name,.notice-sec-label{color:#F1F5F9 !important;}"
+                        + ".form-group label,.inline-check-label,.perm-chip,label{color:#CBD5E1 !important;}"
+                        + ".inline-check-sub,.counter-stat-card .cs-label,.sug-meta,details{color:#94A3B8 !important;}"
+                        + ".site-cat-divider{border-top-color:rgba(148,163,184,0.18) !important;}"
+                        + "hr{border-top-color:rgba(148,163,184,0.20) !important;}"
+                        + ".post-item{border-bottom-color:rgba(148,163,184,0.14) !important;}"
+                        // Role & permission badges
+                        + ".role-badge.role-owner{background:rgba(245,158,11,0.22) !important;color:#FDE68A !important;border-color:rgba(251,191,36,0.42) !important;}"
+                        + ".role-badge.role-admin{background:rgba(59,130,246,0.24) !important;color:#93C5FD !important;border-color:rgba(96,165,250,0.44) !important;}"
+                        + ".role-badge.role-user{background:rgba(148,163,184,0.18) !important;color:#CBD5E1 !important;border-color:rgba(148,163,184,0.32) !important;}"
+                        + ".perm-badge{background:rgba(59,130,246,0.16) !important;color:#93C5FD !important;border-color:rgba(96,165,250,0.32) !important;}"
+                        + ".perm-badge.read-pill-ok{background:rgba(16,185,129,0.20) !important;color:#6EE7B7 !important;border-color:rgba(52,211,153,0.42) !important;}"
+                        + ".perm-badge.read-pill-pending{background:rgba(245,158,11,0.20) !important;color:#FDE68A !important;border-color:rgba(251,191,36,0.42) !important;}"
+                        // Navigation tabs & login tabs
+                        + ".admin-tab-btn{background:#1A243C !important;color:#CBD5E1 !important;border-color:rgba(148,163,184,0.24) !important;}"
+                        + ".admin-tab-btn.active{background:linear-gradient(135deg,#2563EB,#3B82F6) !important;color:#FFFFFF !important;border-color:#60A5FA !important;box-shadow:0 3px 10px rgba(37,99,235,0.34) !important;}"
+                        + ".login-tabs{background:#0E1525 !important;border:1px solid rgba(148,163,184,0.18) !important;}"
+                        + ".login-tab-btn{color:#94A3B8 !important;background:transparent !important;}"
+                        + ".login-tab-btn.active{background:#2563EB !important;color:#FFFFFF !important;}"
+                        // Buttons
+                        + ".btn{background:linear-gradient(135deg,#2563EB,#3B82F6) !important;color:#FFFFFF !important;border:1px solid rgba(147,197,253,0.28) !important;}"
+                        + ".btn.btn-secondary{background:#25334D !important;color:#E2E8F0 !important;border:1px solid rgba(148,163,184,0.26) !important;}"
+                        + ".btn.btn-outline{background:#162035 !important;color:#E2E8F0 !important;border:1px solid rgba(148,163,184,0.30) !important;}"
+                        + ".btn.btn-danger{background:#DC2626 !important;color:#FFFFFF !important;border-color:rgba(248,113,113,0.38) !important;}"
+                        + ".btn.btn-warn{background:#D97706 !important;color:#FFFFFF !important;border-color:rgba(251,191,36,0.38) !important;}"
+                        + ".btn:disabled{background:#334155 !important;color:#94A3B8 !important;border-color:transparent !important;}"
+                        + ".link-switch{color:#60A5FA !important;}"
+                        // Cards, stats, pickers, notices, tables
+                        + ".counter-stat-card,.coadmin-status-box,.perm-grid,.notice-compose-box,.lb-card,.lb-formula-panel,.ud-detail-card,.ud-log-box,.user-picker-box,.sug-card,.sug-config-box{background:#1A243C !important;border-color:rgba(148,163,184,0.22) !important;color:#E2E8F0 !important;}"
+                        + ".lb-formula-sandbox{background:#0E1525 !important;border-color:rgba(148,163,184,0.22) !important;color:#E2E8F0 !important;}"
+                        + ".counter-stat-card .cs-val{color:#F8FAFC !important;}"
+                        + ".sug-text,.pv-excerpt,.pv-rich,#ud-modal-body{color:#CBD5E1 !important;}"
+                        + ".notice-platform-hint{background:rgba(20,184,166,0.16) !important;border-color:rgba(45,212,191,0.38) !important;color:#99F6E4 !important;}"
+                        + ".ue-notice-box{background:rgba(59,130,246,0.16) !important;border-color:rgba(96,165,250,0.36) !important;color:#DBEAFE !important;}"
+                        + ".notice-target-pill{background:#131B2E !important;border-color:rgba(148,163,184,0.26) !important;color:#CBD5E1 !important;}"
+                        + ".notice-target-pill.selected{background:rgba(37,99,235,0.28) !important;border-color:#60A5FA !important;color:#FFFFFF !important;}"
+                        + ".user-picker-row:hover{background:rgba(59,130,246,0.16) !important;}"
+                        + ".admin-table-wrap{border-color:rgba(148,163,184,0.20) !important;background:#131B2E !important;}"
+                        + ".admin-table th{background:#1A243C !important;color:#CBD5E1 !important;border-bottom-color:rgba(148,163,184,0.20) !important;}"
+                        + ".admin-table td{color:#E2E8F0 !important;border-bottom-color:rgba(148,163,184,0.14) !important;}"
+                        + ".admin-table tr:hover td{background:rgba(59,130,246,0.10) !important;}"
+                        + ".formula-var-chip{background:#131B2E !important;border-color:rgba(148,163,184,0.30) !important;color:#E2E8F0 !important;}"
+                        + ".order-bar,.draft-recover-bar,.deploy-banner{background:#1A243C !important;border-color:rgba(96,165,250,0.32) !important;color:#E2E8F0 !important;}"
+                        + ".deploy-banner a{color:#6EE7B7 !important;}"
+                        // Theme cards, tags, status & storage pills
+                        + ".theme-card{background:#1A243C !important;color:#E2E8F0 !important;border-color:rgba(148,163,184,0.26) !important;}"
+                        + ".theme-card.active{background:rgba(37,99,235,0.28) !important;color:#FFFFFF !important;border-color:#60A5FA !important;box-shadow:0 0 0 2px rgba(96,165,250,0.32) !important;}"
+                        + ".tag{background:rgba(59,130,246,0.20) !important;color:#BFDBFE !important;border:1px solid rgba(96,165,250,0.34) !important;}"
+                        + ".tag button{background:transparent !important;border:none !important;color:#93C5FD !important;}"
+                        + ".storage-gdrive{background:rgba(16,185,129,0.20) !important;color:#6EE7B7 !important;border:1px solid rgba(52,211,153,0.40) !important;}"
+                        + ".storage-github{background:rgba(148,163,184,0.18) !important;color:#CBD5E1 !important;border:1px solid rgba(148,163,184,0.30) !important;}"
+                        + ".st-published{background:rgba(16,185,129,0.20) !important;color:#6EE7B7 !important;}"
+                        + ".st-draft{background:rgba(148,163,184,0.20) !important;color:#CBD5E1 !important;}"
+                        + ".st-archived{background:rgba(249,115,22,0.20) !important;color:#FDBA74 !important;}"
+                        + ".pin-pill,.sug-badge{background:rgba(245,158,11,0.20) !important;color:#FDE68A !important;border:1px solid rgba(251,191,36,0.34) !important;}"
+                        + ".sug-badge.plat-badge-app{background:rgba(59,130,246,0.24) !important;color:#93C5FD !important;border-color:rgba(96,165,250,0.42) !important;}"
+                        + ".sug-badge.plat-badge-web{background:rgba(245,158,11,0.22) !important;color:#FDE68A !important;border-color:rgba(251,191,36,0.42) !important;}"
+                        + ".sug-badge.plat-badge-both{background:rgba(139,92,246,0.24) !important;color:#DDD6FE !important;border-color:rgba(167,139,250,0.42) !important;}"
+                        + ".key-pill,code{background:#1E293B !important;color:#93C5FD !important;border:1px solid rgba(148,163,184,0.26) !important;}"
+                        // Inputs & file picker
+                        + "input[type='text'],input[type='password'],input[type='url'],input[type='number'],input[type='datetime-local'],select,textarea{background:#0E1525 !important;color:#F8FAFC !important;border-color:rgba(148,163,184,0.24) !important;}"
+                        + "input[type='checkbox'],input[type='radio']{accent-color:#3B82F6 !important;}"
+                        + "input[type='file']{background:#0E1525 !important;color:#CBD5E1 !important;border:1px solid rgba(148,163,184,0.24) !important;border-radius:8px !important;padding:6px 8px !important;width:100% !important;}"
+                        + "input[type='file']::file-selector-button{background:#1E293B !important;color:#F1F5F9 !important;border:1px solid rgba(148,163,184,0.34) !important;border-radius:6px !important;padding:5px 12px !important;margin-right:10px !important;font-weight:600 !important;}"
+                        // Full dark rich-text editor
+                        + ".editor-wrapper{background:#0E1525 !important;border-color:rgba(148,163,184,0.28) !important;}"
+                        + ".editor-wrapper.drag-over{background:rgba(37,99,235,0.16) !important;border-color:#60A5FA !important;}"
+                        + ".editor-toolbar{background:#1A243C !important;border-bottom-color:rgba(148,163,184,0.24) !important;}"
+                        + ".tb-group{border-right-color:rgba(148,163,184,0.22) !important;}"
+                        + ".tb-label{color:#CBD5E1 !important;}"
+                        + ".tb-btn,.tb-select,.fs-combo,.fs-drop-btn,.color-picker-wrap{background:#11192C !important;border-color:rgba(148,163,184,0.30) !important;color:#E2E8F0 !important;}"
+                        + ".tb-btn-img{background:rgba(37,99,235,0.24) !important;border-color:rgba(96,165,250,0.44) !important;color:#93C5FD !important;}"
+                        + ".fs-combo input[type='text'].fs-input{color:#F8FAFC !important;background:transparent !important;border:none !important;}"
+                        + ".fs-menu{background:#131B2E !important;border-color:rgba(148,163,184,0.30) !important;}"
+                        + ".fs-opt{background:#1A243C !important;border-color:rgba(148,163,184,0.22) !important;color:#E2E8F0 !important;}"
+                        + ".fs-opt.active{background:#2563EB !important;border-color:#3B82F6 !important;color:#FFFFFF !important;}"
+                        + ".table-tools,.quote-tools{background:rgba(37,99,235,0.18) !important;border-bottom-color:rgba(96,165,250,0.32) !important;color:#93C5FD !important;}"
+                        + ".table-tools button,.quote-tools button{background:#131B2E !important;border-color:rgba(96,165,250,0.42) !important;color:#93C5FD !important;}"
+                        + ".rich-editor-area{background:#0E1525 !important;color:#F1F5F9 !important;}"
+                        + ".rich-editor-area:empty:before{color:#64748B !important;}"
+                        + ".rich-editor-area a{color:#60A5FA !important;}"
+                        + ".rich-editor-area blockquote,.pv-rich blockquote{background:rgba(59,130,246,0.12) !important;border-left-color:#3B82F6 !important;color:#E2E8F0 !important;}"
+                        + ".rich-editor-area th{background:#1E293B !important;color:#F8FAFC !important;}"
+                        + ".rich-editor-area th,.rich-editor-area td,.pv-rich th,.pv-rich td{border-color:rgba(148,163,184,0.30) !important;}"
+                        // Safety net for any remaining inline dark text colors
+                        + "[style*='color:#1e293b'],[style*='color: #1e293b'],[style*='color:#0f172a'],[style*='color: #0f172a'],[style*='color:#334155'],[style*='color: #334155']{color:#E2E8F0 !important;}"
+                        + "[style*='color:#475569'],[style*='color: #475569']{color:#CBD5E1 !important;}"
+                        + sharedSyncDarkCss;
             } else {
                 // Comprehensive dark mode across ALL 5 quiz sites (ee-ma-125, ee115-2-C-1-2, na-q,
-                // pe2-115up, qu2-hea-workbook-) + portal sub-pages (space/admin/privacy).
+                // pe2-115up, qu2-hea-workbook-) + portal sub-pages (space/privacy).
                 darkCss =
                         ":root{"
                         + "--bg:#0B0F1A !important;"
@@ -1894,6 +2036,7 @@ public class MainActivity extends Activity {
                         + "--border-soft:rgba(148,163,184,0.13) !important;"
                         + "--primary:#3B82F6 !important;"
                         + "--primary-dark:#93C5FD !important;"
+                        + "--primary-text:#93C5FD !important;"
                         + "--primary-light:rgba(59,130,246,0.22) !important;"
                         + "--primary-soft:rgba(59,130,246,0.20) !important;"
                         + "--accent-soft:rgba(56,189,248,0.20) !important;"
@@ -1906,6 +2049,7 @@ public class MainActivity extends Activity {
                         + "--danger-bg:rgba(239,68,68,0.20) !important;"
                         + "--danger-soft:rgba(239,68,68,0.20) !important;"
                         + "--warn:#FBBF24 !important;"
+                        + "--warn-text:#FDE68A !important;"
                         + "--warn-bg:rgba(245,158,11,0.20) !important;"
                         + "--warn-soft:rgba(245,158,11,0.20) !important;"
                         + "--warning:#FBBF24 !important;"
@@ -2012,6 +2156,7 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 hasMainFrameError = false;
                 innerContainerScrolled = false;
+                updateFloatingPetVisibility(url);
                 if (progressBar != null) {
                     progressBar.setProgress(12);
                     progressBar.setVisibility(View.VISIBLE);
@@ -2424,6 +2569,32 @@ public class MainActivity extends Activity {
                 || normalized.equalsIgnoreCase("https://ptuucd.github.io/create-by-hyj/index.html");
     }
 
+    private boolean isPortalPath(String url) {
+        if (url == null || url.isEmpty()) return true;
+        try {
+            Uri uri = Uri.parse(url);
+            String path = uri.getPath();
+            if (path == null || path.isEmpty() || "/".equals(path)) return true;
+            String lower = path.toLowerCase(Locale.ROOT);
+            return lower.equals("/create-by-hyj") || lower.startsWith("/create-by-hyj/");
+        } catch (Throwable ignored) {
+            return isHomeUrl(url);
+        }
+    }
+
+    private boolean isAdminUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            String path = uri.getPath();
+            if (path == null) return false;
+            String lower = path.toLowerCase(Locale.ROOT);
+            return lower.endsWith("/admin.html") || lower.equals("/create-by-hyj/admin");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private void showErrorOverlay(String detail) {
         if (errorDetailText != null) {
             if (detail != null && !detail.isEmpty()) {
@@ -2556,15 +2727,16 @@ public class MainActivity extends Activity {
         showBroadcastDetailSheet(item[0], item[1], item[2], item[3]);
     }
 
-    private void markGuestBroadcastDismissedInWebView(String noticeId) {
+    private void notifyWebViewBroadcastConfirmed(String noticeId) {
         if (webView == null || noticeId == null || noticeId.isEmpty() || !isCurrentWebViewInternal()) return;
         try {
             String quoted = JSONObject.quote(noticeId);
             String js = "(function(){try{"
+                    + "var id=" + quoted + ";"
+                    + "if(window.__hyjMarkNoticeConfirmed){window.__hyjMarkNoticeConfirmed(id);}"
                     + "var k='hyj_dismissed_notices_v1';"
                     + "var a=JSON.parse(localStorage.getItem(k)||'[]');"
                     + "if(!Array.isArray(a))a=[];"
-                    + "var id=" + quoted + ";"
                     + "if(a.indexOf(id)<0){a.push(id);localStorage.setItem(k,JSON.stringify(a.slice(-100)));}"
                     + "}catch(_){}})();";
             webView.evaluateJavascript(js, null);
@@ -2574,17 +2746,22 @@ public class MainActivity extends Activity {
 
     private void showBroadcastDetailSheet(String noticeId, String titleText, String messageText, String targetType) {
         if (isFinishing() || isDestroyed()) return;
+        if (BroadcastNoticeManager.isConfirmedLocally(this, noticeId)) {
+            if (!pendingBroadcastQueue.isEmpty()) {
+                mainHandler.postDelayed(this::flushPendingBroadcastSheet, 120L);
+            }
+            return;
+        }
         broadcastSheetShowing = true;
         try {
-            BroadcastNoticeManager.dismissNoticeAsync(this, noticeId);
-            markGuestBroadcastDismissedInWebView(noticeId);
-
             final boolean dark = darkModeEnabled;
             final boolean notifEnabled = BroadcastNoticeManager.hasNotificationPermission(this);
 
             Dialog sheet = new Dialog(this,
                     dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
             sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            sheet.setCancelable(false);
+            sheet.setCanceledOnTouchOutside(false);
 
             LinearLayout root = new LinearLayout(this);
             root.setOrientation(LinearLayout.VERTICAL);
@@ -2704,7 +2881,6 @@ public class MainActivity extends Activity {
                 enableBtn.setBackground(ebBg);
                 enableBtn.setOnClickListener(v -> {
                     awaitingSettingsReturnForNotif = true;
-                    sheet.dismiss();
                     BroadcastNoticeManager.requestNotificationPermissionOrSettings(
                             MainActivity.this, NOTIFICATION_PERM_REQUEST_CODE);
                 });
@@ -2720,7 +2896,7 @@ public class MainActivity extends Activity {
             }
 
             Button okBtn = new Button(this);
-            okBtn.setText("✓ 我知道了");
+            okBtn.setText("✓ 我收到了 / 我了解了");
             okBtn.setAllCaps(false);
             okBtn.setTextColor(Color.WHITE);
             okBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
@@ -2735,7 +2911,12 @@ public class MainActivity extends Activity {
             );
             okBg.setCornerRadius(dp(999));
             okBtn.setBackground(okBg);
-            okBtn.setOnClickListener(v -> sheet.dismiss());
+            okBtn.setOnClickListener(v -> {
+                BroadcastNoticeManager.onNoticeConfirmedLocally(MainActivity.this, noticeId);
+                BroadcastNoticeManager.dismissNoticeAsync(MainActivity.this, noticeId);
+                notifyWebViewBroadcastConfirmed(noticeId);
+                sheet.dismiss();
+            });
             root.addView(okBtn, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -2746,7 +2927,7 @@ public class MainActivity extends Activity {
                 }
             });
 
-            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, false));
+            sheet.setContentView(root);
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -3022,9 +3203,23 @@ public class MainActivity extends Activity {
                     .apply();
         } catch (Throwable ignored) {
         }
-        Toast.makeText(this, "✅ 已開啟手機通知權限！未來 App 廣播與提醒皆會直接推送通知", Toast.LENGTH_LONG).show();
+        Toast.makeText(this, "✅ 已開啟手機通知權限！未來 App 廣播與提醒皆會即時推送通知", Toast.LENGTH_LONG).show();
         BroadcastNoticeManager.ensureNotificationChannel(this);
+        BroadcastPushService.startIfAllowed(this);
         BroadcastNoticeManager.pollAsync(this);
+    }
+
+    private void triggerWebViewNoticeRefresh() {
+        if (isFinishing() || isDestroyed()) return;
+        try {
+            if (webView != null && isCurrentWebViewInternal()) {
+                webView.evaluateJavascript(
+                        "if(window.HYJ_SYNC&&window.HYJ_SYNC.refreshNotices){window.HYJ_SYNC.refreshNotices(true);}",
+                        null
+                );
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -3087,6 +3282,9 @@ public class MainActivity extends Activity {
                 onNotificationPermissionGranted();
             }
         }
+        BroadcastPushService.startIfAllowed(this);
+        BroadcastNoticeManager.setForegroundNewNoticeListener(() ->
+                mainHandler.post(this::triggerWebViewNoticeRefresh));
         if (splashDismissed) {
             flushPendingBroadcastSheet();
         }
@@ -3100,11 +3298,13 @@ public class MainActivity extends Activity {
                 injectHomeCountdownWidget(webView, currentUrl);
                 updateFloatingPetVisibility(currentUrl);
             }
+            mainHandler.postDelayed(this::triggerWebViewNoticeRefresh, 600L);
         }
     }
 
     @Override
     protected void onPause() {
+        BroadcastNoticeManager.setForegroundNewNoticeListener(null);
         StudyStatsManager.onSessionPause(this);
         flushCookiesSafely();
         if (webView != null) {

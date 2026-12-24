@@ -34,14 +34,14 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🌌", "#DBEAFE", "升等解鎖 10 款動態全景舞台背景",
-                    "從靜謐電室、霓虹夜景、星空、極光雪峰、月下櫻庭到創世極光殿，每升一階解鎖一款動態背景，可於「換裝」自由切換與預覽！"},
-            {"⚔️", "#EDE9FE", "全新帥氣頭飾＆背飾光武・6 槽位獨立自由混搭",
-                    "不再全部硬疊雜亂！新增電競耳機、雷皇王冠、雷神額飾、賽博電角、量子光環與幻能披風、機械光翼、雙雷光刃、浮游光翼砲、雷紋神輪，全數獨立自由選配或關閉。"},
-            {"📢", "#FEF3C7", "系統公告手機推播＆每日刷題經驗上限 500 點",
-                    "重要公告直接以手機狀態列訊息通知送達，寫題目每日寵物經驗上限提升至 500 點，升級解鎖更快速！"},
-            {"🛠️", "#DCFCE7", "常態性維護與視覺對比優化",
-                    "強化寵物臉部高對比與 3D 立體光澤表現，以及例行系統穩定度優化。"}
+            {"🔔", "#FEF3C7", "系統公告即時推播＋開啟必跳確認視窗",
+                    "無需打開 App 也能在系統發布重要通知的當下即時收到手機狀態列提醒，開啟 App 時亦會彈出「我收到了／我了解了」確認視窗，確保重要訊息不錯過！"},
+            {"🌌", "#DBEAFE", "EE 寵物 10 款動態全景背景＋帥氣 6 槽位自由混搭",
+                    "升等解鎖 10 款動態舞台背景與電競耳機、雷皇王冠、賽博電角、機械光翼、雙雷光刃、浮游光翼砲、雷紋神輪等帥氣配件，自由混搭更清爽耐看！"},
+            {"⚡", "#EDE9FE", "每日寫題寵物經驗上限提升至 500 點",
+                    "寫題目累計的寵物經驗每日上限提升至 500 點，升級解鎖全部背景與配件更快速！"},
+            {"🛠️", "#DCFCE7", "常態性維護與即時連線穩定度優化",
+                    "新增「工具 → 即時通知常駐連線」開關，以及例行效能與系統穩定度優化。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -79,7 +79,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 18L;
+        return 19L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

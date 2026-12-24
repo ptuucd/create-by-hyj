@@ -20,6 +20,7 @@ public class BootReceiver extends BroadcastReceiver {
             ReminderManager.rescheduleAll(context.getApplicationContext());
             CountdownAlertManager.rescheduleAll(context.getApplicationContext());
             BroadcastNoticeManager.schedulePeriodicPoll(context.getApplicationContext());
+            BroadcastPushService.startIfAllowed(context.getApplicationContext());
         }
     }
 }
