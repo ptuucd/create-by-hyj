@@ -148,8 +148,12 @@
 
     @media (max-width: 720px) {
       .topbar { padding: 12px 16px; }
-      .dashboard { padding: 0 12px; margin-top: 16px; }
-      .panel { padding: 16px; }
+      .dashboard { padding: 0 12px 104px; margin-top: 14px; }
+      .panel { padding: 16px 14px; border-radius: 14px; }
+      .row > div { min-width: 0; flex: 1 1 100%; }
+      .admin-role-bar { padding: 12px 14px; }
+      .admin-tab-btn { padding: 6px 11px; font-size: 12.5px; }
+      .perm-badge { font-size: 11px; padding: 3px 8px; line-height: 1.35; }
       .preview-split { grid-template-columns: 1fr; }
       .tb-group { border-right: none; padding-right: 0; }
     }
@@ -183,10 +187,30 @@
     .perm-grid { display: grid; grid-template-columns: 1fr; gap: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; }
     .perm-chip { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: #1e293b; cursor: pointer; font-weight: 600; }
     .perm-chip input { width: auto; margin-top: 3px; cursor: pointer; }
+    .notice-compose-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 18px; }
+    .notice-sec-label { font-size: 13px; font-weight: 700; color: #334155; margin-bottom: 8px; }
+    .notice-platform-hint { font-size: 12px; color: #0f766e; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; }
     .notice-target-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
     .notice-target-pill { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer; background: #fff; color: #334155; }
     .notice-target-pill.selected { background: #eff6ff; border-color: #2563eb; color: #1d4ed8; }
     .notice-target-pill input { width: auto; margin: 0; }
+    .site-cat-divider { margin-top: 22px; padding-top: 16px; border-top: 1px solid #f1f5f9; }
+    .cat-add-row { display: flex; gap: 8px; max-width: 380px; align-items: center; }
+    .cat-add-row input { flex: 1; min-width: 0; }
+    .cat-add-row .btn { white-space: nowrap; flex-shrink: 0; }
+    .inline-check-label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; margin: 0; font-size: 14px; font-weight: 600; color: #1e293b; }
+    .inline-check-sub { display: none; align-items: center; gap: 8px; cursor: pointer; margin: 6px 0 0; font-size: 13px; color: #475569; }
+    .ue-notice-box { margin-top: 12px; padding: 10px 12px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; }
+    .lb-formula-panel { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; margin-bottom: 14px; }
+    .lb-formula-sandbox { margin-top: 10px; padding: 10px 12px; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; }
+    .ud-detail-card { padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 6px; background: #fff; }
+    .ud-log-box { max-height: 170px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; background: #fff; }
+    .admin-user-name { font-weight: 700; color: #0f172a; }
+    .plat-badge-app { background: #dbeafe; color: #1d4ed8; }
+    .plat-badge-web { background: #fef3c7; color: #b45309; }
+    .plat-badge-both { background: #f3e8ff; color: #6d28d9; }
+    .read-pill-ok { background: #dcfce7; color: #15803d; border-color: #86efac; }
+    .read-pill-pending { background: #fef3c7; color: #b45309; border-color: #fde68a; }
     .user-picker-box { border: 1px solid #cbd5e1; border-radius: 10px; max-height: 200px; overflow-y: auto; padding: 8px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
     .user-picker-row { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
     .user-picker-row:hover { background: #f1f5f9; }
@@ -367,17 +391,17 @@
         <span>📣 全站廣播通知管理（支援分別對 App 推播／網頁彈窗廣播）</span>
         <button type="button" class="btn btn-sm btn-secondary" onclick="loadAdminNotices()">重新整理</button>
       </h3>
-      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:16px; margin-bottom:18px;">
-        <div style="font-size:13px; font-weight:700; color:#334155; margin-bottom:8px;">1. 選擇廣播發送平台（可分別針對 App 用戶或網頁版發送）</div>
+      <div class="notice-compose-box">
+        <div class="notice-sec-label">1. 選擇廣播發送平台（可分別針對 App 用戶或網頁版發送）</div>
         <div class="notice-target-pills" id="notice-platform-pills" style="margin-bottom:10px;">
           <label class="notice-target-pill selected"><input type="radio" name="notice-platform" value="both" checked onchange="onNoticePlatformChange()" /> 📱🌐 全平台（App 推播＋網頁彈窗）</label>
           <label class="notice-target-pill"><input type="radio" name="notice-platform" value="app" onchange="onNoticePlatformChange()" /> 📱 僅 App 版用戶（手機訊息通知）</label>
           <label class="notice-target-pill"><input type="radio" name="notice-platform" value="web" onchange="onNoticePlatformChange()" /> 🌐 僅網頁版用戶（網頁彈窗）</label>
         </div>
-        <div id="notice-platform-hint" style="font-size:12px; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; border-radius:8px; padding:8px 10px; margin-bottom:12px;">
-          📱 App 版用戶將以<strong>手機狀態列訊息通知</strong>形式收到此廣播（含背景自動檢查）；網頁版用戶則在開啟網站時顯示彈窗。
+        <div id="notice-platform-hint" class="notice-platform-hint">
+          📱 App 版用戶將以<strong>手機狀態列訊息通知</strong>形式收到此廣播（開啟後仍會跳出確認彈窗）；網頁版用戶則在開啟網站時顯示彈窗。
         </div>
-        <div style="font-size:13px; font-weight:700; color:#334155; margin-bottom:8px;">2. 選擇發送對象（細分指定 / 匿名訪客 / 已註冊會員 / 全體）</div>
+        <div class="notice-sec-label">2. 選擇發送對象（細分指定 / 匿名訪客 / 已註冊會員 / 全體）</div>
         <div class="notice-target-pills" id="notice-target-pills">
           <label class="notice-target-pill selected"><input type="radio" name="notice-target-type" value="specific" checked onchange="onNoticeTargetTypeChange()" /> 🎯 指定用戶（可複選）</label>
           <label class="notice-target-pill"><input type="radio" name="notice-target-type" value="guest" onchange="onNoticeTargetTypeChange()" /> 👤 僅未登入匿名訪客</label>
@@ -562,10 +586,10 @@
 
       <button type="button" id="save-site-info-btn" class="btn btn-sm" onclick="saveSiteInfo()">更新標題與主題設定</button>
 
-      <div style="margin-top:22px; padding-top:16px; border-top:1px solid #f1f5f9;">
-        <label style="display:block; font-size:13px; font-weight:600; margin-bottom:8px; color:#475569;">自訂分類（顯示各分類總篇數；刪除時可選擇轉移舊文章）</label>
+      <div class="site-cat-divider">
+        <label style="display:block; font-size:13px; font-weight:600; margin-bottom:8px;">自訂分類（顯示各分類總篇數；刪除時可選擇轉移舊文章）</label>
         <div id="category-tags" class="tag-list"></div>
-        <div style="display:flex; gap:8px; max-width:380px;">
+        <div class="cat-add-row">
           <input type="text" id="new-category-input" placeholder="輸入新分類名稱..." onkeydown="if(event.key==='Enter') addCategory()" />
           <button type="button" id="add-cat-btn" class="btn btn-sm" onclick="addCategory()">新增分類</button>
         </div>
@@ -609,11 +633,11 @@
           <input type="text" id="post-title" placeholder="輸入文章標題" />
         </div>
         <div class="form-group" style="display:flex; flex-direction:column; justify-content:flex-end; padding-bottom:6px;">
-          <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; margin:0; font-size:14px; color:#1e293b;">
+          <label class="inline-check-label">
             <input type="checkbox" id="post-pinned" style="width:16px;height:16px;" />
             📌 置頂此文章（固定顯示在上方）
           </label>
-          <label id="bump-updated-wrap" style="display:none; align-items:center; gap:8px; cursor:pointer; margin:6px 0 0; font-size:13px; color:#475569;">
+          <label id="bump-updated-wrap" class="inline-check-sub">
             <input type="checkbox" id="post-bump-updated" style="width:15px;height:15px;" />
             ✨ 標記為「今日更新」（首頁會亮起已更新標籤）
           </label>
@@ -885,10 +909,10 @@
         </div>
       </div>
 
-      <div style="margin-top:12px; padding:10px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px;">
+      <div class="ue-notice-box">
         <label class="perm-chip">
           <input type="checkbox" id="ue-send-notice-chk" onchange="document.getElementById('ue-notice-custom-box').style.display=this.checked?'block':'none';" />
-          <span>下次該用戶打開網頁時，同時跳出彈窗訊息告知異動</span>
+          <span>下次該用戶打開網頁或 App 時，同時跳出彈窗訊息告知異動</span>
         </label>
         <div id="ue-notice-custom-box" style="display:none; margin-top:8px;">
           <input type="text" id="ue-notice-title" placeholder="通知標題（例：暱稱重製 / 管理員權限異動）" style="margin-bottom:6px;" />
@@ -955,8 +979,8 @@
         </div>
       </div>
 
-      <div id="lb-formula-panel" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:12px; margin-bottom:14px;">
-        <label style="display:block; font-size:13px; font-weight:700; color:#1e293b; margin-bottom:6px;">
+      <div id="lb-formula-panel" class="lb-formula-panel">
+        <label class="notice-sec-label" style="display:block; margin-bottom:6px;">
           自訂加權公式（可直接點選下方變數與「×」「+」插入）：
         </label>
         <div class="formula-helper-row">
@@ -978,9 +1002,9 @@
           <button type="button" class="btn btn-sm btn-outline" onclick="setFormulaPreset('right * 2 + minutes * 0.5')">答對 + 時間加權</button>
           <button type="button" class="formula-var-chip" style="border-color:#2563eb;color:#1d4ed8;" onclick="setFormulaPreset('(right * 2 + minutes * 0.5) × (accuracy / 100)')">範例：加總後 × 正確率</button>
         </div>
-        <div style="margin-top:10px; padding:10px 12px; background:#fff; border:1px solid #e2e8f0; border-radius:8px;">
-          <div style="font-size:12px; font-weight:700; color:#334155; margin-bottom:6px;">🧪 即時數字試算沙盒（可直接更改下方數字測試代入結果）：</div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:12px; color:#475569;">
+        <div class="lb-formula-sandbox">
+          <div class="notice-sec-label" style="font-size:12px; margin-bottom:6px;">🧪 即時數字試算沙盒（可直接更改下方數字測試代入結果）：</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:12px;">
             <label style="display:inline-flex;align-items:center;gap:4px;">對 <input type="number" id="lb-test-right" min="0" value="20" style="width:62px;padding:4px 6px;font-size:12px;" oninput="previewLbFormulaTest()" /> 題</label>
             <label style="display:inline-flex;align-items:center;gap:4px;">錯 <input type="number" id="lb-test-wrong" min="0" value="4" style="width:62px;padding:4px 6px;font-size:12px;" oninput="previewLbFormulaTest()" /> 題</label>
             <label style="display:inline-flex;align-items:center;gap:4px;">有效時間 <input type="number" id="lb-test-min" min="0" step="0.5" value="15" style="width:64px;padding:4px 6px;font-size:12px;" oninput="previewLbFormulaTest()" /> 分鐘</label>
@@ -1005,7 +1029,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=7"></script>
+  <script src="./hyj-sync.js?v=8"></script>
   <script>
     const CONFIG = {
       owner: 'ptuucd',
@@ -2864,7 +2888,7 @@
         return `
           <tr>
             <td>
-              <div style="font-weight:700;color:#0f172a;">${escapeHtml(u.nickname || '未設定')}</div>
+              <div class="admin-user-name">${escapeHtml(u.nickname || '未設定')}</div>
               <div style="margin-top:3px;">
                 ${isAdm ? '<span class="role-badge role-admin">🛡️ 管理員</span>' : '<span class="role-badge role-user">學生</span>'}
                 ${permList.map(k => `<span class="perm-badge">${escapeHtml(k)}</span>`).join('')}
@@ -2904,7 +2928,7 @@
             const q = quizzes[qid] || {};
             const pct = q.totalQuestions > 0 ? Math.min(100, Math.round((q.doneCount / q.totalQuestions) * 100)) : 0;
             return `
-              <div style="padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:6px;background:#fff;">
+              <div class="ud-detail-card">
                 <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                   <strong>${escapeHtml(QUIZ_LABEL_MAP[qid] || qid)}</strong>
                   <span>已作答 ${Number(q.doneCount || 0)} / ${Number(q.totalQuestions || 0)} 題 (${pct}%)｜錯題本 ${Number(q.wrongCount || 0)} 題</span>
@@ -2916,7 +2940,7 @@
       const logs = Array.isArray(u.recentLogs) ? u.recentLogs : [];
       const logsHtml = logs.length === 0
         ? '<p style="color:#64748b;">尚無近期練題日誌</p>'
-        : `<div style="max-height:170px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:8px;background:#fff;">${logs.map(l => {
+        : `<div class="ud-log-box">${logs.map(l => {
             const correct = Number(l.correct !== undefined ? l.correct : l.correctCount) || 0;
             const wrong = Number(l.wrong) || 0;
             const total = l.answeredCount !== undefined ? (Number(l.answeredCount) || 0) : (correct + wrong);
@@ -3024,6 +3048,9 @@
       btn.disabled = true;
       try {
         await userSyncCall('adminUpdateUser', payload);
+        if (payload.sendNotice) {
+          triggerAppPushWakeup({ platform: 'both', targetType: 'specific', noticeId: '' });
+        }
         closeMiniModal('user-edit-modal');
         showToast('已更新用戶資料與權限！');
         loadAdminUsers();
@@ -3033,6 +3060,31 @@
       } finally {
         btn.disabled = false;
       }
+    }
+
+    function triggerAppPushWakeup(meta) {
+      const payload = JSON.stringify({
+        event: 'broadcast',
+        platform: (meta && meta.platform) || 'both',
+        targetType: (meta && meta.targetType) || 'all',
+        noticeId: (meta && meta.noticeId) ? String(meta.noticeId) : '',
+        ts: Date.now()
+      });
+      try {
+        if (window.HYJAppBridge && typeof window.HYJAppBridge.triggerBroadcastPushWakeup === 'function') {
+          window.HYJAppBridge.triggerBroadcastPushWakeup(payload);
+          return;
+        }
+      } catch (_) {}
+      // Desktop/browser fallback (silent best-effort; GAS UserSyncBackend also triggers server-side)
+      try {
+        const q = encodeURIComponent(payload);
+        fetch('https://ntfy.sh/hyj_quiz_push_7f3a9d2e5c1b84e6/publish?message=' + q, {
+          method: 'GET',
+          mode: 'no-cors',
+          referrerPolicy: 'no-referrer'
+        }).catch(() => {});
+      } catch (_) {}
     }
 
     // === 📣 彈窗與 App 推播廣播管理 ===
@@ -3045,11 +3097,11 @@
       const hint = document.getElementById('notice-platform-hint');
       if (hint) {
         if (val === 'app') {
-          hint.innerHTML = '📱 <strong>僅限 Android App 用戶</strong>：送出後將以<strong>手機狀態列訊息通知</strong>形式送達（網頁版不會跳出彈窗；若用戶未開通知權限，App 會引導前往開啟）。';
+          hint.innerHTML = '📱 <strong>僅限 Android App 用戶</strong>：送出後將即時以<strong>手機狀態列訊息通知</strong>形式送達，用戶點開後仍會顯示「我收到了／我了解了」確認視窗。';
         } else if (val === 'web') {
           hint.innerHTML = '🌐 <strong>僅限網頁版用戶</strong>：用戶開啟網頁時會跳出站內公告彈窗（Android App 用戶不會收到手機推播）。';
         } else {
-          hint.innerHTML = '📱🌐 <strong>全平台發送</strong>：App 版用戶將收到<strong>手機訊息通知</strong>，網頁版用戶則在開啟網站時顯示彈窗。';
+          hint.innerHTML = '📱🌐 <strong>全平台發送</strong>：App 版用戶將即時收到<strong>手機訊息通知</strong>（開啟後仍須確認），網頁版用戶則在開啟網站時顯示彈窗。';
         }
       }
     }
@@ -3136,15 +3188,25 @@
       const btn = document.getElementById('send-notice-btn');
       btn.disabled = true;
       try {
-        await userSyncCall('adminCreateNotice', { platform, targetType, targetUserIds, title: encodedTitle, message });
+        const createRes = await userSyncCall('adminCreateNotice', { platform, targetType, targetUserIds, title: encodedTitle, message });
+        if (platform === 'app' || platform === 'both') {
+          const createdId = (createRes && createRes.notice && createRes.notice.noticeId)
+            ? String(createRes.notice.noticeId)
+            : ((createRes && createRes.noticeId) ? String(createRes.noticeId) : '');
+          triggerAppPushWakeup({
+            platform,
+            targetType,
+            noticeId: createdId
+          });
+        }
         document.getElementById('notice-msg-input').value = '';
         noticeSelectedUids.clear();
         renderNoticeUserPicker();
         const doneMsg = platform === 'app'
-          ? '已送出 App 廣播！App 用戶將以手機訊息通知收到。'
+          ? '已送出 App 廣播！已觸發即時手機推播，用戶點開後仍需點「我收到了／我了解了」確認。'
           : (platform === 'web'
             ? '已發布網頁版彈窗廣播！網頁用戶開啟時即會顯示。'
-            : '已發布全平台廣播！App 用戶將收到手機通知，網頁用戶會看到彈窗。');
+            : '已發布全平台廣播！App 用戶手機將即時收到推播（開啟後仍會彈出確認窗），網頁用戶將看到彈窗。');
         showToast(doneMsg);
         loadAdminNotices();
       } catch (err) {
@@ -3180,12 +3242,12 @@
         };
         const platformBadgeHtml = (plat) => {
           if (plat === 'app') {
-            return '<span class="sug-badge" style="background:#dbeafe;color:#1d4ed8;">📱 僅 App 推播</span>';
+            return '<span class="sug-badge plat-badge-app">📱 僅 App 推播</span>';
           }
           if (plat === 'web') {
-            return '<span class="sug-badge" style="background:#fef3c7;color:#b45309;">🌐 僅網頁彈窗</span>';
+            return '<span class="sug-badge plat-badge-web">🌐 僅網頁彈窗</span>';
           }
-          return '<span class="sug-badge" style="background:#f3e8ff;color:#6d28d9;">📱🌐 App＋網頁</span>';
+          return '<span class="sug-badge plat-badge-both">📱🌐 App＋網頁</span>';
         };
         box.innerHTML = adminNoticesCache.map(n => {
           const parsed = parseAdminNoticePlatform(n.title);
@@ -3206,7 +3268,7 @@
             detailBadgesHtml = `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;">${targetIds.map(uid => {
               const isRead = readIds.includes(uid);
               const uname = userNameMap[uid] || uid;
-              return `<span class="perm-badge" style="background:${isRead ? '#dcfce7' : '#fef3c7'};color:${isRead ? '#15803d' : '#b45309'};border-color:${isRead ? '#86efac' : '#fde68a'};">${isRead ? '✅ 已讀' : '⏳ 未讀'}：${escapeHtml(uname)}</span>`;
+              return `<span class="perm-badge ${isRead ? 'read-pill-ok' : 'read-pill-pending'}">${isRead ? '✅ 已讀' : '⏳ 未讀'}：${escapeHtml(uname)}</span>`;
             }).join('')}</div>`;
           } else if (readIds.length > 0) {
             detailBadgesHtml = `<div style="margin-top:6px;font-size:12px;color:#475569;">已讀帳號：${readIds.map(uid => escapeHtml(userNameMap[uid] || uid)).join('、')}</div>`;
