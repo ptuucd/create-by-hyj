@@ -166,8 +166,9 @@ public class MainActivity extends Activity {
             ReminderManager.rescheduleAll(this);
             CountdownAlertManager.rescheduleAll(this);
             BroadcastNoticeManager.ensureNotificationChannel(this);
+            BroadcastNoticeManager.cleanupLegacyPushServiceChannel(this);
             BroadcastNoticeManager.schedulePeriodicPoll(this);
-            BroadcastPushService.startIfAllowed(this);
+            BroadcastPushEngine.ensureRunning(this);
             updateReminderBadge();
             captureBroadcastTapIntent(getIntent());
             if (!showSplash) {
@@ -825,25 +826,6 @@ public class MainActivity extends Activity {
                 applyKeepScreenOn();
                 Toast.makeText(this, checked ? "已開啟螢幕常亮" : "已恢復系統自動熄屏", Toast.LENGTH_SHORT).show();
             });
-
-            // Toggle 4: Instant Background Push Service
-            addToolsSwitchRow(root, "⚡ 即時通知常駐連線", "關閉 App 後也能於系統發布通知的當下即時推播到手機",
-                    BroadcastNoticeManager.isRealtimePushEnabled(this), dark, checked -> {
-                        BroadcastNoticeManager.setRealtimePushEnabled(this, checked);
-                        if (checked) {
-                            if (!BroadcastNoticeManager.hasNotificationPermission(this)) {
-                                awaitingSettingsReturnForNotif = true;
-                                BroadcastNoticeManager.requestNotificationPermissionOrSettings(
-                                        this, NOTIFICATION_PERM_REQUEST_CODE);
-                            } else {
-                                BroadcastPushService.startIfAllowed(this);
-                                Toast.makeText(this, "⚡ 已開啟即時通知常駐連線", Toast.LENGTH_SHORT).show();
-                            }
-                        } else {
-                            BroadcastPushService.stopServiceSafe(this);
-                            Toast.makeText(this, "已改為開啟 App 或背景定時檢查通知", Toast.LENGTH_SHORT).show();
-                        }
-                    });
 
             // Quick Actions
             addQuickToolItem(root, "🔄 重新整理目前頁面", "立即載入網站最新題庫與公告", dark, v -> {
@@ -3205,7 +3187,8 @@ public class MainActivity extends Activity {
         }
         Toast.makeText(this, "✅ 已開啟手機通知權限！未來 App 廣播與提醒皆會即時推送通知", Toast.LENGTH_LONG).show();
         BroadcastNoticeManager.ensureNotificationChannel(this);
-        BroadcastPushService.startIfAllowed(this);
+        BroadcastNoticeManager.schedulePeriodicPoll(this);
+        BroadcastPushEngine.ensureRunning(this);
         BroadcastNoticeManager.pollAsync(this);
     }
 
@@ -3282,7 +3265,8 @@ public class MainActivity extends Activity {
                 onNotificationPermissionGranted();
             }
         }
-        BroadcastPushService.startIfAllowed(this);
+        BroadcastNoticeManager.schedulePeriodicPoll(this);
+        BroadcastPushEngine.ensureRunning(this);
         BroadcastNoticeManager.setForegroundNewNoticeListener(() ->
                 mainHandler.post(this::triggerWebViewNoticeRefresh));
         if (splashDismissed) {

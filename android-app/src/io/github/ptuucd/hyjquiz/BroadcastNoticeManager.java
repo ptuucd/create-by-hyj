@@ -13,6 +13,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.provider.Settings;
 
 import org.json.JSONArray;
@@ -41,6 +42,7 @@ import java.util.Set;
 public final class BroadcastNoticeManager {
 
     public static final String CHANNEL_ID = "hyj_broadcast_notices_v1";
+    public static final String LEGACY_PUSH_SERVICE_CHANNEL_ID = "hyj_push_service_v1";
     public static final String PUSH_TOPIC = "hyj_quiz_push_7f3a9d2e5c1b84e6";
     public static final String PUSH_PUBLISH_URL = "https://ntfy.sh/" + PUSH_TOPIC;
     public static final String PUSH_SSE_URL = "https://ntfy.sh/" + PUSH_TOPIC + "/sse";
@@ -62,17 +64,18 @@ public final class BroadcastNoticeManager {
     private static final String KEY_DELIVERED_IDS = "delivered_notice_ids_json";
     private static final String KEY_CONFIRMED_IDS = "confirmed_notice_ids_json";
     private static final String KEY_PERM_PROMPT_ASKED = "notif_perm_prompt_asked_v1";
-    private static final String KEY_REALTIME_PUSH_ENABLED = "realtime_push_service_enabled_v1";
 
     private static final int ALARM_REQ_POLL = 900001;
     private static final int NOTIFY_ID_BASE = 910000;
-    private static final long POLL_INTERVAL_MS = 15L * 60L * 1000L; // 15 minutes fallback
+    static final long POLL_INTERVAL_INTERACTIVE_MS = 2L * 60L * 1000L; // 2 min silent self-heal while phone screen is on
+    static final long POLL_INTERVAL_IDLE_MS = 10L * 60L * 1000L;       // 10 min silent self-heal while phone screen is off
     private static final int MAX_STORED_DELIVERED = 150;
     private static final int MAX_REDIRECTS = 4;
 
     private static final String PERM_POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
 
     private static volatile Runnable foregroundNewNoticeListener;
+    private static volatile boolean legacyChannelCleaned = false;
 
     private BroadcastNoticeManager() {
     }
@@ -81,25 +84,25 @@ public final class BroadcastNoticeManager {
         foregroundNewNoticeListener = listener;
     }
 
-    public static boolean isRealtimePushEnabled(Context context) {
-        if (context == null) return true;
-        try {
-            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .getBoolean(KEY_REALTIME_PUSH_ENABLED, true);
-        } catch (Throwable ignored) {
-            return true;
+    /**
+     * Removes the legacy v1.5.6 foreground-service notification channel so it never appears in OS settings or shade.
+     */
+    public static void cleanupLegacyPushServiceChannel(Context context) {
+        if (context == null || legacyChannelCleaned) return;
+        legacyChannelCleaned = true;
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    Api26ChannelHelper.deleteChannel(nm, LEGACY_PUSH_SERVICE_CHANNEL_ID);
+                }
+            } catch (Throwable ignored) {
+            }
         }
     }
 
-    public static void setRealtimePushEnabled(Context context, boolean enabled) {
-        if (context == null) return;
-        try {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_REALTIME_PUSH_ENABLED, enabled)
-                    .apply();
-        } catch (Throwable ignored) {
-        }
+    static long computeNextPollDelayMs(boolean isInteractive) {
+        return isInteractive ? POLL_INTERVAL_INTERACTIVE_MS : POLL_INTERVAL_IDLE_MS;
     }
 
     static final class ParsedNotice {
@@ -439,13 +442,22 @@ public final class BroadcastNoticeManager {
     }
 
     /**
-     * Schedules the next lightweight 15-minute background broadcast poll via AlarmManager (safety fallback).
+     * Schedules the next silent background self-heal wakeup via AlarmManager
+     * (2 minutes while phone screen is on, 10 minutes while screen is off / Doze).
      */
     public static void schedulePeriodicPoll(Context context) {
         if (context == null) return;
         try {
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             if (am == null) return;
+            boolean interactive = true;
+            try {
+                PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    interactive = pm.isInteractive();
+                }
+            } catch (Throwable ignored) {
+            }
             Intent intent = new Intent(context, ReminderReceiver.class);
             intent.setAction(ACTION_POLL_BROADCASTS);
             PendingIntent pi = PendingIntent.getBroadcast(
@@ -454,8 +466,12 @@ public final class BroadcastNoticeManager {
                     intent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
-            long triggerAt = System.currentTimeMillis() + POLL_INTERVAL_MS;
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            long triggerAt = System.currentTimeMillis() + computeNextPollDelayMs(interactive);
+            if (ReminderManager.canScheduleExactAlarms(context)) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -577,7 +593,7 @@ public final class BroadcastNoticeManager {
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.5.6");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.5.7");
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(bytes);
@@ -672,6 +688,10 @@ public final class BroadcastNoticeManager {
             ch.enableVibration(true);
             ch.setVibrationPattern(new long[]{0, 220, 120, 220});
             nm.createNotificationChannel(ch);
+        }
+
+        static void deleteChannel(NotificationManager nm, String channelId) {
+            nm.deleteNotificationChannel(channelId);
         }
 
         static Notification.Builder newBuilder(Context context, String channelId) {

@@ -34,14 +34,14 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🔔", "#FEF3C7", "系統公告即時推播＋開啟必跳確認視窗",
-                    "無需打開 App 也能在系統發布重要通知的當下即時收到手機狀態列提醒，開啟 App 時亦會彈出「我收到了／我了解了」確認視窗，確保重要訊息不錯過！"},
+            {"🔔", "#FEF3C7", "無痕背景即時通知＋開啟必跳確認視窗",
+                    "移除礙眼的狀態列常駐連線提示，背景全程靜默自動啟用即時通知，收到系統公告後開啟 App 亦會彈出「✓ 我收到了 / 我了解了」確認視窗，重要訊息絕不錯過！"},
             {"🌌", "#DBEAFE", "EE 寵物 10 款動態全景背景＋帥氣 6 槽位自由混搭",
                     "升等解鎖 10 款動態舞台背景與電競耳機、雷皇王冠、賽博電角、機械光翼、雙雷光刃、浮游光翼砲、雷紋神輪等帥氣配件，自由混搭更清爽耐看！"},
             {"⚡", "#EDE9FE", "每日寫題寵物經驗上限提升至 500 點",
                     "寫題目累計的寵物經驗每日上限提升至 500 點，升級解鎖全部背景與配件更快速！"},
-            {"🛠️", "#DCFCE7", "常態性維護與即時連線穩定度優化",
-                    "新增「工具 → 即時通知常駐連線」開關，以及例行效能與系統穩定度優化。"}
+            {"🛠️", "#DCFCE7", "常態性維護與介面細節優化",
+                    "優化站內深色模式配色對比、懸浮寵物顯示範圍，以及例行效能與連線穩定度提升。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -79,7 +79,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 19L;
+        return 20L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {
