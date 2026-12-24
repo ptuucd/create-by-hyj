@@ -8,6 +8,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -40,6 +41,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -793,12 +795,30 @@ public class StudyHubActivity extends Activity {
             contentContainer.addView(createEmptyStateCard(
                     "⏳",
                     "還沒有設定段考或檢定倒數",
-                    "把第三次段考、丙級／乙級檢定、統測模擬考通通放進來，每天打開一眼看剩幾天！",
+                    "新增後會自動顯示在首頁頂部，並在考前 7 天、3 天、1 天與當天早上自動發送通知提醒！",
                     "＋ 新增第一個倒數",
                     v -> showCountdownEditor(null)
             ));
             return;
         }
+
+        // Info banner explaining homepage pinning & auto milestone reminders
+        LinearLayout infoBar = new LinearLayout(this);
+        infoBar.setOrientation(LinearLayout.HORIZONTAL);
+        infoBar.setGravity(Gravity.CENTER_VERTICAL);
+        infoBar.setPadding(dp(13), dp(10), dp(13), dp(10));
+        GradientDrawable ibBg = new GradientDrawable();
+        ibBg.setColor(darkMode ? Color.argb(38, 59, 130, 246) : Color.parseColor("#EFF6FF"));
+        ibBg.setCornerRadius(dp(14));
+        ibBg.setStroke(dp(1), darkMode ? Color.argb(72, 96, 165, 250) : Color.parseColor("#BFDBFE"));
+        infoBar.setBackground(ibBg);
+        TextView ibTv = new TextView(this);
+        ibTv.setText("📌 最近的倒數已同步顯示在首頁頂部；開啟提醒將於考前 7／3／1 天及當天早上自動通知！");
+        ibTv.setTextColor(Color.parseColor(darkMode ? "#BFDBFE" : "#1E40AF"));
+        ibTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        ibTv.setLineSpacing(dp(2), 1f);
+        infoBar.addView(ibTv);
+        contentContainer.addView(infoBar, createMarginLp(0, 0, 0, dp(12)));
 
         Calendar today = Calendar.getInstance();
         for (StudyHubStore.CountdownItem item : list) {
@@ -848,9 +868,26 @@ public class StudyHubActivity extends Activity {
                 mottoTv.setTypeface(Typeface.DEFAULT_BOLD);
                 LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                mLp.topMargin = dp(6);
+                mLp.topMargin = dp(5);
                 infoCol.addView(mottoTv, mLp);
             }
+
+            // Proximity alert status line
+            TextView alertTv = new TextView(this);
+            if (days < 0) {
+                alertTv.setText("✓ 考試日期已過");
+            } else if (item.alertEnabled) {
+                alertTv.setText("🔔 考前 7/3/1 天（" + item.formatAlertTime() + "）及當天早上提醒");
+            } else {
+                alertTv.setText("🔕 考前自動提醒已關閉");
+            }
+            alertTv.setTextColor(textSecondary());
+            alertTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            LinearLayout.LayoutParams alLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alLp.topMargin = dp(5);
+            infoCol.addView(alertTv, alLp);
+
             topRow.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             // Big Days Badge
@@ -932,6 +969,13 @@ public class StudyHubActivity extends Activity {
         final int[] pickedM = {existing != null ? existing.month : (defaultCal.get(Calendar.MONTH) + 1)};
         final int[] pickedD = {existing != null ? existing.day : defaultCal.get(Calendar.DAY_OF_MONTH)};
         final String[] pickedColor = {existing != null ? existing.colorKey : "blue"};
+        final boolean[] alertOn = {existing == null || existing.alertEnabled};
+        final int[] alertH = {existing != null ? existing.alertHour : 20};
+        final int[] alertMin = {existing != null ? existing.alertMinute : 0};
+
+        int dialogTheme = darkMode
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
 
         root.addView(createFieldLabel("考試名稱"));
         EditText titleEt = createStyledInput("例如：第三次段考、室內配線丙級", existing != null ? existing.title : "");
@@ -941,9 +985,6 @@ public class StudyHubActivity extends Activity {
         Button dateBtn = createPickerButton(String.format(Locale.US, "📅 %04d/%02d/%02d（點此更改）",
                 pickedY[0], pickedM[0], pickedD[0]));
         dateBtn.setOnClickListener(v -> {
-            int dialogTheme = darkMode
-                    ? android.R.style.Theme_DeviceDefault_Dialog_Alert
-                    : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
             DatePickerDialog dpDlg = new DatePickerDialog(this, dialogTheme, (view, y, m, d) -> {
                 pickedY[0] = y;
                 pickedM[0] = m + 1;
@@ -957,6 +998,52 @@ public class StudyHubActivity extends Activity {
         root.addView(createFieldLabel("給自己的應援語（選填）"));
         EditText mottoEt = createStyledInput("例如：數位邏輯 90 分以上！", existing != null ? existing.motto : "");
         root.addView(mottoEt, createMarginLp(0, dp(4), 0, dp(10)));
+
+        // Auto proximity reminder switch + time picker
+        LinearLayout alertRow = new LinearLayout(this);
+        alertRow.setOrientation(LinearLayout.HORIZONTAL);
+        alertRow.setGravity(Gravity.CENTER_VERTICAL);
+        alertRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable arBg = new GradientDrawable();
+        arBg.setColor(inputBgColor());
+        arBg.setCornerRadius(dp(12));
+        arBg.setStroke(dp(1), borderColor());
+        alertRow.setBackground(arBg);
+
+        LinearLayout alertCol = new LinearLayout(this);
+        alertCol.setOrientation(LinearLayout.VERTICAL);
+        TextView aTitle = new TextView(this);
+        aTitle.setText("🔔 倒數快到自動通知提醒");
+        aTitle.setTextColor(textPrimary());
+        aTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        aTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        alertCol.addView(aTitle);
+        TextView aSub = new TextView(this);
+        aSub.setText("於考前 7 天、3 天、1 天及考試當天早上提醒");
+        aSub.setTextColor(textSecondary());
+        aSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        alertCol.addView(aSub);
+        alertRow.addView(alertCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button alertTimeBtn = createPickerButton(String.format(Locale.US,
+                "⏰ 考前通知時間：%02d:%02d（當天早上 07:30）", alertH[0], alertMin[0]));
+        alertTimeBtn.setVisibility(alertOn[0] ? View.VISIBLE : View.GONE);
+        alertTimeBtn.setOnClickListener(v -> new TimePickerDialog(this, dialogTheme, (view, h, m) -> {
+            alertH[0] = h;
+            alertMin[0] = m;
+            alertTimeBtn.setText(String.format(Locale.US,
+                    "⏰ 考前通知時間：%02d:%02d（當天早上 07:30）", h, m));
+        }, alertH[0], alertMin[0], true).show());
+
+        Switch alertSw = new Switch(this);
+        alertSw.setChecked(alertOn[0]);
+        alertSw.setOnCheckedChangeListener((bv, checked) -> {
+            alertOn[0] = checked;
+            alertTimeBtn.setVisibility(checked ? View.VISIBLE : View.GONE);
+        });
+        alertRow.addView(alertSw);
+        root.addView(alertRow, createMarginLp(0, dp(2), 0, dp(8)));
+        root.addView(alertTimeBtn, createMarginLp(0, 0, 0, dp(10)));
 
         root.addView(createFieldLabel("卡片主題色"));
         root.addView(createColorPickerRow(pickedColor), createMarginLp(0, dp(6), 0, dp(14)));
@@ -974,11 +1061,32 @@ public class StudyHubActivity extends Activity {
             item.month = pickedM[0];
             item.day = pickedD[0];
             item.colorKey = pickedColor[0];
+            item.alertEnabled = alertOn[0];
+            item.alertHour = alertH[0];
+            item.alertMinute = alertMin[0];
             StudyHubStore.saveCountdown(this, item);
+            if (item.alertEnabled) {
+                requestNotificationPermissionIfNeeded();
+            }
             sheet.dismiss();
             renderActiveTab();
+            Toast.makeText(this, item.alertEnabled
+                    ? "⏳ 已儲存並同步到首頁（已排程考前提醒 🔔）"
+                    : "⏳ 已儲存並同步到首頁", Toast.LENGTH_SHORT).show();
         }));
         finishBottomSheet(sheet, root);
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                        != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 4002);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     // ==================== TAB 2: 考前複習進度 Checklist ====================

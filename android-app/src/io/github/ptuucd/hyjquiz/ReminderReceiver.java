@@ -14,6 +14,17 @@ public class ReminderReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null) return;
         String action = intent.getAction();
+
+        if (CountdownAlertManager.ACTION_COUNTDOWN_ALERT.equals(action)) {
+            int countdownId = intent.getIntExtra(CountdownAlertManager.EXTRA_COUNTDOWN_ID, -1);
+            int daysBefore = intent.getIntExtra(CountdownAlertManager.EXTRA_DAYS_BEFORE, -1);
+            if (countdownId > 0) {
+                CountdownAlertManager.handleAlarmTrigger(
+                        context.getApplicationContext(), countdownId, daysBefore);
+            }
+            return;
+        }
+
         int id = intent.getIntExtra(ReminderManager.EXTRA_REMINDER_ID, -1);
         if (id <= 0) return;
 

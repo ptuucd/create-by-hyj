@@ -57,7 +57,11 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
 
@@ -147,9 +151,10 @@ public class MainActivity extends Activity {
             setupBackNavigation();
             applyNetworkCacheMode(true);
 
-            // 4. Restore reminder schedules & update badge.
+            // 4. Restore reminder & countdown alert schedules + update badge.
             ReminderManager.ensureNotificationChannel(this);
             ReminderManager.rescheduleAll(this);
+            CountdownAlertManager.rescheduleAll(this);
             updateReminderBadge();
 
             if (savedInstanceState != null) {
@@ -454,15 +459,27 @@ public class MainActivity extends Activity {
     }
 
     private void maybeShowDailyCheckInToast() {
-        if (!firstCheckInTodayPending || !splashDismissed) return;
-        firstCheckInTodayPending = false;
-        try {
-            StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(this);
-            String msg = stats.currentStreak > 1
-                    ? ("🔥 今日打卡成功！已連續刷題 " + stats.currentStreak + " 天")
-                    : "🔥 今日刷題打卡成功！開始今天的高效練習吧";
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-        } catch (Throwable ignored) {
+        if (!splashDismissed) return;
+        boolean showedCheckIn = false;
+        if (firstCheckInTodayPending) {
+            firstCheckInTodayPending = false;
+            try {
+                StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(this);
+                String msg = stats.currentStreak > 1
+                        ? ("🔥 今日打卡成功！已連續刷題 " + stats.currentStreak + " 天")
+                        : "🔥 今日刷題打卡成功！開始今天的高效練習吧";
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                showedCheckIn = true;
+            } catch (Throwable ignored) {
+            }
+        }
+        String urgentMsg = CountdownAlertManager.consumeDailyUrgentHint(this);
+        if (urgentMsg != null) {
+            mainHandler.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    Toast.makeText(MainActivity.this, urgentMsg, Toast.LENGTH_LONG).show();
+                }
+            }, showedCheckIn ? 1800L : 200L);
         }
     }
 
@@ -536,6 +553,7 @@ public class MainActivity extends Activity {
         configureSystemBars();
         if (webView != null) {
             injectDarkModeCss(webView, webView.getUrl());
+            injectHomeCountdownWidget(webView, webView.getUrl());
         }
     }
 
@@ -1285,6 +1303,14 @@ public class MainActivity extends Activity {
                 openReminderManager();
             });
         }
+
+        @JavascriptInterface
+        public void openCountdowns() {
+            mainHandler.post(() -> {
+                if (!isCurrentWebViewInternal()) return;
+                openStudyHub(StudyHubActivity.TAB_COUNTDOWN);
+            });
+        }
     }
 
     /**
@@ -1367,6 +1393,121 @@ public class MainActivity extends Activity {
 
             view.evaluateJavascript(js, null);
             injectDarkModeCss(view, url);
+            injectHomeCountdownWidget(view, url);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Renders the active Exam Countdown banner right at the top of the portal homepage
+     * (synced live from StudyHubStore, styled for Light/Dark mode + urgency glow for <=3 days).
+     */
+    private void injectHomeCountdownWidget(WebView view, String url) {
+        if (view == null || url == null) return;
+        try {
+            Uri uri = Uri.parse(url);
+            if (!isInternalHost(uri.getHost()) || !isHomeUrl(url)) return;
+
+            List<StudyHubStore.CountdownItem> upcoming = StudyHubStore.getUpcomingCountdowns(this);
+            Calendar today = Calendar.getInstance();
+            JSONArray arr = new JSONArray();
+            int limit = Math.min(upcoming.size(), 5);
+            for (int i = 0; i < limit; i++) {
+                StudyHubStore.CountdownItem c = upcoming.get(i);
+                JSONObject o = new JSONObject();
+                o.put("title", c.title != null ? c.title : "");
+                o.put("motto", c.motto != null ? c.motto.trim() : "");
+                o.put("date", c.formatDate());
+                o.put("days", c.daysRemainingFrom(today));
+                o.put("alertOn", c.alertEnabled);
+                o.put("alertTime", c.formatAlertTime());
+                arr.put(o);
+            }
+
+            String jsonLiteral = JSONObject.quote(arr.toString())
+                    .replace("\u2028", "\\u2028")
+                    .replace("\u2029", "\\u2029");
+            boolean dark = darkModeEnabled;
+
+            String js = "(function(){"
+                    + "try{"
+                    + "var old=document.getElementById('hyj-home-countdown');"
+                    + "if(old)old.remove();"
+                    + "var list=JSON.parse(" + jsonLiteral + ");"
+                    + "if(!list||!list.length)return;"
+                    + "var host=document.querySelector('.container')||document.querySelector('main')||document.body;"
+                    + "if(!host)return;"
+                    + "var dark=" + (dark ? "true" : "false") + ";"
+                    + "var p=list[0];"
+                    + "var d=p.days;"
+                    + "var urgent=d<=1;"
+                    + "var soon=d>1&&d<=3;"
+                    + "var card=document.createElement('div');"
+                    + "card.id='hyj-home-countdown';"
+                    + "card.style.cssText='margin:0 0 14px 0;padding:14px 16px;border-radius:20px;cursor:pointer;position:relative;overflow:hidden;transition:transform 0.14s ease;'+"
+                    + "(urgent?(dark?'background:linear-gradient(135deg,#2E1519 0%,#3B1B14 100%);border:1.5px solid rgba(248,113,113,0.52);box-shadow:0 10px 24px rgba(220,38,38,0.22);':'background:linear-gradient(135deg,#FFF1F2 0%,#FFF7ED 100%);border:1.5px solid #FDA4AF;box-shadow:0 8px 20px rgba(225,29,72,0.12);')"
+                    + ":soon?(dark?'background:linear-gradient(135deg,#261E12 0%,#1E243B 100%);border:1.5px solid rgba(251,191,36,0.48);box-shadow:0 10px 24px rgba(245,158,11,0.16);':'background:linear-gradient(135deg,#FFFBEB 0%,#FEF3C7 100%);border:1.5px solid #FCD34D;box-shadow:0 8px 20px rgba(217,119,6,0.11);')"
+                    + ":(dark?'background:linear-gradient(135deg,#131D36 0%,#1B2B52 100%);border:1px solid rgba(96,165,250,0.34);box-shadow:0 10px 24px rgba(0,0,0,0.36);':'background:linear-gradient(135deg,#FFFFFF 0%,#EFF6FF 100%);border:1px solid #BFDBFE;box-shadow:0 8px 22px rgba(37,99,235,0.09);'));"
+                    + "card.addEventListener('click',function(){if(window.HYJAppBridge&&window.HYJAppBridge.openCountdowns)window.HYJAppBridge.openCountdowns();});"
+                    // Main flex row
+                    + "var row=document.createElement('div');"
+                    + "row.style.cssText='display:flex;align-items:center;gap:12px;';"
+                    + "var left=document.createElement('div');"
+                    + "left.style.cssText='flex:1;min-width:0;';"
+                    // Pill row
+                    + "var pills=document.createElement('div');"
+                    + "pills.style.cssText='display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;';"
+                    + "var tag=document.createElement('span');"
+                    + "tag.textContent=d===0?'🔥 今天考試！':(d===1?'🚨 明天考！':(soon?'🔥 最後衝刺':'⏳ 段考倒數'));"
+                    + "tag.style.cssText='display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:800;'+"
+                    + "(urgent?'background:#DC2626;color:#FFFFFF;':(soon?'background:#D97706;color:#FFFFFF;':(dark?'background:rgba(59,130,246,0.28);color:#93C5FD;':'background:#DBEAFE;color:#1D4ED8;')));"
+                    + "pills.appendChild(tag);"
+                    + "var bell=document.createElement('span');"
+                    + "bell.textContent=p.alertOn?('🔔 考前提醒 '+p.alertTime):'🔕 提醒已關';"
+                    + "bell.style.cssText='font-size:11px;font-weight:600;color:'+(dark?'#94A3B8':'#64748B')+';';"
+                    + "pills.appendChild(bell);"
+                    + "left.appendChild(pills);"
+                    // Title
+                    + "var ttl=document.createElement('div');"
+                    + "ttl.textContent=p.title;"
+                    + "ttl.style.cssText='font-size:17px;font-weight:800;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:'+(dark?'#F8FAFC':'#0F172A')+';';"
+                    + "left.appendChild(ttl);"
+                    // Meta line
+                    + "var meta=document.createElement('div');"
+                    + "meta.textContent='📅 '+p.date+(p.motto?'  •  '+p.motto:'');"
+                    + "meta.style.cssText='margin-top:4px;font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:'+(dark?'#CBD5E1':'#475569')+';';"
+                    + "left.appendChild(meta);"
+                    + "row.appendChild(left);"
+                    // Big days badge on right
+                    + "var box=document.createElement('div');"
+                    + "box.style.cssText='flex-shrink:0;min-width:74px;padding:8px 12px;border-radius:15px;text-align:center;'+"
+                    + "(urgent?(dark?'background:rgba(220,38,38,0.22);border:1px solid rgba(248,113,113,0.45);':'background:#FFFFFF;border:1px solid #FCA5A5;')"
+                    + ":soon?(dark?'background:rgba(245,158,11,0.18);border:1px solid rgba(251,191,36,0.42);':'background:#FFFFFF;border:1px solid #FCD34D;')"
+                    + ":(dark?'background:rgba(15,23,42,0.72);border:1px solid rgba(96,165,250,0.34);':'background:#FFFFFF;border:1px solid #BFDBFE;'));"
+                    + "var num=document.createElement('div');"
+                    + "num.textContent=d===0?'🔥':String(d);"
+                    + "num.style.cssText='font-size:26px;font-weight:900;line-height:1.05;color:'+(urgent?(dark?'#FCA5A5':'#DC2626'):(soon?(dark?'#FCD34D':'#D97706'):(dark?'#93C5FD':'#2563EB')))+';';"
+                    + "var unit=document.createElement('div');"
+                    + "unit.textContent=d===0?'就是今天':'天後登場';"
+                    + "unit.style.cssText='margin-top:2px;font-size:10.5px;font-weight:700;color:'+(dark?'#94A3B8':'#64748B')+';';"
+                    + "box.appendChild(num);box.appendChild(unit);"
+                    + "row.appendChild(box);"
+                    + "card.appendChild(row);"
+                    // Secondary upcoming countdowns strip if 2+ exams
+                    + "if(list.length>1){"
+                    + "var more=document.createElement('div');"
+                    + "more.style.cssText='display:flex;gap:6px;overflow-x:auto;margin-top:10px;padding-top:9px;border-top:1px solid '+(dark?'rgba(255,255,255,0.09)':'rgba(15,23,42,0.08)')+';scrollbar-width:none;';"
+                    + "for(var i=1;i<list.length;i++){"
+                    + "var it=list[i];var chip=document.createElement('span');"
+                    + "chip.textContent=(it.days===0?'🔥 ':'⏳ ')+it.title+' · '+(it.days===0?'今天':'剩 '+it.days+' 天');"
+                    + "chip.style.cssText='flex-shrink:0;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;background:'+(dark?'rgba(255,255,255,0.08)':'rgba(255,255,255,0.85)')+';color:'+(dark?'#E2E8F0':'#334155')+';border:1px solid '+(dark?'rgba(255,255,255,0.12)':'rgba(15,23,42,0.08)')+';';"
+                    + "more.appendChild(chip);}"
+                    + "card.appendChild(more);}"
+                    + "host.insertBefore(card,host.firstChild);"
+                    + "}catch(_){}"
+                    + "})();";
+
+            view.evaluateJavascript(js, null);
         } catch (Throwable ignored) {
         }
     }
@@ -2041,6 +2182,10 @@ public class MainActivity extends Activity {
         }
         if (webView != null) {
             webView.onResume();
+            String currentUrl = webView.getUrl();
+            if (currentUrl != null) {
+                injectHomeCountdownWidget(webView, currentUrl);
+            }
         }
     }
 

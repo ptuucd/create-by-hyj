@@ -57,9 +57,16 @@ public final class StudyHubStore {
         public int month; // 1..12
         public int day;   // 1..31
         public String colorKey;
+        public boolean alertEnabled = true;
+        public int alertHour = 20;
+        public int alertMinute = 0;
 
         public String formatDate() {
             return String.format(Locale.US, "%04d/%02d/%02d", year, month, day);
+        }
+
+        public String formatAlertTime() {
+            return String.format(Locale.US, "%02d:%02d", alertHour, alertMinute);
         }
 
         public int daysRemainingFrom(Calendar today) {
@@ -76,6 +83,9 @@ public final class StudyHubStore {
                 o.put("month", month);
                 o.put("day", day);
                 o.put("colorKey", colorKey != null ? colorKey : "blue");
+                o.put("alertEnabled", alertEnabled);
+                o.put("alertHour", alertHour);
+                o.put("alertMinute", alertMinute);
             } catch (Throwable ignored) {
             }
             return o;
@@ -91,6 +101,9 @@ public final class StudyHubStore {
             c.month = clamp(o.optInt("month", cal.get(Calendar.MONTH) + 1), 1, 12);
             c.day = clamp(o.optInt("day", cal.get(Calendar.DAY_OF_MONTH)), 1, 31);
             c.colorKey = o.optString("colorKey", "blue");
+            c.alertEnabled = o.optBoolean("alertEnabled", true);
+            c.alertHour = clamp(o.optInt("alertHour", 20), 0, 23);
+            c.alertMinute = clamp(o.optInt("alertMinute", 0), 0, 59);
             return c;
         }
     }
@@ -377,6 +390,18 @@ public final class StudyHubStore {
         return list;
     }
 
+    public static synchronized List<CountdownItem> getUpcomingCountdowns(Context ctx) {
+        List<CountdownItem> all = loadCountdowns(ctx);
+        List<CountdownItem> upcoming = new ArrayList<>();
+        Calendar today = Calendar.getInstance();
+        for (CountdownItem item : all) {
+            if (item.daysRemainingFrom(today) >= 0) {
+                upcoming.add(item);
+            }
+        }
+        return upcoming;
+    }
+
     public static synchronized CountdownItem getNearestUpcomingCountdown(Context ctx) {
         List<CountdownItem> list = loadCountdowns(ctx);
         Calendar today = Calendar.getInstance();
@@ -402,6 +427,10 @@ public final class StudyHubStore {
         for (CountdownItem c : list) arr.put(c.toJson());
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_COUNTDOWNS, arr.toString()).apply();
+        try {
+            CountdownAlertManager.scheduleForItem(ctx, item);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static synchronized void deleteCountdown(Context ctx, int id) {
@@ -412,6 +441,10 @@ public final class StudyHubStore {
         }
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_COUNTDOWNS, arr.toString()).apply();
+        try {
+            CountdownAlertManager.cancelForItem(ctx, id);
+        } catch (Throwable ignored) {
+        }
     }
 
     // ===== Checklist CRUD =====
