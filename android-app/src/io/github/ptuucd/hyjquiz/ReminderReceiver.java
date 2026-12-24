@@ -18,8 +18,8 @@ public class ReminderReceiver extends BroadcastReceiver {
         if (BroadcastNoticeManager.ACTION_POLL_BROADCASTS.equals(action)) {
             final Context appCtx = context.getApplicationContext();
             BroadcastNoticeManager.schedulePeriodicPoll(appCtx);
-            boolean alreadyLive = BroadcastPushEngine.isConnected();
-            BroadcastPushEngine.ensureRunning(appCtx);
+            boolean alreadyLive = BroadcastPushService.isConnected();
+            BroadcastPushService.startIfAllowed(appCtx);
             if (alreadyLive) {
                 return;
             }

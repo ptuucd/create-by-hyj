@@ -34,8 +34,8 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🔔", "#FEF3C7", "無痕背景即時通知＋開啟必跳確認視窗",
-                    "移除礙眼的狀態列常駐連線提示，背景全程靜默自動啟用即時通知，收到系統公告後開啟 App 亦會彈出「✓ 我收到了 / 我了解了」確認視窗，重要訊息絕不錯過！"},
+            {"🔔", "#FEF3C7", "系統公告常駐即時推播＋開啟必跳確認視窗",
+                    "背景自動維持即時推播連線，不開 App 也能 1～2 秒收到重要通知；連線狀態列支援左滑收起或點「隱藏此列」單獨隱藏，開啟 App 時仍必跳「✓ 我收到了 / 我了解了」確認窗！"},
             {"🌌", "#DBEAFE", "EE 寵物 10 款動態全景背景＋帥氣 6 槽位自由混搭",
                     "升等解鎖 10 款動態舞台背景與電競耳機、雷皇王冠、賽博電角、機械光翼、雙雷光刃、浮游光翼砲、雷紋神輪等帥氣配件，自由混搭更清爽耐看！"},
             {"⚡", "#EDE9FE", "每日寫題寵物經驗上限提升至 500 點",
@@ -79,7 +79,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 20L;
+        return 21L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

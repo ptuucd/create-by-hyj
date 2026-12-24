@@ -166,9 +166,8 @@ public class MainActivity extends Activity {
             ReminderManager.rescheduleAll(this);
             CountdownAlertManager.rescheduleAll(this);
             BroadcastNoticeManager.ensureNotificationChannel(this);
-            BroadcastNoticeManager.cleanupLegacyPushServiceChannel(this);
             BroadcastNoticeManager.schedulePeriodicPoll(this);
-            BroadcastPushEngine.ensureRunning(this);
+            BroadcastPushService.startIfAllowed(this);
             updateReminderBadge();
             captureBroadcastTapIntent(getIntent());
             if (!showSplash) {
@@ -3188,7 +3187,7 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "✅ 已開啟手機通知權限！未來 App 廣播與提醒皆會即時推送通知", Toast.LENGTH_LONG).show();
         BroadcastNoticeManager.ensureNotificationChannel(this);
         BroadcastNoticeManager.schedulePeriodicPoll(this);
-        BroadcastPushEngine.ensureRunning(this);
+        BroadcastPushService.startIfAllowed(this);
         BroadcastNoticeManager.pollAsync(this);
     }
 
@@ -3266,7 +3265,7 @@ public class MainActivity extends Activity {
             }
         }
         BroadcastNoticeManager.schedulePeriodicPoll(this);
-        BroadcastPushEngine.ensureRunning(this);
+        BroadcastPushService.startIfAllowed(this);
         BroadcastNoticeManager.setForegroundNewNoticeListener(() ->
                 mainHandler.post(this::triggerWebViewNoticeRefresh));
         if (splashDismissed) {

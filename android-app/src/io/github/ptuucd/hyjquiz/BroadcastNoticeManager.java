@@ -42,7 +42,6 @@ import java.util.Set;
 public final class BroadcastNoticeManager {
 
     public static final String CHANNEL_ID = "hyj_broadcast_notices_v1";
-    public static final String LEGACY_PUSH_SERVICE_CHANNEL_ID = "hyj_push_service_v1";
     public static final String PUSH_TOPIC = "hyj_quiz_push_7f3a9d2e5c1b84e6";
     public static final String PUSH_PUBLISH_URL = "https://ntfy.sh/" + PUSH_TOPIC;
     public static final String PUSH_SSE_URL = "https://ntfy.sh/" + PUSH_TOPIC + "/sse";
@@ -67,38 +66,20 @@ public final class BroadcastNoticeManager {
 
     private static final int ALARM_REQ_POLL = 900001;
     private static final int NOTIFY_ID_BASE = 910000;
-    static final long POLL_INTERVAL_INTERACTIVE_MS = 2L * 60L * 1000L; // 2 min silent self-heal while phone screen is on
-    static final long POLL_INTERVAL_IDLE_MS = 10L * 60L * 1000L;       // 10 min silent self-heal while phone screen is off
+    static final long POLL_INTERVAL_INTERACTIVE_MS = 2L * 60L * 1000L; // 2 min self-heal fallback while phone screen is on
+    static final long POLL_INTERVAL_IDLE_MS = 10L * 60L * 1000L;       // 10 min self-heal fallback while phone screen is off
     private static final int MAX_STORED_DELIVERED = 150;
     private static final int MAX_REDIRECTS = 4;
 
     private static final String PERM_POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
 
     private static volatile Runnable foregroundNewNoticeListener;
-    private static volatile boolean legacyChannelCleaned = false;
 
     private BroadcastNoticeManager() {
     }
 
     public static void setForegroundNewNoticeListener(Runnable listener) {
         foregroundNewNoticeListener = listener;
-    }
-
-    /**
-     * Removes the legacy v1.5.6 foreground-service notification channel so it never appears in OS settings or shade.
-     */
-    public static void cleanupLegacyPushServiceChannel(Context context) {
-        if (context == null || legacyChannelCleaned) return;
-        legacyChannelCleaned = true;
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm != null) {
-                    Api26ChannelHelper.deleteChannel(nm, LEGACY_PUSH_SERVICE_CHANNEL_ID);
-                }
-            } catch (Throwable ignored) {
-            }
-        }
     }
 
     static long computeNextPollDelayMs(boolean isInteractive) {
@@ -593,7 +574,7 @@ public final class BroadcastNoticeManager {
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.5.7");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.5.8");
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(bytes);
@@ -688,10 +669,6 @@ public final class BroadcastNoticeManager {
             ch.enableVibration(true);
             ch.setVibrationPattern(new long[]{0, 220, 120, 220});
             nm.createNotificationChannel(ch);
-        }
-
-        static void deleteChannel(NotificationManager nm, String channelId) {
-            nm.deleteNotificationChannel(channelId);
         }
 
         static Notification.Builder newBuilder(Context context, String channelId) {
