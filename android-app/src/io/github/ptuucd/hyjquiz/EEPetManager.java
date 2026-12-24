@@ -20,6 +20,7 @@ public final class EEPetManager {
     private static final String KEY_PATS = "pet_total_pats";
     private static final String KEY_LAST_INTERACT_MS = "pet_last_interact_ms";
 
+    private static final int MAX_BONUS_CHARGE = 45;
     private static final int[] LEVEL_EXP_THRESHOLDS = {0, 60, 180, 420, 850};
     private static final String[] STAGE_TITLES = {
             "微電火花",
@@ -63,7 +64,7 @@ public final class EEPetManager {
         public final int totalExp;
         public final int currentLevelExp;
         public final int nextLevelExp;
-        public final int batteryPercent; // 10..100
+        public final int batteryPercent; // 15..100
         public final int totalPats;
         public final boolean sleepy;
         public final boolean supercharged;
@@ -100,12 +101,12 @@ public final class EEPetManager {
                 ? LEVEL_EXP_THRESHOLDS[level]
                 : (curBase + 500);
 
-        // Battery: base 35% + today's study minutes*3 + streak*6 + bonusCharge, gently capped 15..100
+        // Battery: base 38% + today's study minutes*3 + streak*5 + bonusCharge (up to 45), capped 15..100
         long lastInteract = prefs.getLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis());
         long idleHours = Math.max(0L, (System.currentTimeMillis() - lastInteract) / 3_600_000L);
         int decay = (int) Math.min(35L, idleHours / 4L);
         int rawBattery = 38 + Math.min(45, study.todayMinutes * 3) + Math.min(25, study.currentStreak * 5)
-                + Math.min(25, bonusCharge) - decay;
+                + Math.min(MAX_BONUS_CHARGE, bonusCharge) - decay;
         int battery = Math.max(15, Math.min(100, rawBattery));
 
         return new PetState(
@@ -150,7 +151,7 @@ public final class EEPetManager {
         int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
         prefs.edit()
                 .putInt(KEY_BONUS_EXP, curExp + Math.max(0, expGain))
-                .putInt(KEY_BONUS_CHARGE, Math.min(40, curCharge + Math.max(0, chargeGain)))
+                .putInt(KEY_BONUS_CHARGE, Math.min(MAX_BONUS_CHARGE, curCharge + Math.max(0, chargeGain)))
                 .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis())
                 .apply();
     }
@@ -163,12 +164,13 @@ public final class EEPetManager {
         int pats = prefs.getInt(KEY_PATS, 0) + 1;
         int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
         int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
-        // Gentle reward for interacting (up to +1 exp every 3 pats so tapping isn't infinite farming)
+        // Gentle reward for interacting (+1 exp every 3 pats; charge never decreases)
         int addExp = (pats % 3 == 0) ? 1 : 0;
+        int nextCharge = Math.max(curCharge, Math.min(MAX_BONUS_CHARGE, curCharge + 2));
         prefs.edit()
                 .putInt(KEY_PATS, pats)
                 .putInt(KEY_BONUS_EXP, curExp + addExp)
-                .putInt(KEY_BONUS_CHARGE, Math.min(35, curCharge + 2))
+                .putInt(KEY_BONUS_CHARGE, nextCharge)
                 .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis())
                 .apply();
 

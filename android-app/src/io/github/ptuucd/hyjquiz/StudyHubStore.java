@@ -101,6 +101,7 @@ public final class StudyHubStore {
         public String subject;
         public String task;
         public boolean done;
+        public boolean rewarded;
         public long createdMs;
 
         JSONObject toJson() {
@@ -110,6 +111,7 @@ public final class StudyHubStore {
                 o.put("subject", subject != null ? subject : "其他");
                 o.put("task", task != null ? task : "");
                 o.put("done", done);
+                o.put("rewarded", rewarded);
                 o.put("createdMs", createdMs);
             } catch (Throwable ignored) {
             }
@@ -122,6 +124,7 @@ public final class StudyHubStore {
             c.subject = o.optString("subject", "其他");
             c.task = o.optString("task", "");
             c.done = o.optBoolean("done", false);
+            c.rewarded = o.optBoolean("rewarded", c.done);
             c.createdMs = o.optLong("createdMs", 0L);
             return c;
         }

@@ -178,9 +178,7 @@ public final class StudyStatsManager {
 
         int savedTodaySec = map.containsKey(todayKey) ? map.get(todayKey) : 0;
         int liveTodaySec = savedTodaySec + (int) liveDeltaSec;
-        if (!map.containsKey(todayKey)) {
-            map.put(todayKey, liveTodaySec);
-        } else {
+        if (map.containsKey(todayKey) || liveDeltaSec > 0L) {
             map.put(todayKey, liveTodaySec);
         }
 

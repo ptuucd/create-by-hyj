@@ -17,9 +17,14 @@ import android.view.animation.LinearInterpolator;
 
 /**
  * Custom 60fps Canvas animated EE Lightning Pet ("EE 電寶"):
- * - Cute glowing rounded electric battery spirit with floating idle bob & blinking expressive eyes
+ * - Seamless glowing rounded electric battery spirit with floating idle bob & blinking expressive eyes
  * - Live liquid energy fill gauge inside its body reflecting current charge %
- * - Evolution crown & twin electric aura arcs at Lv.3+
+ * - 5 visually distinct evolution forms:
+ *     Lv.1 微電火花  - Core battery spirit
+ *     Lv.2 閃電學徒  - Orbiting spark orb + cap antenna spark
+ *     Lv.3 高壓工程師 - Golden lightning crown + orbiting spark
+ *     Lv.4 超載電能體 - Twin electric lightning wings + golden crown
+ *     Lv.5 電機雷神  - Jeweled Thunder God crown + orbital thunder halo + twin wings + dual orbs
  * - Spring bounce & golden spark burst when tapped!
  */
 public class EEPetView extends View {
@@ -39,16 +44,22 @@ public class EEPetView extends View {
     private final Paint boltPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sparkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint crownPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint wingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint orbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final RectF bodyRect = new RectF();
     private final RectF chargeRect = new RectF();
     private final RectF capRect = new RectF();
+    private final RectF smileRect = new RectF();
     private final Path boltPath = new Path();
     private final Path crownPath = new Path();
+    private final Path wingPath = new Path();
+    private final Path happyEyePath = new Path();
 
     private ValueAnimator idleAnim;
     private float phase = 0f;
-    private float tapBounce = 0f; // Decays 1.0 -> 0.0 after user tap
+    private float tapBounce = 0f;
 
     private int batteryPercent = 65;
     private int level = 1;
@@ -79,6 +90,15 @@ public class EEPetView extends View {
         sparkPaint.setStrokeWidth(dpf(2.5f));
         crownPaint.setStyle(Paint.Style.FILL);
 
+        wingPaint.setStyle(Paint.Style.STROKE);
+        wingPaint.setStrokeCap(Paint.Cap.ROUND);
+        wingPaint.setStrokeJoin(Paint.Join.ROUND);
+        wingPaint.setStrokeWidth(dpf(3.0f));
+
+        haloPaint.setStyle(Paint.Style.STROKE);
+        haloPaint.setStrokeWidth(dpf(2.2f));
+        orbPaint.setStyle(Paint.Style.FILL);
+
         setOnClickListener(v -> {
             tapBounce = 1.0f;
             try {
@@ -96,10 +116,14 @@ public class EEPetView extends View {
     }
 
     public void updateState(EEPetManager.PetState state, boolean dark) {
+        updateState(state, dark, state != null ? state.level : 1);
+    }
+
+    public void updateState(EEPetManager.PetState state, boolean dark, int displayLevel) {
         if (state != null) {
             this.batteryPercent = state.batteryPercent;
-            this.level = state.level;
         }
+        this.level = Math.max(1, Math.min(5, displayLevel));
         this.darkMode = dark;
         updateShaders(getWidth(), getHeight());
         invalidate();
@@ -156,16 +180,25 @@ public class EEPetView extends View {
     private void updateShaders(int w, int h) {
         if (w <= 0 || h <= 0) return;
         float cx = w * 0.5f;
-        float cy = h * 0.52f;
-        float r = Math.min(w, h) * 0.46f;
+        float cy = h * 0.54f;
+        float r = Math.min(w, h) * 0.49f;
 
-        int glowCore = batteryPercent >= 80
-                ? Color.argb(120, 250, 204, 21)
-                : (batteryPercent < 30 ? Color.argb(70, 148, 163, 184) : Color.argb(105, 56, 189, 248));
+        // Same-RGB 3-stop radial falloff eliminates any muddy or hard outer halo ring
+        int rgb;
+        if (level >= 5 || batteryPercent >= 80) {
+            rgb = Color.rgb(250, 204, 21); // Golden thunder glow
+        } else if (batteryPercent < 30) {
+            rgb = Color.rgb(148, 163, 184); // Sleepy slate glow
+        } else {
+            rgb = Color.rgb(56, 189, 248); // Electric cyan glow
+        }
+        int rC = Color.red(rgb), gC = Color.green(rgb), bC = Color.blue(rgb);
+        int coreA = batteryPercent < 30 ? 55 : (level >= 5 ? 115 : 95);
+        int midA = coreA / 3;
         auraPaint.setShader(new RadialGradient(
                 cx, cy, r,
-                new int[]{glowCore, Color.argb(0, 56, 189, 248)},
-                null,
+                new int[]{Color.argb(coreA, rC, gC, bC), Color.argb(midA, rC, gC, bC), Color.argb(0, rC, gC, bC)},
+                new float[]{0f, 0.55f, 1f},
                 Shader.TileMode.CLAMP
         ));
 
@@ -192,12 +225,16 @@ public class EEPetView extends View {
                 Shader.TileMode.CLAMP
         ));
 
-        capPaint.setColor(Color.parseColor(batteryPercent >= 80 ? "#FACC15" : "#60A5FA"));
-        bodyBorderPaint.setColor(batteryPercent >= 80
+        capPaint.setColor(Color.parseColor(batteryPercent >= 80 || level >= 3 ? "#FACC15" : "#60A5FA"));
+        bodyBorderPaint.setColor(level >= 5
+                ? Color.parseColor("#FDE047")
+                : (batteryPercent >= 80
                 ? Color.parseColor("#FACC15")
-                : (darkMode ? Color.parseColor("#60A5FA") : Color.parseColor("#2563EB")));
+                : (darkMode ? Color.parseColor("#60A5FA") : Color.parseColor("#2563EB"))));
         boltPaint.setColor(Color.parseColor("#FEF08A"));
         crownPaint.setColor(Color.parseColor("#FACC15"));
+        wingPaint.setColor(level >= 5 ? Color.parseColor("#FACC15") : Color.parseColor("#38BDF8"));
+        haloPaint.setColor(Color.argb(150, 250, 204, 21));
     }
 
     @Override
@@ -217,12 +254,18 @@ public class EEPetView extends View {
         float bounceScaleY = 1f - (float) Math.sin(tapBounce * Math.PI * 2.5f) * 0.12f * tapBounce;
         float bounceLift = -tapBounce * dpf(10f);
 
-        // 1. Electric aura halo
-        float auraPulse = 1f + 0.06f * (float) Math.sin(phase * 2f) + tapBounce * 0.25f;
-        canvas.drawCircle(cx, cy + bob, unit * 0.42f * auraPulse, auraPaint);
+        // 1. Seamless Electric Aura Halo
+        canvas.drawCircle(cx, cy, unit * 0.49f, auraPaint);
+
+        // Lv.5 Thunder God Outer Energy Ring
+        if (level >= 5) {
+            float ringR = unit * (0.37f + 0.015f * (float) Math.sin(phase * 2f));
+            haloPaint.setAlpha(135 + (int) (45 * Math.sin(phase * 2f)));
+            canvas.drawCircle(cx, cy + bob * 0.5f, ringR, haloPaint);
+        }
 
         // 2. Soft ground shadow
-        float shadowW = unit * 0.28f * (1f - (bob / dpf(30f)));
+        float shadowW = unit * 0.27f * (1f - (bob / dpf(30f)));
         canvas.drawOval(cx - shadowW, cy + unit * 0.34f, cx + shadowW, cy + unit * 0.40f, shadowPaint);
 
         // 3. Pet Body Transform
@@ -230,13 +273,19 @@ public class EEPetView extends View {
         canvas.translate(0f, bob + bounceLift);
         canvas.scale(bounceScaleX, bounceScaleY, cx, cy);
 
-        float bw = unit * 0.46f;
-        float bh = unit * 0.54f;
+        float bw = unit * 0.44f;
+        float bh = unit * 0.52f;
         float left = cx - bw * 0.5f;
         float top = cy - bh * 0.5f;
         float right = cx + bw * 0.5f;
         float bottom = cy + bh * 0.5f;
         float bodyRadius = bw * 0.28f;
+
+        // Lv.4+ Twin Crackling Electric Lightning Wings flanking the body
+        if (level >= 4) {
+            drawLightningWing(canvas, left - dpf(4f), cy, -1f, bw * 0.26f);
+            drawLightningWing(canvas, right + dpf(4f), cy, 1f, bw * 0.26f);
+        }
 
         // Top battery terminal cap
         float capW = bw * 0.36f;
@@ -244,34 +293,51 @@ public class EEPetView extends View {
         capRect.set(cx - capW * 0.5f, top - capH * 0.85f, cx + capW * 0.5f, top + capH * 0.3f);
         canvas.drawRoundRect(capRect, dpf(6f), dpf(6f), capPaint);
 
-        // Evolution Crown for Lv.3+
+        // Lv.2 Antenna Spark above cap (before crown unlocks at Lv.3)
+        if (level == 2) {
+            float tipY = top - capH * 1.15f;
+            float pulse = 0.75f + 0.25f * (float) Math.sin(phase * 3f);
+            sparkPaint.setColor(Color.parseColor("#38BDF8"));
+            sparkPaint.setAlpha(230);
+            canvas.drawLine(cx, tipY, cx, tipY - dpf(9f) * pulse, sparkPaint);
+            canvas.drawLine(cx - dpf(7f) * pulse, tipY - dpf(3f), cx - dpf(13f) * pulse, tipY - dpf(9f) * pulse, sparkPaint);
+            canvas.drawLine(cx + dpf(7f) * pulse, tipY - dpf(3f), cx + dpf(13f) * pulse, tipY - dpf(9f) * pulse, sparkPaint);
+        }
+
+        // Lv.3+ Golden Evolution Crown (Lv.5 adds glowing thunder gem!)
         if (level >= 3) {
             crownPath.reset();
             float crY = top - capH * 0.85f;
-            float crW = bw * 0.34f;
-            float crH = bh * 0.14f;
+            float crW = bw * (level >= 5 ? 0.42f : 0.35f);
+            float crH = bh * (level >= 5 ? 0.17f : 0.14f);
             crownPath.moveTo(cx - crW * 0.5f, crY);
-            crownPath.lineTo(cx - crW * 0.42f, crY - crH * 0.8f);
-            crownPath.lineTo(cx - crW * 0.16f, crY - crH * 0.35f);
+            crownPath.lineTo(cx - crW * 0.44f, crY - crH * 0.82f);
+            crownPath.lineTo(cx - crW * 0.16f, crY - crH * 0.36f);
             crownPath.lineTo(cx, crY - crH);
-            crownPath.lineTo(cx + crW * 0.16f, crY - crH * 0.35f);
-            crownPath.lineTo(cx + crW * 0.42f, crY - crH * 0.8f);
+            crownPath.lineTo(cx + crW * 0.16f, crY - crH * 0.36f);
+            crownPath.lineTo(cx + crW * 0.44f, crY - crH * 0.82f);
             crownPath.lineTo(cx + crW * 0.5f, crY);
             crownPath.close();
             canvas.drawPath(crownPath, crownPaint);
+
+            if (level >= 5) {
+                orbPaint.setColor(Color.parseColor("#38BDF8"));
+                canvas.drawCircle(cx, crY - crH * 0.32f, dpf(3.5f), orbPaint);
+            }
         }
 
         // Main rounded battery body shell
         bodyRect.set(left, top, right, bottom);
         canvas.drawRoundRect(bodyRect, bodyRadius, bodyRadius, bodyPaint);
 
-        // Inner liquid charge meter fill (clipped to body shape)
+        // Inner liquid charge meter fill (clipped cleanly to body shape)
         float pad = dpf(4.5f);
-        float fillFrac = Math.max(0.12f, Math.min(1f, batteryPercent / 100f));
+        float fillFrac = Math.max(0.14f, Math.min(1f, batteryPercent / 100f));
         float innerH = (bottom - top) - pad * 2f;
         float fillTop = (bottom - pad) - innerH * fillFrac;
         chargeRect.set(left + pad, fillTop, right - pad, bottom - pad);
-        canvas.drawRoundRect(chargeRect, bodyRadius * 0.72f, bodyRadius * 0.72f, chargePaint);
+        float chargeCorner = Math.min(bodyRadius * 0.72f, (chargeRect.height()) * 0.45f);
+        canvas.drawRoundRect(chargeRect, chargeCorner, chargeCorner, chargePaint);
 
         // Outer luminous rim border
         canvas.drawRoundRect(bodyRect, bodyRadius, bodyRadius, bodyBorderPaint);
@@ -290,8 +356,8 @@ public class EEPetView extends View {
         boltPath.close();
         canvas.drawPath(boltPath, boltPaint);
 
-        // Cute expressive face (eyes + smile / sleepy eyes / happy wink on tap!)
-        int faceColor = (batteryPercent >= 55) ? Color.parseColor("#0F172A")
+        // Expressive face (eyes sit at 62% from bottom -> high contrast whether over fill or shell)
+        int faceColor = (batteryPercent >= 68) ? Color.parseColor("#0F172A")
                 : (darkMode ? Color.WHITE : Color.parseColor("#0F172A"));
         facePaint.setColor(faceColor);
         float eyeY = top + bh * 0.38f;
@@ -300,17 +366,14 @@ public class EEPetView extends View {
         boolean blinking = (phase > 5.95f);
 
         if (tapBounce > 0.25f) {
-            // Super happy "^ ^" eyes when patted!
             facePaint.setStyle(Paint.Style.STROKE);
             drawHappyEye(canvas, cx - eyeOffsetX, eyeY, eyeR * 1.4f);
             drawHappyEye(canvas, cx + eyeOffsetX, eyeY, eyeR * 1.4f);
         } else if (batteryPercent < 30 || blinking) {
-            // Sleepy or blinking "- -" eyes
             facePaint.setStyle(Paint.Style.STROKE);
             canvas.drawLine(cx - eyeOffsetX - eyeR, eyeY, cx - eyeOffsetX + eyeR, eyeY, facePaint);
             canvas.drawLine(cx + eyeOffsetX - eyeR, eyeY, cx + eyeOffsetX + eyeR, eyeY, facePaint);
         } else {
-            // Bright alert eyes with cute specular glint
             facePaint.setStyle(Paint.Style.FILL);
             canvas.drawCircle(cx - eyeOffsetX, eyeY, eyeR, facePaint);
             canvas.drawCircle(cx + eyeOffsetX, eyeY, eyeR, facePaint);
@@ -330,13 +393,30 @@ public class EEPetView extends View {
         if (batteryPercent < 30 && tapBounce <= 0.2f) {
             canvas.drawLine(cx - eyeR * 0.8f, mouthY + eyeR * 0.5f, cx + eyeR * 0.8f, mouthY + eyeR * 0.5f, facePaint);
         } else {
-            RectF smileRect = new RectF(cx - eyeR * 1.1f, mouthY - eyeR * 0.5f, cx + eyeR * 1.1f, mouthY + eyeR * 1.1f);
+            smileRect.set(cx - eyeR * 1.1f, mouthY - eyeR * 0.5f, cx + eyeR * 1.1f, mouthY + eyeR * 1.1f);
             canvas.drawArc(smileRect, 15f, 150f, false, facePaint);
         }
 
         canvas.restore();
 
-        // 4. Tap electric spark burst particles!
+        // 4. Orbiting Electric Spark Orbs (Lv.2+ gets 1 orb, Lv.5 gets dual opposite orbs!)
+        if (level >= 2) {
+            float orbitRx = unit * 0.35f;
+            float orbitRy = unit * 0.14f;
+            float ox1 = cx + (float) Math.cos(phase) * orbitRx;
+            float oy1 = cy + bob * 0.4f + (float) Math.sin(phase) * orbitRy;
+            orbPaint.setColor(level >= 3 ? Color.parseColor("#FACC15") : Color.parseColor("#38BDF8"));
+            canvas.drawCircle(ox1, oy1, dpf(level >= 4 ? 4.8f : 4.0f), orbPaint);
+
+            if (level >= 5) {
+                float ox2 = cx + (float) Math.cos(phase + Math.PI) * orbitRx;
+                float oy2 = cy + bob * 0.4f + (float) Math.sin(phase + Math.PI) * orbitRy;
+                orbPaint.setColor(Color.parseColor("#38BDF8"));
+                canvas.drawCircle(ox2, oy2, dpf(4.8f), orbPaint);
+            }
+        }
+
+        // 5. Tap electric spark burst particles!
         if (tapBounce > 0.04f) {
             float burst = 1f - tapBounce;
             for (int i = 0; i < SPARK_ANGLES.length; i++) {
@@ -354,11 +434,22 @@ public class EEPetView extends View {
         }
     }
 
+    private void drawLightningWing(Canvas canvas, float anchorX, float anchorY, float dir, float span) {
+        float jitter = (float) Math.sin(phase * 3f) * dpf(2f);
+        wingPath.reset();
+        wingPath.moveTo(anchorX, anchorY - span * 0.45f);
+        wingPath.lineTo(anchorX + dir * span * 0.72f, anchorY - span * 0.85f + jitter);
+        wingPath.lineTo(anchorX + dir * span * 0.42f, anchorY - span * 0.05f);
+        wingPath.lineTo(anchorX + dir * span * 0.95f, anchorY + span * 0.25f - jitter);
+        wingPath.lineTo(anchorX + dir * span * 0.25f, anchorY + span * 0.65f);
+        canvas.drawPath(wingPath, wingPaint);
+    }
+
     private void drawHappyEye(Canvas canvas, float ex, float ey, float r) {
-        Path p = new Path();
-        p.moveTo(ex - r, ey + r * 0.2f);
-        p.quadTo(ex, ey - r * 0.9f, ex + r, ey + r * 0.2f);
-        canvas.drawPath(p, facePaint);
+        happyEyePath.reset();
+        happyEyePath.moveTo(ex - r, ey + r * 0.2f);
+        happyEyePath.quadTo(ex, ey - r * 0.9f, ex + r, ey + r * 0.2f);
+        canvas.drawPath(happyEyePath, facePaint);
     }
 
     private float dpf(float value) {
