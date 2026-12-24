@@ -574,7 +574,7 @@ public final class BroadcastNoticeManager {
                     "📢 系統廣播通知",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            ch.setDescription("接收管理員針對 App 用戶發送的系統公告與廣播訊息通知");
+            ch.setDescription("接收系統重要公告與推播訊息通知");
             ch.enableLights(true);
             ch.setLightColor(Color.parseColor("#3B82F6"));
             ch.enableVibration(true);

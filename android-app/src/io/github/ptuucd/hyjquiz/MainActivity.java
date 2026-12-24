@@ -2680,7 +2680,7 @@ public class MainActivity extends Activity {
                 warnBox.setBackground(wBg);
 
                 TextView warnTv = new TextView(this);
-                warnTv.setText("🔔 偵測到手機通知權限未開啟\n開啟後，管理員發送 App 廣播時會直接推送至手機通知列，不用打開 App 也能即時收到！");
+                warnTv.setText("🔔 偵測到手機通知權限未開啟\n開啟後，系統發布重要公告與推播訊息時會直接送達手機通知列，不用打開 App 也能即時收到！");
                 warnTv.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#92400E"));
                 warnTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 warnTv.setLineSpacing(dp(2), 1f);
@@ -2836,7 +2836,7 @@ public class MainActivity extends Activity {
             root.addView(desc, dLp);
 
             String[][] bullets = {
-                    {"📢", "App 專屬廣播推播", "管理員針對 App 用戶發送公告時，直接以手機訊息通知送達"},
+                    {"📢", "系統公告即時推播", "重要公告與系統通知直接以手機訊息通知送達，不再漏接"},
                     {"⏳", "段考倒數考前提醒", "考前幾天自動推送倒數通知，掌握最後衝刺節奏"},
                     {"⏰", "自訂刷題重複提醒", "時間到自動推播，未按「已完成」依間隔持續提醒"}
             };
