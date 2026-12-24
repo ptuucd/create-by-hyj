@@ -1528,7 +1528,16 @@ function handleAdminCreateNotice_(body) {
   if (targetType === 'specific' && targetUserIds.length === 0) {
     throw new Error('選擇「指定用戶」時至少須勾選一位使用者');
   }
-  const title = String(body.title || '系統公告通知').trim().slice(0, 80);
+  const platform = ['app', 'web', 'both'].includes(String(body.platform || '').toLowerCase())
+    ? String(body.platform).toLowerCase()
+    : 'both';
+  let rawTitle = String(body.title || '系統公告通知').trim();
+  if (platform === 'app' && !/^\[APP\]\s*/i.test(rawTitle)) {
+    rawTitle = '[APP] ' + rawTitle.replace(/^\[WEB\]\s*/i, '').trim();
+  } else if (platform === 'web' && !/^\[WEB\]\s*/i.test(rawTitle)) {
+    rawTitle = '[WEB] ' + rawTitle.replace(/^\[APP\]\s*/i, '').trim();
+  }
+  const title = rawTitle.slice(0, 80);
   const message = String(body.message || '').trim().slice(0, 1000);
   if (!message) throw new Error('通知內容不得為空');
 

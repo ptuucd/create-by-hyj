@@ -183,6 +183,7 @@
     };
     state.session = sess;
     safeWriteJson(KEYS.SESSION, sess);
+    syncCredentialsToAndroidApp();
     notifyListeners();
     updateBadgeUI();
   }
@@ -209,6 +210,7 @@
     state.canAccessOwnerSpace = false;
     state.canManageOwnerSpace = false;
     try { localStorage.removeItem(KEYS.SESSION); } catch (e) {}
+    syncCredentialsToAndroidApp();
 
     if (clearLocalUserData) {
       state.progressMap = {};
@@ -1090,15 +1092,74 @@
     }
   }
 
+  function isAndroidAppClient() {
+    try {
+      return Boolean(global.HYJAppBridge && typeof global.HYJAppBridge.showBroadcastNotification === 'function');
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function syncCredentialsToAndroidApp() {
+    try {
+      if (global.HYJAppBridge && typeof global.HYJAppBridge.setSyncCredentials === 'function') {
+        const token = (state.session && state.session.token) ? String(state.session.token) : '';
+        global.HYJAppBridge.setSyncCredentials(String(state.apiUrl || ''), token);
+      }
+    } catch (e) {}
+  }
+
+  function parseNoticePlatformAndTitle(notice) {
+    const rawTitle = String((notice && notice.title) || '系統通知');
+    let platform = String((notice && notice.platform) || '').toLowerCase();
+    let cleanTitle = rawTitle;
+    if (/^\[APP\]\s*/i.test(rawTitle)) {
+      if (!platform) platform = 'app';
+      cleanTitle = rawTitle.replace(/^\[APP\]\s*/i, '').trim() || '系統通知';
+    } else if (/^\[WEB\]\s*/i.test(rawTitle)) {
+      if (!platform) platform = 'web';
+      cleanTitle = rawTitle.replace(/^\[WEB\]\s*/i, '').trim() || '系統通知';
+    }
+    if (platform !== 'app' && platform !== 'web') platform = 'both';
+    return { platform, cleanTitle };
+  }
+
   function queueAndShowNotices(list) {
     const guestDismissed = new Set(safeReadJson(KEYS.DISMISSED_NOTICES, []));
     const isLogged = Boolean(state.session);
+    const inApp = isAndroidAppClient();
+
     list.forEach(n => {
       if (!n || !n.noticeId) return;
+      const parsed = parseNoticePlatformAndTitle(n);
+
+      // Separate broadcast routing:
+      // - Web browser ignores [APP]-only notices (without dismissing them)
+      // - Android App ignores [WEB]-only notices (without dismissing them)
+      if (!inApp && parsed.platform === 'app') return;
+      if (inApp && parsed.platform === 'web') return;
+
       if (state.shownNoticeIds.has(n.noticeId)) return;
       if (!isLogged && guestDismissed.has(n.noticeId)) return;
       state.shownNoticeIds.add(n.noticeId);
-      state.noticesQueue.push(n);
+
+      if (inApp) {
+        // Inside Android App: deliver as a native phone system notification!
+        try {
+          global.HYJAppBridge.showBroadcastNotification(
+            String(n.noticeId),
+            parsed.cleanTitle,
+            String(n.message || ''),
+            String(n.targetType || 'all'),
+            Number(n.createdAt) || Date.now()
+          );
+        } catch (e) {
+          state.noticesQueue.push(Object.assign({}, n, { title: parsed.cleanTitle, platform: parsed.platform }));
+        }
+        return;
+      }
+
+      state.noticesQueue.push(Object.assign({}, n, { title: parsed.cleanTitle, platform: parsed.platform }));
     });
     showNextNoticeIfAny();
   }
@@ -1109,11 +1170,13 @@
     const modal = document.getElementById('hyj-notice-modal');
     if (!modal || modal.style.display === 'flex') return;
     const item = state.noticesQueue[0];
+    const parsed = parseNoticePlatformAndTitle(item);
     const typeLabel = item.targetType === 'specific' ? '📩 專屬通知'
       : (item.targetType === 'guest' ? '👋 訪客通知'
         : (item.targetType === 'registered' ? '🎓 會員通知' : '📢 全站公告'));
-    document.getElementById('hyj-notice-badge').textContent = typeLabel;
-    document.getElementById('hyj-notice-title').textContent = item.title || '系統通知';
+    const platTag = parsed.platform === 'web' ? ' · 🌐 網頁版' : '';
+    document.getElementById('hyj-notice-badge').textContent = typeLabel + platTag;
+    document.getElementById('hyj-notice-title').textContent = parsed.cleanTitle || '系統通知';
     document.getElementById('hyj-notice-body').textContent = item.message || '';
     modal.style.display = 'flex';
   }
@@ -2163,6 +2226,7 @@
     state.session = loadStoredSession();
     state.progressMap = safeReadJson(KEYS.PROGRESS, {});
     await resolveEndpoints(opts);
+    syncCredentialsToAndroidApp();
 
     if (opts.showFloatingBadge) {
       injectFloatingDock();
