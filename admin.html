@@ -361,14 +361,23 @@
       </div>
     </div>
 
-    <!-- 📣 彈窗訊息通知管理 -->
+    <!-- 📣 彈窗與 App 推播廣播管理 -->
     <div class="panel" id="panel-notices" data-section="notices" data-perm="manageNotices" style="display:none;">
       <h3>
-        <span>📣 全站彈窗訊息通知管理（開啟網頁立即彈出）</span>
+        <span>📣 全站廣播通知管理（支援分別對 App 推播／網頁彈窗廣播）</span>
         <button type="button" class="btn btn-sm btn-secondary" onclick="loadAdminNotices()">重新整理</button>
       </h3>
       <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:16px; margin-bottom:18px;">
-        <div style="font-size:13px; font-weight:700; color:#334155; margin-bottom:8px;">1. 選擇發送對象（細分指定 / 匿名訪客 / 已註冊會員 / 全體）</div>
+        <div style="font-size:13px; font-weight:700; color:#334155; margin-bottom:8px;">1. 選擇廣播發送平台（可分別針對 App 用戶或網頁版發送）</div>
+        <div class="notice-target-pills" id="notice-platform-pills" style="margin-bottom:10px;">
+          <label class="notice-target-pill selected"><input type="radio" name="notice-platform" value="both" checked onchange="onNoticePlatformChange()" /> 📱🌐 全平台（App 推播＋網頁彈窗）</label>
+          <label class="notice-target-pill"><input type="radio" name="notice-platform" value="app" onchange="onNoticePlatformChange()" /> 📱 僅 App 版用戶（手機訊息通知）</label>
+          <label class="notice-target-pill"><input type="radio" name="notice-platform" value="web" onchange="onNoticePlatformChange()" /> 🌐 僅網頁版用戶（網頁彈窗）</label>
+        </div>
+        <div id="notice-platform-hint" style="font-size:12px; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; border-radius:8px; padding:8px 10px; margin-bottom:12px;">
+          📱 App 版用戶將以<strong>手機狀態列訊息通知</strong>形式收到此廣播（含背景自動檢查）；網頁版用戶則在開啟網站時顯示彈窗。
+        </div>
+        <div style="font-size:13px; font-weight:700; color:#334155; margin-bottom:8px;">2. 選擇發送對象（細分指定 / 匿名訪客 / 已註冊會員 / 全體）</div>
         <div class="notice-target-pills" id="notice-target-pills">
           <label class="notice-target-pill selected"><input type="radio" name="notice-target-type" value="specific" checked onchange="onNoticeTargetTypeChange()" /> 🎯 指定用戶（可複選）</label>
           <label class="notice-target-pill"><input type="radio" name="notice-target-type" value="guest" onchange="onNoticeTargetTypeChange()" /> 👤 僅未登入匿名訪客</label>
@@ -383,14 +392,14 @@
           </div>
         </div>
         <div class="form-group">
-          <label>2. 彈窗標題</label>
-          <input type="text" id="notice-title-input" value="系統公告通知" placeholder="例如：重要維護通知 / 暱稱規範提醒" />
+          <label>3. 廣播標題</label>
+          <input type="text" id="notice-title-input" value="系統公告通知" placeholder="例如：重要維護通知 / 新版本上架提醒" />
         </div>
         <div class="form-group">
-          <label>3. 彈窗內容（用戶按確認前會在每次打開任一站點時提醒）</label>
-          <textarea id="notice-msg-input" rows="3" placeholder="輸入要跳出的彈窗通知訊息內容..."></textarea>
+          <label>4. 廣播內容（網頁版會彈窗提示；App 版會以手機訊息通知送出）</label>
+          <textarea id="notice-msg-input" rows="3" placeholder="輸入要廣播的通知訊息內容..."></textarea>
         </div>
-        <button type="button" id="send-notice-btn" class="btn" onclick="submitAdminNotice()">📣 立即發布彈窗通知</button>
+        <button type="button" id="send-notice-btn" class="btn" onclick="submitAdminNotice()">📣 立即發送廣播通知</button>
       </div>
       <h4 style="margin:0 0 10px; font-size:15px;">歷史發送紀錄與已讀狀態</h4>
       <div id="admin-notices-list"><p style="color:#64748b; font-size:13px;">載入中...</p></div>
@@ -3026,7 +3035,36 @@
       }
     }
 
-    // === 📣 彈窗訊息通知管理 ===
+    // === 📣 彈窗與 App 推播廣播管理 ===
+    function onNoticePlatformChange() {
+      const val = (document.querySelector('input[name="notice-platform"]:checked') || {}).value || 'both';
+      document.querySelectorAll('#notice-platform-pills .notice-target-pill').forEach(lbl => {
+        const inp = lbl.querySelector('input');
+        lbl.classList.toggle('selected', Boolean(inp && inp.checked));
+      });
+      const hint = document.getElementById('notice-platform-hint');
+      if (hint) {
+        if (val === 'app') {
+          hint.innerHTML = '📱 <strong>僅限 Android App 用戶</strong>：送出後將以<strong>手機狀態列訊息通知</strong>形式送達（網頁版不會跳出彈窗；若用戶未開通知權限，App 會引導前往開啟）。';
+        } else if (val === 'web') {
+          hint.innerHTML = '🌐 <strong>僅限網頁版用戶</strong>：用戶開啟網頁時會跳出站內公告彈窗（Android App 用戶不會收到手機推播）。';
+        } else {
+          hint.innerHTML = '📱🌐 <strong>全平台發送</strong>：App 版用戶將收到<strong>手機訊息通知</strong>，網頁版用戶則在開啟網站時顯示彈窗。';
+        }
+      }
+    }
+
+    function parseAdminNoticePlatform(rawTitle) {
+      const s = String(rawTitle || '系統通知');
+      if (/^\[APP\]\s*/i.test(s)) {
+        return { platform: 'app', cleanTitle: s.replace(/^\[APP\]\s*/i, '').trim() || '系統通知' };
+      }
+      if (/^\[WEB\]\s*/i.test(s)) {
+        return { platform: 'web', cleanTitle: s.replace(/^\[WEB\]\s*/i, '').trim() || '系統通知' };
+      }
+      return { platform: 'both', cleanTitle: s };
+    }
+
     function onNoticeTargetTypeChange() {
       const val = (document.querySelector('input[name="notice-target-type"]:checked') || {}).value || 'specific';
       document.querySelectorAll('#notice-target-pills .notice-target-pill').forEach(lbl => {
@@ -3070,6 +3108,7 @@
     }
 
     async function submitAdminNotice() {
+      const platform = (document.querySelector('input[name="notice-platform"]:checked') || {}).value || 'both';
       const targetType = (document.querySelector('input[name="notice-target-type"]:checked') || {}).value || 'specific';
       let targetUserIds = [];
       if (targetType === 'specific') {
@@ -3084,20 +3123,29 @@
           return;
         }
       }
-      const title = document.getElementById('notice-title-input').value.trim() || '系統公告通知';
+      const rawTitle = (document.getElementById('notice-title-input').value.trim() || '系統公告通知')
+        .replace(/^\[(APP|WEB)\]\s*/i, '').trim() || '系統公告通知';
+      const encodedTitle = platform === 'app'
+        ? `[APP] ${rawTitle}`
+        : (platform === 'web' ? `[WEB] ${rawTitle}` : rawTitle);
       const message = document.getElementById('notice-msg-input').value.trim();
       if (!message) {
-        alert('請輸入彈窗通知內容');
+        alert('請輸入廣播通知內容');
         return;
       }
       const btn = document.getElementById('send-notice-btn');
       btn.disabled = true;
       try {
-        await userSyncCall('adminCreateNotice', { targetType, targetUserIds, title, message });
+        await userSyncCall('adminCreateNotice', { platform, targetType, targetUserIds, title: encodedTitle, message });
         document.getElementById('notice-msg-input').value = '';
         noticeSelectedUids.clear();
         renderNoticeUserPicker();
-        showToast('已發布彈窗通知！對象打開網頁即會收到提示。');
+        const doneMsg = platform === 'app'
+          ? '已送出 App 廣播！App 用戶將以手機訊息通知收到。'
+          : (platform === 'web'
+            ? '已發布網頁版彈窗廣播！網頁用戶開啟時即會顯示。'
+            : '已發布全平台廣播！App 用戶將收到手機通知，網頁用戶會看到彈窗。');
+        showToast(doneMsg);
         loadAdminNotices();
       } catch (err) {
         alert('發送通知失敗：' + err.message);
@@ -3130,7 +3178,17 @@
           registered: '🎓 僅註冊用戶',
           all: '🌐 全體用戶 (all)'
         };
+        const platformBadgeHtml = (plat) => {
+          if (plat === 'app') {
+            return '<span class="sug-badge" style="background:#dbeafe;color:#1d4ed8;">📱 僅 App 推播</span>';
+          }
+          if (plat === 'web') {
+            return '<span class="sug-badge" style="background:#fef3c7;color:#b45309;">🌐 僅網頁彈窗</span>';
+          }
+          return '<span class="sug-badge" style="background:#f3e8ff;color:#6d28d9;">📱🌐 App＋網頁</span>';
+        };
         box.innerHTML = adminNoticesCache.map(n => {
+          const parsed = parseAdminNoticePlatform(n.title);
           const readIds = Array.isArray(n.readUserIds) ? n.readUserIds : (Array.isArray(n.dismissedBy) ? n.dismissedBy : []);
           const targetIds = Array.isArray(n.targetUserIds) ? n.targetUserIds : [];
           let readSummaryHtml = '';
@@ -3158,13 +3216,14 @@
           <div class="sug-card" style="${n.active ? '' : 'opacity:0.6;'}">
             <div style="flex:1;">
               <div class="sug-meta">
+                ${platformBadgeHtml(parsed.platform)}
                 <span class="sug-badge">${escapeHtml(targetLabel[n.targetType] || n.targetType)}${n.targetType === 'specific' ? ` (${targetIds.length}人)` : ''}</span>
                 <span>${n.active ? '🟢 顯示中' : '⚫ 已停用'}</span>
                 <span>建立者：${escapeHtml(n.createdBy || '')}</span>
                 ${readSummaryHtml}
                 <span>${escapeHtml(formatDateTimeAdmin(n.createdAt))}</span>
               </div>
-              <div style="font-weight:700;margin-bottom:4px;">${escapeHtml(n.title)}</div>
+              <div style="font-weight:700;margin-bottom:4px;">${escapeHtml(parsed.cleanTitle)}</div>
               <div class="sug-text" style="font-size:13px;">${escapeHtml(n.message)}</div>
               ${detailBadgesHtml}
             </div>
