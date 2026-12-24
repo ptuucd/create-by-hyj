@@ -9,6 +9,7 @@ import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -70,6 +71,7 @@ public class MainActivity extends Activity {
     private static final String HOME_URL = "https://ptuucd.github.io/create-by-hyj/";
     private static final String INTERNAL_HOST = "ptuucd.github.io";
     private static final int FILE_CHOOSER_REQUEST_CODE = 1001;
+    private static final int NOTIFICATION_PERM_REQUEST_CODE = 1002;
     private static final long BACK_EXIT_INTERVAL_MS = 2000L;
     private static final long SPLASH_MIN_MS = 1650L;
     private static final long SPLASH_MAX_MS = 2800L;
@@ -77,6 +79,7 @@ public class MainActivity extends Activity {
     private static final String PREFS_SETTINGS = "hyj_app_ui_prefs";
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
     private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
+    private static final String KEY_NOTIF_GUIDE_DISMISSED = "notif_guide_dismissed_v1";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -94,6 +97,12 @@ public class MainActivity extends Activity {
     private ScratchpadOverlayView scratchpadOverlay;
     private volatile boolean innerContainerScrolled = false;
     private boolean firstCheckInTodayPending = false;
+    private boolean notificationGuideShownThisSession = false;
+    private boolean awaitingSettingsReturnForNotif = false;
+
+    // Pending broadcasts opened from status-bar tap or fallback when OS notifications are off
+    private final List<String[]> pendingBroadcastQueue = new ArrayList<>();
+    private boolean broadcastSheetShowing = false;
 
     // App appearance & study preferences
     private boolean darkModeEnabled = false;
@@ -152,11 +161,17 @@ public class MainActivity extends Activity {
             setupBackNavigation();
             applyNetworkCacheMode(true);
 
-            // 4. Restore reminder & countdown alert schedules + update badge.
+            // 4. Restore reminder, countdown, and broadcast notification channels + schedules.
             ReminderManager.ensureNotificationChannel(this);
             ReminderManager.rescheduleAll(this);
             CountdownAlertManager.rescheduleAll(this);
+            BroadcastNoticeManager.ensureNotificationChannel(this);
+            BroadcastNoticeManager.schedulePeriodicPoll(this);
             updateReminderBadge();
+            captureBroadcastTapIntent(getIntent());
+            if (!showSplash) {
+                mainHandler.post(this::flushPendingBroadcastSheet);
+            }
 
             if (savedInstanceState != null) {
                 webView.restoreState(savedInstanceState);
@@ -216,6 +231,10 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        captureBroadcastTapIntent(intent);
+        if (splashDismissed) {
+            flushPendingBroadcastSheet();
+        }
         String targetUrl = extractAllowedStartUrl(intent);
         if (webView != null && intent != null && intent.getDataString() != null) {
             hideErrorOverlay();
@@ -439,6 +458,7 @@ public class MainActivity extends Activity {
 
     private void showFloatingPetQuickMenu() {
         try {
+            syncAdminStateFromWebView();
             final boolean dark = darkModeEnabled;
             Dialog sheet = new Dialog(this,
                     dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
@@ -647,7 +667,13 @@ public class MainActivity extends Activity {
                         ((ViewGroup) target.getParent()).removeView(target);
                     }
                     splashOverlay = null;
-                    WhatsNewDialog.showIfNeeded(MainActivity.this, MainActivity.this::openReminderManager);
+                    WhatsNewDialog.showIfNeeded(MainActivity.this, MainActivity.this::openReminderManager, () ->
+                            mainHandler.postDelayed(() -> {
+                                if (!isFinishing() && !isDestroyed()) {
+                                    flushPendingBroadcastSheet();
+                                    maybePromptNotificationPermission();
+                                }
+                            }, 350L));
                     mainHandler.postDelayed(MainActivity.this::maybeShowDailyCheckInToast, 400L);
                 })
                 .start();
@@ -679,6 +705,7 @@ public class MainActivity extends Activity {
 
     private void showToolsSheet() {
         try {
+            syncAdminStateFromWebView();
             Dialog sheet = new Dialog(this,
                     darkModeEnabled ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
             sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -741,6 +768,16 @@ public class MainActivity extends Activity {
             LinearLayout root = new LinearLayout(this);
             root.setOrientation(LinearLayout.VERTICAL);
             root.setPadding(dp(20), dp(4), dp(20), dp(22));
+
+            // 0. Notification Permission Alert Banner (shown whenever phone notifications are disabled)
+            if (!BroadcastNoticeManager.hasNotificationPermission(this)) {
+                addNotificationPermissionAlertCard(root, dark, v -> {
+                    awaitingSettingsReturnForNotif = true;
+                    sheet.dismiss();
+                    BroadcastNoticeManager.requestNotificationPermissionOrSettings(
+                            this, NOTIFICATION_PERM_REQUEST_CODE);
+                });
+            }
 
             // 1. Hero Study Streak Card (tap for full 28-day heatmap)
             addStudyStreakBanner(root, dark, v -> {
@@ -1458,6 +1495,44 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        @JavascriptInterface
+        public void setAdminAccountState(boolean isAdmin, String adminLabel) {
+            mainHandler.post(() -> {
+                if (!isCurrentWebViewInternal()) return;
+                EEPetManager.setAdminSession(MainActivity.this, isAdmin, adminLabel);
+            });
+        }
+
+        @JavascriptInterface
+        public void setSyncCredentials(String apiUrl, String token) {
+            mainHandler.post(() -> {
+                if (!isCurrentWebViewInternal()) return;
+                BroadcastNoticeManager.saveSyncCredentials(MainActivity.this, apiUrl, token);
+            });
+        }
+
+        @JavascriptInterface
+        public void showBroadcastNotification(String noticeId, String title, String message,
+                                              String targetType, long createdAt) {
+            mainHandler.post(() -> {
+                if (!isCurrentWebViewInternal()) return;
+                boolean posted = BroadcastNoticeManager.showNotificationIfNew(
+                        MainActivity.this, noticeId, title, message, targetType, false);
+                if (!posted) {
+                    enqueueBroadcastDetailSheet(noticeId, title, message, targetType);
+                }
+            });
+        }
+    }
+
+    private void syncAdminStateFromWebView() {
+        try {
+            if (webView != null && isCurrentWebViewInternal()) {
+                webView.evaluateJavascript("if(window.__hyjSyncAdmin)window.__hyjSyncAdmin();", null);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
@@ -1520,6 +1595,41 @@ public class MainActivity extends Activity {
                    .append(".modal-backdrop{backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);}");
             }
 
+            // Live admin session & GAS credential detector (syncs admin role + background broadcast poll credentials)
+            String adminSyncJs =
+                    "window.__hyjSyncAdmin=function(){"
+                    + "try{"
+                    + "var isAdm=false,lbl='',syncToken='',syncUrl='';"
+                    + "if(window.HYJ_SYNC&&window.HYJ_SYNC.getUser){"
+                    + "var u=window.HYJ_SYNC.getUser();"
+                    + "var tk=window.HYJ_SYNC.getToken?window.HYJ_SYNC.getToken():'';"
+                    + "if(tk)syncToken=String(tk);"
+                    + "var r=u&&u.role?String(u.role).toLowerCase():'';"
+                    + "if(u&&tk&&(r==='admin'||r==='owner'||(window.HYJ_SYNC.canManageOwnerSpace&&window.HYJ_SYNC.canManageOwnerSpace()))){"
+                    + "isAdm=true;lbl=u.nickname||u.email||'管理員';}}"
+                    + "var raw=localStorage.getItem('hyj_user_session_v1');"
+                    + "if(raw){var s=JSON.parse(raw);"
+                    + "if(s&&s.token&&(!s.expiresAt||Date.now()<=Number(s.expiresAt))){"
+                    + "if(!syncToken)syncToken=String(s.token);"
+                    + "if(!isAdm&&s.user){var sr=s.user.role?String(s.user.role).toLowerCase():'';"
+                    + "if(sr==='admin'||sr==='owner'){isAdm=true;lbl=s.user.nickname||s.user.email||'管理員';}}}}"
+                    + "var epRaw=localStorage.getItem('hyj_sync_endpoint_v1');"
+                    + "if(epRaw){try{var ep=JSON.parse(epRaw);if(ep&&ep.userSyncApiUrl)syncUrl=String(ep.userSyncApiUrl);}catch(_){}}"
+                    + "if(!isAdm&&sessionStorage.getItem('hyj_admin_logged_out')!=='1'){"
+                    + "if(sessionStorage.getItem('hyj_owner_jwt')||sessionStorage.getItem('gh_unlocked_token')){"
+                    + "isAdm=true;lbl='版主管理員';}}"
+                    + "if(window.HYJAppBridge&&window.HYJAppBridge.setAdminAccountState){"
+                    + "window.HYJAppBridge.setAdminAccountState(!!isAdm,String(lbl||''));}"
+                    + "if(window.HYJAppBridge&&window.HYJAppBridge.setSyncCredentials){"
+                    + "window.HYJAppBridge.setSyncCredentials(String(syncUrl||''),String(syncToken||''));}"
+                    + "}catch(_){}};"
+                    + "window.__hyjSyncAdmin();"
+                    + "if(!window.__hyjAdminHooked){window.__hyjAdminHooked=true;"
+                    + "if(window.HYJ_SYNC&&window.HYJ_SYNC.onChange){window.HYJ_SYNC.onChange(window.__hyjSyncAdmin);}"
+                    + "window.addEventListener('storage',window.__hyjSyncAdmin);"
+                    + "setTimeout(window.__hyjSyncAdmin,700);"
+                    + "setTimeout(window.__hyjSyncAdmin,2000);}";
+
             String quizPetHookJs = onHome ? ""
                     : ("if(!window.__hyjQuizPetBound){window.__hyjQuizPetBound=true;"
                     + "document.addEventListener('click',function(e){"
@@ -1560,6 +1670,7 @@ public class MainActivity extends Activity {
                     + "if(window.HYJRefreshBridge)window.HYJRefreshBridge.setInnerScrolled(s);"
                     + "}catch(_){}"
                     + "},{passive:true,capture:true});}"
+                    + adminSyncJs
                     + quizPetHookJs
                     + "})();";
 
@@ -2404,6 +2515,534 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void captureBroadcastTapIntent(Intent intent) {
+        if (intent == null) return;
+        try {
+            String noticeId = intent.getStringExtra(BroadcastNoticeManager.EXTRA_NOTICE_ID);
+            if (noticeId == null || noticeId.trim().isEmpty()) return;
+            String title = intent.getStringExtra(BroadcastNoticeManager.EXTRA_NOTICE_TITLE);
+            String message = intent.getStringExtra(BroadcastNoticeManager.EXTRA_NOTICE_MESSAGE);
+            String targetType = intent.getStringExtra(BroadcastNoticeManager.EXTRA_NOTICE_TARGET_TYPE);
+            intent.removeExtra(BroadcastNoticeManager.EXTRA_NOTICE_ID);
+            intent.removeExtra(BroadcastNoticeManager.EXTRA_NOTICE_TITLE);
+            intent.removeExtra(BroadcastNoticeManager.EXTRA_NOTICE_MESSAGE);
+            intent.removeExtra(BroadcastNoticeManager.EXTRA_NOTICE_TARGET_TYPE);
+            enqueueBroadcastDetailSheet(noticeId.trim(), title, message, targetType);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void enqueueBroadcastDetailSheet(String noticeId, String title, String message, String targetType) {
+        if (noticeId == null || noticeId.trim().isEmpty()) return;
+        String cleanId = noticeId.trim();
+        for (String[] existing : pendingBroadcastQueue) {
+            if (cleanId.equals(existing[0])) return;
+        }
+        pendingBroadcastQueue.add(new String[]{
+                cleanId,
+                title != null ? title : "系統廣播通知",
+                message != null ? message : "",
+                targetType != null ? targetType : "all"
+        });
+        if (splashDismissed) {
+            flushPendingBroadcastSheet();
+        }
+    }
+
+    private void flushPendingBroadcastSheet() {
+        if (broadcastSheetShowing || pendingBroadcastQueue.isEmpty()) return;
+        if (isFinishing() || isDestroyed()) return;
+        String[] item = pendingBroadcastQueue.remove(0);
+        showBroadcastDetailSheet(item[0], item[1], item[2], item[3]);
+    }
+
+    private void markGuestBroadcastDismissedInWebView(String noticeId) {
+        if (webView == null || noticeId == null || noticeId.isEmpty() || !isCurrentWebViewInternal()) return;
+        try {
+            String quoted = JSONObject.quote(noticeId);
+            String js = "(function(){try{"
+                    + "var k='hyj_dismissed_notices_v1';"
+                    + "var a=JSON.parse(localStorage.getItem(k)||'[]');"
+                    + "if(!Array.isArray(a))a=[];"
+                    + "var id=" + quoted + ";"
+                    + "if(a.indexOf(id)<0){a.push(id);localStorage.setItem(k,JSON.stringify(a.slice(-100)));}"
+                    + "}catch(_){}})();";
+            webView.evaluateJavascript(js, null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void showBroadcastDetailSheet(String noticeId, String titleText, String messageText, String targetType) {
+        if (isFinishing() || isDestroyed()) return;
+        broadcastSheetShowing = true;
+        try {
+            BroadcastNoticeManager.dismissNoticeAsync(this, noticeId);
+            markGuestBroadcastDismissedInWebView(noticeId);
+
+            final boolean dark = darkModeEnabled;
+            final boolean notifEnabled = BroadcastNoticeManager.hasNotificationPermission(this);
+
+            Dialog sheet = new Dialog(this,
+                    dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
+            sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(dp(20), dp(14), dp(20), dp(22));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor(dark ? "#131B2E" : "#FFFFFF"));
+            float r = dp(24);
+            bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+            if (dark) {
+                bg.setStroke(dp(1), Color.argb(40, 226, 232, 240));
+            }
+            root.setBackground(bg);
+
+            View handle = new View(this);
+            GradientDrawable hBg = new GradientDrawable();
+            hBg.setColor(Color.parseColor(dark ? "#475569" : "#CBD5E1"));
+            hBg.setCornerRadius(dp(99));
+            handle.setBackground(hBg);
+            LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
+            hLp.gravity = Gravity.CENTER_HORIZONTAL;
+            hLp.bottomMargin = dp(14);
+            root.addView(handle, hLp);
+
+            String badgeLabel = "specific".equalsIgnoreCase(targetType) ? "📩 專屬 App 廣播"
+                    : ("registered".equalsIgnoreCase(targetType) ? "🎓 會員 App 廣播"
+                    : ("guest".equalsIgnoreCase(targetType) ? "👋 訪客 App 廣播" : "📢 App 系統廣播"));
+            TextView badge = new TextView(this);
+            badge.setText(badgeLabel);
+            badge.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#1D4ED8"));
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            badge.setTypeface(Typeface.DEFAULT_BOLD);
+            badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+            GradientDrawable bBg = new GradientDrawable();
+            bBg.setColor(dark ? Color.argb(46, 59, 130, 246) : Color.parseColor("#DBEAFE"));
+            bBg.setCornerRadius(dp(999));
+            badge.setBackground(bBg);
+            root.addView(badge, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView title = new TextView(this);
+            title.setText(titleText != null && !titleText.trim().isEmpty() ? titleText.trim() : "系統廣播通知");
+            title.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tLp.topMargin = dp(10);
+            tLp.bottomMargin = dp(12);
+            root.addView(title, tLp);
+
+            ScrollView msgScroll = new ScrollView(this);
+            LinearLayout msgCard = new LinearLayout(this);
+            msgCard.setOrientation(LinearLayout.VERTICAL);
+            msgCard.setPadding(dp(14), dp(13), dp(14), dp(13));
+            GradientDrawable mcBg = new GradientDrawable();
+            mcBg.setColor(Color.parseColor(dark ? "#1A243C" : "#F8FAFC"));
+            mcBg.setCornerRadius(dp(14));
+            mcBg.setStroke(dp(1), dark ? Color.argb(34, 148, 163, 184) : Color.parseColor("#E2E8F0"));
+            msgCard.setBackground(mcBg);
+
+            TextView bodyTv = new TextView(this);
+            bodyTv.setText(messageText != null && !messageText.trim().isEmpty()
+                    ? messageText.trim()
+                    : "（此則廣播無額外文字內容）");
+            bodyTv.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#334155"));
+            bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            bodyTv.setLineSpacing(dp(4), 1f);
+            bodyTv.setTextIsSelectable(true);
+            msgCard.addView(bodyTv);
+            msgScroll.addView(msgCard);
+
+            int maxMsgH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.34f);
+            LinearLayout.LayoutParams msLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            msLp.bottomMargin = dp(12);
+            root.addView(msgScroll, msLp);
+            msgScroll.post(() -> {
+                if (msgScroll.getHeight() > maxMsgH) {
+                    ViewGroup.LayoutParams lp = msgScroll.getLayoutParams();
+                    lp.height = maxMsgH;
+                    msgScroll.setLayoutParams(lp);
+                }
+            });
+
+            if (!notifEnabled) {
+                LinearLayout warnBox = new LinearLayout(this);
+                warnBox.setOrientation(LinearLayout.VERTICAL);
+                warnBox.setPadding(dp(13), dp(11), dp(13), dp(11));
+                GradientDrawable wBg = new GradientDrawable();
+                wBg.setColor(dark ? Color.argb(38, 245, 158, 11) : Color.parseColor("#FFFBEB"));
+                wBg.setCornerRadius(dp(14));
+                wBg.setStroke(dp(1), dark ? Color.argb(95, 251, 191, 36) : Color.parseColor("#FCD34D"));
+                warnBox.setBackground(wBg);
+
+                TextView warnTv = new TextView(this);
+                warnTv.setText("🔔 偵測到手機通知權限未開啟\n開啟後，管理員發送 App 廣播時會直接推送至手機通知列，不用打開 App 也能即時收到！");
+                warnTv.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#92400E"));
+                warnTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                warnTv.setLineSpacing(dp(2), 1f);
+                warnBox.addView(warnTv);
+
+                Button enableBtn = new Button(this);
+                enableBtn.setText("🔔 立即開啟手機通知權限");
+                enableBtn.setAllCaps(false);
+                enableBtn.setTextColor(Color.WHITE);
+                enableBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                enableBtn.setTypeface(Typeface.DEFAULT_BOLD);
+                enableBtn.setPadding(dp(14), dp(9), dp(14), dp(9));
+                enableBtn.setMinHeight(0);
+                enableBtn.setMinimumHeight(0);
+                enableBtn.setStateListAnimator(null);
+                GradientDrawable ebBg = new GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        new int[]{Color.parseColor("#D97706"), Color.parseColor("#F59E0B")}
+                );
+                ebBg.setCornerRadius(dp(999));
+                enableBtn.setBackground(ebBg);
+                enableBtn.setOnClickListener(v -> {
+                    awaitingSettingsReturnForNotif = true;
+                    sheet.dismiss();
+                    BroadcastNoticeManager.requestNotificationPermissionOrSettings(
+                            MainActivity.this, NOTIFICATION_PERM_REQUEST_CODE);
+                });
+                LinearLayout.LayoutParams ebLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ebLp.topMargin = dp(9);
+                warnBox.addView(enableBtn, ebLp);
+
+                LinearLayout.LayoutParams wbLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                wbLp.bottomMargin = dp(12);
+                root.addView(warnBox, wbLp);
+            }
+
+            Button okBtn = new Button(this);
+            okBtn.setText("✓ 我知道了");
+            okBtn.setAllCaps(false);
+            okBtn.setTextColor(Color.WHITE);
+            okBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            okBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            okBtn.setPadding(dp(18), dp(12), dp(18), dp(12));
+            okBtn.setMinHeight(0);
+            okBtn.setMinimumHeight(0);
+            okBtn.setStateListAnimator(null);
+            GradientDrawable okBg = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")}
+            );
+            okBg.setCornerRadius(dp(999));
+            okBtn.setBackground(okBg);
+            okBtn.setOnClickListener(v -> sheet.dismiss());
+            root.addView(okBtn, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            sheet.setOnDismissListener(d -> {
+                broadcastSheetShowing = false;
+                if (!pendingBroadcastQueue.isEmpty()) {
+                    mainHandler.postDelayed(this::flushPendingBroadcastSheet, 220L);
+                }
+            });
+
+            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, false));
+            Window w = sheet.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                w.setGravity(Gravity.BOTTOM);
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            sheet.show();
+        } catch (Throwable ignored) {
+            broadcastSheetShowing = false;
+        }
+    }
+
+    private void maybePromptNotificationPermission() {
+        if (isFinishing() || isDestroyed()) return;
+        if (notificationGuideShownThisSession || broadcastSheetShowing) return;
+        if (BroadcastNoticeManager.hasNotificationPermission(this)) return;
+        try {
+            boolean dismissed = getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_NOTIF_GUIDE_DISMISSED, false);
+            if (dismissed) return;
+            notificationGuideShownThisSession = true;
+            showNotificationPermissionSheet();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void showNotificationPermissionSheet() {
+        try {
+            final boolean dark = darkModeEnabled;
+            Dialog sheet = new Dialog(this,
+                    dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
+            sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(dp(20), dp(14), dp(20), dp(22));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor(dark ? "#131B2E" : "#FFFFFF"));
+            float r = dp(24);
+            bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+            if (dark) {
+                bg.setStroke(dp(1), Color.argb(40, 226, 232, 240));
+            }
+            root.setBackground(bg);
+
+            View handle = new View(this);
+            GradientDrawable hBg = new GradientDrawable();
+            hBg.setColor(Color.parseColor(dark ? "#475569" : "#CBD5E1"));
+            hBg.setCornerRadius(dp(99));
+            handle.setBackground(hBg);
+            LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
+            hLp.gravity = Gravity.CENTER_HORIZONTAL;
+            hLp.bottomMargin = dp(14);
+            root.addView(handle, hLp);
+
+            TextView badge = new TextView(this);
+            badge.setText("🔔 通知權限設定");
+            badge.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#B45309"));
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            badge.setTypeface(Typeface.DEFAULT_BOLD);
+            badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+            GradientDrawable bBg = new GradientDrawable();
+            bBg.setColor(dark ? Color.argb(44, 245, 158, 11) : Color.parseColor("#FEF3C7"));
+            bBg.setCornerRadius(dp(999));
+            badge.setBackground(bBg);
+            root.addView(badge, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView title = new TextView(this);
+            title.setText("開啟手機訊息通知，別漏接重要廣播！");
+            title.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tLp.topMargin = dp(10);
+            tLp.bottomMargin = dp(6);
+            root.addView(title, tLp);
+
+            TextView desc = new TextView(this);
+            desc.setText("允許 HYJ 刷題傳送手機通知後，即可享有以下即時提醒服務：");
+            desc.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
+            desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dLp.bottomMargin = dp(12);
+            root.addView(desc, dLp);
+
+            String[][] bullets = {
+                    {"📢", "App 專屬廣播推播", "管理員針對 App 用戶發送公告時，直接以手機訊息通知送達"},
+                    {"⏳", "段考倒數考前提醒", "考前幾天自動推送倒數通知，掌握最後衝刺節奏"},
+                    {"⏰", "自訂刷題重複提醒", "時間到自動推播，未按「已完成」依間隔持續提醒"}
+            };
+            LinearLayout infoCard = new LinearLayout(this);
+            infoCard.setOrientation(LinearLayout.VERTICAL);
+            infoCard.setPadding(dp(14), dp(12), dp(14), dp(10));
+            GradientDrawable icBg = new GradientDrawable();
+            icBg.setColor(Color.parseColor(dark ? "#1A243C" : "#F8FAFC"));
+            icBg.setCornerRadius(dp(15));
+            icBg.setStroke(dp(1), dark ? Color.argb(32, 148, 163, 184) : Color.parseColor("#E2E8F0"));
+            infoCard.setBackground(icBg);
+
+            for (int i = 0; i < bullets.length; i++) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.TOP);
+
+                TextView emo = new TextView(this);
+                emo.setText(bullets[i][0]);
+                emo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+                LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT);
+                eLp.rightMargin = dp(8);
+                row.addView(emo, eLp);
+
+                LinearLayout col = new LinearLayout(this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                TextView bt = new TextView(this);
+                bt.setText(bullets[i][1]);
+                bt.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
+                bt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                bt.setTypeface(Typeface.DEFAULT_BOLD);
+                col.addView(bt);
+
+                TextView bs = new TextView(this);
+                bs.setText(bullets[i][2]);
+                bs.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
+                bs.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                col.addView(bs);
+
+                row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i < bullets.length - 1) rLp.bottomMargin = dp(10);
+                infoCard.addView(row, rLp);
+            }
+            LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            icLp.bottomMargin = dp(16);
+            root.addView(infoCard, icLp);
+
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+            Button laterBtn = new Button(this);
+            laterBtn.setText("稍後再說");
+            laterBtn.setAllCaps(false);
+            laterBtn.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#475569"));
+            laterBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            laterBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            laterBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+            laterBtn.setMinHeight(0);
+            laterBtn.setMinimumHeight(0);
+            laterBtn.setStateListAnimator(null);
+            GradientDrawable lBg = new GradientDrawable();
+            lBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F1F5F9"));
+            lBg.setCornerRadius(dp(999));
+            laterBtn.setBackground(lBg);
+            laterBtn.setOnClickListener(v -> {
+                try {
+                    getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(KEY_NOTIF_GUIDE_DISMISSED, true)
+                            .apply();
+                } catch (Throwable ignored) {
+                }
+                sheet.dismiss();
+            });
+            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lLp.rightMargin = dp(10);
+            btnRow.addView(laterBtn, lLp);
+
+            Button allowBtn = new Button(this);
+            allowBtn.setText("🔔 立即開啟通知權限");
+            allowBtn.setAllCaps(false);
+            allowBtn.setTextColor(Color.WHITE);
+            allowBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            allowBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            allowBtn.setPadding(dp(18), dp(12), dp(18), dp(12));
+            allowBtn.setMinHeight(0);
+            allowBtn.setMinimumHeight(0);
+            allowBtn.setStateListAnimator(null);
+            GradientDrawable aBg = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")}
+            );
+            aBg.setCornerRadius(dp(999));
+            allowBtn.setBackground(aBg);
+            allowBtn.setOnClickListener(v -> {
+                awaitingSettingsReturnForNotif = true;
+                sheet.dismiss();
+                BroadcastNoticeManager.requestNotificationPermissionOrSettings(
+                        MainActivity.this, NOTIFICATION_PERM_REQUEST_CODE);
+            });
+            btnRow.addView(allowBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            root.addView(btnRow);
+
+            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, false));
+            Window w = sheet.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                w.setGravity(Gravity.BOTTOM);
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            sheet.show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void addNotificationPermissionAlertCard(LinearLayout parent, boolean dark, View.OnClickListener onClick) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(dark ? Color.argb(42, 245, 158, 11) : Color.parseColor("#FFFBEB"));
+        bg.setCornerRadius(dp(15));
+        bg.setStroke(dp(1), dark ? Color.argb(110, 251, 191, 36) : Color.parseColor("#FCD34D"));
+        card.setBackground(bg);
+        card.setOnClickListener(onClick);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        TextView t1 = new TextView(this);
+        t1.setText("🔔 尚未開啟手機通知權限");
+        t1.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#92400E"));
+        t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        t1.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(t1);
+
+        TextView t2 = new TextView(this);
+        t2.setText("開啟後才能即時收到 App 廣播通知、段考倒數與刷題提醒");
+        t2.setTextColor(Color.parseColor(dark ? "#FCD34D" : "#B45309"));
+        t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(2);
+        col.addView(t2, sLp);
+        card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView pill = new TextView(this);
+        pill.setText("去開啟 ›");
+        pill.setTextColor(Color.WHITE);
+        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        pill.setTypeface(Typeface.DEFAULT_BOLD);
+        pill.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable pBg = new GradientDrawable();
+        pBg.setColor(Color.parseColor("#D97706"));
+        pBg.setCornerRadius(dp(999));
+        pill.setBackground(pBg);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pLp.leftMargin = dp(8);
+        card.addView(pill, pLp);
+
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.bottomMargin = dp(10);
+        parent.addView(card, cLp);
+    }
+
+    private long lastNotifGrantedToastMs = 0L;
+
+    private void onNotificationPermissionGranted() {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastNotifGrantedToastMs < 3000L) return;
+        lastNotifGrantedToastMs = now;
+        try {
+            getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_NOTIF_GUIDE_DISMISSED, false)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+        Toast.makeText(this, "✅ 已開啟手機通知權限！未來 App 廣播與提醒皆會直接推送通知", Toast.LENGTH_LONG).show();
+        BroadcastNoticeManager.ensureNotificationChannel(this);
+        BroadcastNoticeManager.pollAsync(this);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == NOTIFICATION_PERM_REQUEST_CODE) {
+            awaitingSettingsReturnForNotif = false;
+            boolean granted = (grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+                    || BroadcastNoticeManager.hasNotificationPermission(this);
+            if (granted) {
+                onNotificationPermissionGranted();
+            } else {
+                Toast.makeText(this, "尚未開啟通知權限，可隨時於「工具 → 開啟通知權限」重新設定", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -2442,6 +3081,15 @@ public class MainActivity extends Activity {
         }
         maybeShowDailyCheckInToast();
         updateReminderBadge();
+        if (awaitingSettingsReturnForNotif) {
+            awaitingSettingsReturnForNotif = false;
+            if (BroadcastNoticeManager.hasNotificationPermission(this)) {
+                onNotificationPermissionGranted();
+            }
+        }
+        if (splashDismissed) {
+            flushPendingBroadcastSheet();
+        }
         if (nativeNavBar != null) {
             nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
         }

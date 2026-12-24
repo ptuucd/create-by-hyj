@@ -34,14 +34,14 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🌠", "#EDE9FE", "EE 寵物大改版：Lv.6～Lv.10＋帥氣自訂樣態",
-                    "新增磁暴機甲、等離子蒼龍、量子超導霸主、天穹電磁帝尊與終極創世雷皇共 10 階形態，並開放自訂 4 種機體、6 種配色、4 種護目鏡／銳眼與專屬背飾特效！"},
-            {"🎮", "#DBEAFE", "寫題目時寵物浮動陪伴＋防刷點機制",
-                    "進入題庫後小寵物會浮動在側邊陪你（可自由拖曳靠邊、長按換裝），答對／答錯即時互動並送經驗；同時加入 30 秒冷卻與每日 5 次上限防止連點刷經驗。"},
-            {"🌙", "#DCFCE7", "全題庫深色模式高對比全面重製",
-                    "徹底修正題目選項、答對／答錯高亮文字、統計卡片、進度條、分類標籤與登入排行榜視窗的深色配色，夜間刷題超清晰不刺眼。"},
-            {"👆", "#FEF3C7", "底部導覽列滑動切換＋全彈窗下滑關閉",
-                    "底部液態玻璃導覽列可直接左右滑動切換分頁並附觸覺震動；所有底部彈窗皆支援順滑往下拉關閉。"}
+            {"📢", "#FEF3C7", "App／網頁分流廣播＆手機訊息推播通知",
+                    "管理員可分別針對 App 用戶或網頁版發送廣播；App 端廣播會直接以手機訊息通知送達（支援狀態列展開、點開檢視與一鍵標記已讀），並自動引導開啟通知權限。"},
+            {"⚡", "#DBEAFE", "EE 寵物每日寫題經驗上限提升至 500 點",
+                    "寫題目累計的寵物經驗每日上限由 120 點大幅提升至 500 點，刷題衝刺升級 Lv.6～Lv.10 更過癮，同時維持防連點刷經驗保護！"},
+            {"🛡️", "#DCFCE7", "管理人員登入後可自訂增減寵物經驗點數",
+                    "使用網站管理員或版主帳號登入後，於「EE 寵物」分頁自動解鎖專屬經驗控制面板，支援一鍵＋50／＋100／＋500／＋1000、直升下一階及自訂加減點數。"},
+            {"🌠", "#EDE9FE", "Lv.6～Lv.10 進階型態＋寫題陪伴＋深色重製",
+                    "完整支援 10 階進化型態與外觀自由搭配、題庫頁浮動陪伴寵物、深色高對比題目配色、滑動導覽列與全彈窗下拉關閉。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -79,30 +79,36 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 16L;
+        return 17L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {
+        showIfNeeded(activity, onOpenReminders, null);
+    }
+
+    public static void showIfNeeded(Activity activity, Runnable onOpenReminders, Runnable onClosed) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         try {
             SharedPreferences prefs = activity.getSharedPreferences(PREFS_META, Context.MODE_PRIVATE);
             long currentCode = getCurrentVersionCode(activity);
             long lastSeenCode = prefs.getLong(KEY_LAST_SEEN_VERSION_CODE, 0L);
             if (lastSeenCode >= currentCode) {
+                if (onClosed != null) onClosed.run();
                 return;
             }
 
             boolean isUpgrade = lastSeenCode > 0L || detectPriorVersionInstall(activity);
             prefs.edit().putLong(KEY_LAST_SEEN_VERSION_CODE, currentCode).apply();
-            showSheet(activity, isUpgrade, onOpenReminders);
+            showSheet(activity, isUpgrade, onOpenReminders, onClosed);
         } catch (Throwable ignored) {
+            if (onClosed != null) onClosed.run();
         }
     }
 
     public static void showManual(Activity activity, Runnable onOpenReminders) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         try {
-            showSheet(activity, true, onOpenReminders);
+            showSheet(activity, true, onOpenReminders, null);
         } catch (Throwable ignored) {
         }
     }
@@ -121,7 +127,8 @@ public final class WhatsNewDialog {
         return false;
     }
 
-    private static void showSheet(Activity activity, boolean isUpgrade, Runnable onOpenReminders) {
+    private static void showSheet(Activity activity, boolean isUpgrade,
+                                  Runnable onOpenReminders, Runnable onClosed) {
         final boolean dark = isDarkModeEnabled(activity);
         final Dialog sheet = new Dialog(activity,
                 dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
@@ -266,6 +273,7 @@ public final class WhatsNewDialog {
         footer.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 16));
         footer.setElevation(dp(activity, 8));
 
+        final boolean[] jumpedToReminders = {false};
         if (onOpenReminders != null) {
             Button remBtn = new Button(activity);
             remBtn.setText("⏰ 設定提醒");
@@ -283,6 +291,7 @@ public final class WhatsNewDialog {
             rBg.setStroke(dp(activity, 1), dark ? Color.argb(80, 96, 165, 250) : Color.parseColor("#BFDBFE"));
             remBtn.setBackground(rBg);
             remBtn.setOnClickListener(v -> {
+                jumpedToReminders[0] = true;
                 sheet.dismiss();
                 onOpenReminders.run();
             });
@@ -313,6 +322,14 @@ public final class WhatsNewDialog {
 
         root.addView(footer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (onClosed != null) {
+            sheet.setOnDismissListener(d -> {
+                if (!jumpedToReminders[0]) {
+                    onClosed.run();
+                }
+            });
+        }
 
         sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, true));
         Window w = sheet.getWindow();

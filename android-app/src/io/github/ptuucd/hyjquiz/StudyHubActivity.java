@@ -581,6 +581,11 @@ public class StudyHubActivity extends Activity {
 
         contentContainer.addView(stageCard);
 
+        // 1.5. Admin-Only Pet EXP Self-Service Panel (shown ONLY when logged into a website admin account!)
+        if (EEPetManager.isAdminSession(this)) {
+            contentContainer.addView(buildAdminPetExpCard());
+        }
+
         // 2. Quiz-Side Floating Companion Switch Card
         LinearLayout companionCard = createCard(false);
         LinearLayout compRow = new LinearLayout(this);
@@ -1052,6 +1057,174 @@ public class StudyHubActivity extends Activity {
         });
         root.addView(btnRow);
         finishBottomSheet(sheet, root);
+    }
+
+    /**
+     * Admin-only self-service Pet EXP panel (rendered ONLY when website admin login is verified).
+     */
+    private LinearLayout buildAdminPetExpCard() {
+        LinearLayout card = createCard(false);
+        GradientDrawable cBg = new GradientDrawable();
+        cBg.setColor(Color.parseColor(darkMode ? "#12262A" : "#F0FDFA"));
+        cBg.setCornerRadius(dp(18));
+        cBg.setStroke(dp(1), Color.parseColor(darkMode ? "#14B8A6" : "#5EEAD4"));
+        card.setBackground(cBg);
+
+        // Header row with admin badge
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setText("🛡️ 管理員專屬・寵物經驗控制");
+        title.setTextColor(Color.parseColor(darkMode ? "#99F6E4" : "#0F766E"));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView badge = new TextView(this);
+        badge.setText(EEPetManager.getAdminLabel(this));
+        badge.setTextColor(Color.parseColor(darkMode ? "#5EEAD4" : "#0F766E"));
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        GradientDrawable bBg = new GradientDrawable();
+        bBg.setColor(darkMode ? Color.argb(46, 20, 184, 166) : Color.parseColor("#CCFBF1"));
+        bBg.setCornerRadius(dp(999));
+        badge.setBackground(bBg);
+        head.addView(badge);
+        card.addView(head, createMarginLp(0, 0, 0, dp(10)));
+
+        // Quick boost chips row (+50, +100, +500, +1000, Next Level)
+        HorizontalScrollView quickScroll = new HorizontalScrollView(this);
+        quickScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        int[] quickAmounts = {50, 100, 500, 1000};
+        for (int amt : quickAmounts) {
+            Button qb = createSmallChipButton("＋" + amt + " EXP", false);
+            qb.setOnClickListener(v -> applyAdminExpDelta(amt));
+            LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            qLp.rightMargin = dp(6);
+            quickRow.addView(qb, qLp);
+        }
+
+        Button nextLvBtn = createSmallChipButton("⚡ 直升下一階", true);
+        nextLvBtn.setOnClickListener(v -> {
+            EEPetManager.PetState cur = EEPetManager.getState(this);
+            if (cur.level >= EEPetManager.MAX_LEVEL) {
+                Toast.makeText(this, "🌠 已達終極最高階 Lv.10！", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int needed = Math.max(1, EEPetManager.LEVEL_EXP_THRESHOLDS[cur.level] - cur.totalExp);
+            applyAdminExpDelta(needed);
+        });
+        quickRow.addView(nextLvBtn);
+        quickScroll.addView(quickRow);
+        card.addView(quickScroll, createMarginLp(0, 0, 0, dp(10)));
+
+        // Custom amount input + Add / Deduct buttons
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final EditText amountInput = createStyledInput("自訂點數 (例: 250)", "");
+        amountInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        inLp.rightMargin = dp(8);
+        inputRow.addView(amountInput, inLp);
+
+        Button addBtn = new Button(this);
+        addBtn.setText("＋ 增加");
+        addBtn.setAllCaps(false);
+        addBtn.setTextColor(Color.WHITE);
+        addBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        addBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        addBtn.setPadding(dp(13), dp(9), dp(13), dp(9));
+        addBtn.setMinHeight(0);
+        addBtn.setMinimumHeight(0);
+        addBtn.setStateListAnimator(null);
+        GradientDrawable aBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#0D9488"), Color.parseColor("#0F766E")}
+        );
+        aBg.setCornerRadius(dp(999));
+        addBtn.setBackground(aBg);
+        addBtn.setOnClickListener(v -> {
+            String raw = amountInput.getText().toString().trim();
+            if (raw.isEmpty()) {
+                Toast.makeText(this, "請輸入要增加的經驗點數", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                int val = Integer.parseInt(raw);
+                if (val <= 0) {
+                    Toast.makeText(this, "請輸入大於 0 的數字", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                amountInput.setText("");
+                applyAdminExpDelta(val);
+            } catch (Throwable ignored) {
+                Toast.makeText(this, "數字格式不正確", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aLp.rightMargin = dp(6);
+        inputRow.addView(addBtn, aLp);
+
+        Button subBtn = createSmallChipButton("－ 扣除", false);
+        subBtn.setOnClickListener(v -> {
+            String raw = amountInput.getText().toString().trim();
+            if (raw.isEmpty()) {
+                Toast.makeText(this, "請輸入要扣除的經驗點數", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                int val = Integer.parseInt(raw);
+                if (val <= 0) {
+                    Toast.makeText(this, "請輸入大於 0 的數字", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                amountInput.setText("");
+                applyAdminExpDelta(-val);
+            } catch (Throwable ignored) {
+                Toast.makeText(this, "數字格式不正確", Toast.LENGTH_SHORT).show();
+            }
+        });
+        inputRow.addView(subBtn);
+        card.addView(inputRow);
+
+        return card;
+    }
+
+    private void applyAdminExpDelta(int delta) {
+        if (!EEPetManager.isAdminSession(this)) {
+            Toast.makeText(this, "僅管理員帳號可使用此功能", Toast.LENGTH_SHORT).show();
+            renderActiveTab();
+            return;
+        }
+        int prevLevel = EEPetManager.getState(this).level;
+        int newTotal = EEPetManager.adminAdjustExp(this, delta);
+        if (newTotal < 0) return;
+
+        EEPetManager.PetState after = EEPetManager.getState(this);
+        boolean leveledUp = after.level > prevLevel;
+        if (delta > 0) {
+            lastPetQuote = leveledUp
+                    ? ("🎉 管理員注能成功！進化為 Lv." + after.level + " " + after.stageTitle + " ⚡")
+                    : ("⚡ 管理員注能 ＋" + delta + " EXP！目前總計 " + after.totalExp + " EXP");
+            if (petViewRef != null) petViewRef.triggerCelebration();
+        } else {
+            lastPetQuote = "🛡️ 管理員已調整經驗值（目前總計 " + after.totalExp + " EXP）";
+            if (petViewRef != null) petViewRef.triggerReaction(EEPetView.REACTION_WRONG);
+        }
+        refreshPetLiveViews(true);
+        Toast.makeText(this, leveledUp
+                ? ("🎉 進化解鎖！Lv." + after.level + " " + after.stageTitle + " ⚡")
+                : ("🛡️ 經驗值已更新為 " + after.totalExp + " EXP"), Toast.LENGTH_SHORT).show();
     }
 
     // ==================== TAB 1: 多組段考／檢定倒數牌 ====================

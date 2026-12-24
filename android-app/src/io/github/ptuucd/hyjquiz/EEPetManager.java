@@ -47,6 +47,10 @@ public final class EEPetManager {
     private static final String KEY_COMPANION_SNAP_RIGHT = "pet_companion_snap_right";
     private static final String KEY_COMPANION_Y_RATIO = "pet_companion_y_ratio";
 
+    // Verified website admin account session state (synced live from ptuucd.github.io WebView)
+    private static final String KEY_ADMIN_ACTIVE = "pet_admin_session_active";
+    private static final String KEY_ADMIN_LABEL = "pet_admin_session_label";
+
     public static final int MAX_LEVEL = 10;
     public static final int MAX_BONUS_CHARGE = 45;
     public static final long PAT_REWARD_COOLDOWN_MS = 30_000L;
@@ -55,7 +59,7 @@ public final class EEPetManager {
     public static final int PAT_CHARGE_REWARD = 4;
 
     public static final long QUIZ_ANSWER_COOLDOWN_MS = 4_000L;
-    public static final int MAX_DAILY_QUIZ_EXP = 120;
+    public static final int MAX_DAILY_QUIZ_EXP = 500;
 
     public static final int[] LEVEL_EXP_THRESHOLDS = {
             0,      // Lv.1
@@ -483,8 +487,76 @@ public final class EEPetManager {
     }
 
     /**
+     * Syncs verified website admin login status from https://ptuucd.github.io/* WebView.
+     */
+    public static synchronized void setAdminSession(Context ctx, boolean active, String label) {
+        if (ctx == null) return;
+        String cleanLabel = (active && label != null) ? label.trim() : "";
+        if (cleanLabel.length() > 24) cleanLabel = cleanLabel.substring(0, 24);
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_ADMIN_ACTIVE, active)
+                .putString(KEY_ADMIN_LABEL, cleanLabel)
+                .apply();
+    }
+
+    public static synchronized boolean isAdminSession(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_ADMIN_ACTIVE, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static synchronized String getAdminLabel(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            String lbl = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_ADMIN_LABEL, "");
+            return (lbl == null || lbl.trim().isEmpty()) ? "管理員" : lbl.trim();
+        } catch (Throwable ignored) {
+            return "管理員";
+        }
+    }
+
+    /**
+     * Pure-JVM testable bonus EXP clamping for admin self-service EXP adjustment.
+     * Guarantees total EXP always stays within [0, 999999].
+     */
+    static int clampAdminBonusExp(int currentBonus, int studyBaseExp, int deltaExp) {
+        int clampedDelta = clamp(deltaExp, -100_000, 100_000);
+        long candidateTotal = (long) Math.max(0, studyBaseExp) + (long) currentBonus + (long) clampedDelta;
+        long clampedTotal = Math.max(0L, Math.min(999_999L, candidateTotal));
+        return (int) (clampedTotal - Math.max(0, studyBaseExp));
+    }
+
+    /**
+     * Allows a logged-in website administrator to add or deduct pet EXP directly.
+     * Returns new total EXP, or -1 if the current session is not an admin.
+     */
+    public static synchronized int adminAdjustExp(Context ctx, int deltaExp) {
+        if (ctx == null || !isAdminSession(ctx)) return -1;
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        StudyStatsManager.StatsSnapshot study = StudyStatsManager.getSnapshot(ctx);
+        int studyBaseExp = Math.max(0, study.totalMinutes * 3 + study.totalCheckInDays * 15);
+        int curBonus = prefs.getInt(KEY_BONUS_EXP, 0);
+        int nextBonus = clampAdminBonusExp(curBonus, studyBaseExp, deltaExp);
+
+        SharedPreferences.Editor ed = prefs.edit()
+                .putInt(KEY_BONUS_EXP, nextBonus)
+                .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis());
+        if (deltaExp > 0) {
+            ed.putInt(KEY_BONUS_CHARGE, MAX_BONUS_CHARGE);
+        }
+        ed.apply();
+        return Math.max(0, studyBaseExp + nextBonus);
+    }
+
+    /**
      * Awards real quiz-answering EXP when the user answers a question on a quiz page
-     * (4-second anti-spam cooldown + 120 EXP/day cap).
+     * (4-second anti-spam cooldown + 500 EXP/day cap).
      */
     public static synchronized QuizRewardResult rewardQuizAnswer(Context ctx, boolean correct) {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

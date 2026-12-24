@@ -15,6 +15,45 @@ public class ReminderReceiver extends BroadcastReceiver {
         if (context == null || intent == null) return;
         String action = intent.getAction();
 
+        if (BroadcastNoticeManager.ACTION_POLL_BROADCASTS.equals(action)) {
+            final Context appCtx = context.getApplicationContext();
+            BroadcastNoticeManager.schedulePeriodicPoll(appCtx);
+            final PendingResult pr = goAsync();
+            Thread t = new Thread(() -> {
+                try {
+                    BroadcastNoticeManager.pollNowSync(appCtx);
+                } finally {
+                    pr.finish();
+                }
+            }, "hyj-broadcast-alarm-poll");
+            t.setDaemon(true);
+            t.start();
+            return;
+        }
+
+        if (BroadcastNoticeManager.ACTION_DISMISS_BROADCAST.equals(action)) {
+            final Context appCtx = context.getApplicationContext();
+            final String noticeId = intent.getStringExtra(BroadcastNoticeManager.EXTRA_NOTICE_ID);
+            final boolean fromActionBtn = intent.getBooleanExtra(BroadcastNoticeManager.EXTRA_FROM_ACTION_BTN, false);
+            if (noticeId != null && !noticeId.trim().isEmpty()) {
+                BroadcastNoticeManager.cancelNotification(appCtx, noticeId);
+                if (fromActionBtn) {
+                    Toast.makeText(appCtx, "✓ 已標記廣播訊息為已讀", Toast.LENGTH_SHORT).show();
+                }
+                final PendingResult pr = goAsync();
+                Thread t = new Thread(() -> {
+                    try {
+                        BroadcastNoticeManager.dismissNoticeSync(appCtx, noticeId);
+                    } finally {
+                        pr.finish();
+                    }
+                }, "hyj-broadcast-alarm-dismiss");
+                t.setDaemon(true);
+                t.start();
+            }
+            return;
+        }
+
         if (CountdownAlertManager.ACTION_COUNTDOWN_ALERT.equals(action)) {
             int countdownId = intent.getIntExtra(CountdownAlertManager.EXTRA_COUNTDOWN_ID, -1);
             int daysBefore = intent.getIntExtra(CountdownAlertManager.EXTRA_DAYS_BEFORE, -1);
