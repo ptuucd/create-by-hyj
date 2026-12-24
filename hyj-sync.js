@@ -1141,10 +1141,19 @@
 
       if (state.shownNoticeIds.has(n.noticeId)) return;
       if (!isLogged && guestDismissed.has(n.noticeId)) return;
+      if (inApp && global.HYJAppBridge && typeof global.HYJAppBridge.isBroadcastConfirmed === 'function') {
+        try {
+          if (global.HYJAppBridge.isBroadcastConfirmed(String(n.noticeId))) {
+            state.shownNoticeIds.add(n.noticeId);
+            return;
+          }
+        } catch (e) {}
+      }
       state.shownNoticeIds.add(n.noticeId);
 
       if (inApp) {
-        // Inside Android App: deliver as a native phone system notification!
+        // Inside Android App: ALSO send a phone status-bar notification (deduped natively if already pushed),
+        // AND STILL push into noticesQueue so the user ALWAYS sees the "我收到了 / 我了解了" confirmation modal!
         try {
           global.HYJAppBridge.showBroadcastNotification(
             String(n.noticeId),
@@ -1153,15 +1162,32 @@
             String(n.targetType || 'all'),
             Number(n.createdAt) || Date.now()
           );
-        } catch (e) {
-          state.noticesQueue.push(Object.assign({}, n, { title: parsed.cleanTitle, platform: parsed.platform }));
-        }
-        return;
+        } catch (e) {}
       }
 
       state.noticesQueue.push(Object.assign({}, n, { title: parsed.cleanTitle, platform: parsed.platform }));
     });
     showNextNoticeIfAny();
+  }
+
+  function markNoticeConfirmedFromApp(noticeId) {
+    if (!noticeId) return;
+    const idStr = String(noticeId);
+    state.shownNoticeIds.add(idStr);
+    const arr = safeReadJson(KEYS.DISMISSED_NOTICES, []);
+    if (!arr.includes(idStr)) {
+      arr.push(idStr);
+      safeWriteJson(KEYS.DISMISSED_NOTICES, arr.slice(-100));
+    }
+    const wasCurrent = state.noticesQueue.length > 0 && String(state.noticesQueue[0].noticeId) === idStr;
+    state.noticesQueue = state.noticesQueue.filter(it => !it || String(it.noticeId) !== idStr);
+    if (wasCurrent) {
+      const modal = document.getElementById('hyj-notice-modal');
+      if (modal) modal.style.display = 'none';
+      if (state.noticesQueue.length > 0) {
+        setTimeout(showNextNoticeIfAny, 180);
+      }
+    }
   }
 
   function showNextNoticeIfAny() {
@@ -1174,7 +1200,8 @@
     const typeLabel = item.targetType === 'specific' ? '📩 專屬通知'
       : (item.targetType === 'guest' ? '👋 訪客通知'
         : (item.targetType === 'registered' ? '🎓 會員通知' : '📢 全站公告'));
-    const platTag = parsed.platform === 'web' ? ' · 🌐 網頁版' : '';
+    const platTag = parsed.platform === 'app' ? ' · 📱 App 通知'
+      : (parsed.platform === 'web' ? ' · 🌐 網頁版' : '');
     document.getElementById('hyj-notice-badge').textContent = typeLabel + platTag;
     document.getElementById('hyj-notice-title').textContent = parsed.cleanTitle || '系統通知';
     document.getElementById('hyj-notice-body').textContent = item.message || '';
@@ -1194,6 +1221,11 @@
           safeWriteJson(KEYS.DISMISSED_NOTICES, arr.slice(-100));
         }
       };
+      try {
+        if (global.HYJAppBridge && typeof global.HYJAppBridge.onBroadcastConfirmed === 'function') {
+          global.HYJAppBridge.onBroadcastConfirmed(String(item.noticeId));
+        }
+      } catch (e) {}
       if (state.session && state.apiUrl) {
         callApi({
           action: 'dismissNotice',
@@ -1581,7 +1613,7 @@
         </div>
         <h3 id="hyj-notice-title" style="margin:0 0 10px;font-size:18px;color:#0f172a;">通知標題</h3>
         <div id="hyj-notice-body" style="font-size:14px;color:#334155;line-height:1.7;white-space:pre-line;background:#f8fafc;padding:12px 14px;border-radius:10px;border:1px solid #e2e8f0;margin-bottom:16px;"></div>
-        <button type="button" id="hyj-notice-confirm-btn" class="hyj-btn" style="width:100%;">我知道了</button>
+        <button type="button" id="hyj-notice-confirm-btn" class="hyj-btn" style="width:100%;">✓ 我收到了 / 我了解了</button>
       </div>
     `;
     document.body.appendChild(noticeModal);
@@ -2283,9 +2315,30 @@
     }
   }
 
+  let lastNoticeRefreshAt = 0;
+  function refreshNotices(force = false) {
+    if (!state.apiUrl) return Promise.resolve(null);
+    const now = Date.now();
+    if (!force && now - lastNoticeRefreshAt < 12000) return Promise.resolve(null);
+    lastNoticeRefreshAt = now;
+    return fetchPlatformState(false, false);
+  }
+
+  global.__hyjMarkNoticeConfirmed = markNoticeConfirmedFromApp;
+
+  setInterval(() => {
+    try {
+      if (document.visibilityState === 'visible' && state.apiUrl && state.platformInitDone) {
+        refreshNotices(false);
+      }
+    } catch (e) {}
+  }, 60000);
+
   global.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       flushAllKeepalive();
+    } else if (document.visibilityState === 'visible' && state.apiUrl && state.platformInitDone) {
+      refreshNotices(false);
     }
   });
   global.addEventListener('pagehide', flushAllKeepalive);
@@ -2313,6 +2366,8 @@
     canAccessOwnerSpace: () => Boolean(state.canAccessOwnerSpace),
     canManageOwnerSpace: () => Boolean(state.canManageOwnerSpace),
     fetchPlatformState,
+    refreshNotices,
+    markNoticeConfirmedFromApp,
     pullAllProgress,
     pushQuizProgress,
     recordAnswer,

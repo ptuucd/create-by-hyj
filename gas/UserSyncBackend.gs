@@ -1564,6 +1564,19 @@ function insertNoticeRow_(ss, targetType, targetUserIds, title, message, created
     safeCellStr_(safeBy),
     '[]'
   ]);
+  try {
+    SpreadsheetApp.flush();
+  } catch (_) {}
+  if (!/^\[WEB\]\s*/i.test(String(title || ''))) {
+    try {
+      UrlFetchApp.fetch('https://ntfy.sh/hyj_quiz_push_7f3a9d2e5c1b84e6', {
+        method: 'post',
+        contentType: 'text/plain;charset=utf-8',
+        payload: JSON.stringify({ event: 'broadcast', targetType, noticeId: nid, ts: now }),
+        muteHttpExceptions: true
+      });
+    } catch (_) {}
+  }
   return [
     nid,
     targetType,
