@@ -1,0 +1,2751 @@
+package io.github.ptuucd.hyjquiz;
+
+import android.app.Activity;
+import android.app.DatePickerDialog;
+import android.app.Dialog;
+import android.app.TimePickerDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.util.LruCache;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Unified native Exam Command Center ("考前衝刺中心") & EE Lightning Pet activity:
+ * - Tab 0: EE 閃電電子寵物 (interactive 60fps Canvas pet powered by study time & milestones)
+ * - Tab 1: 多組段考／檢定倒數牌
+ * - Tab 2: 考前複習進度 Checklist (checking off tasks charges EE Pet!)
+ * - Tab 3: 段考考程表 & 每週課表速查卡
+ * - Tab 4: 考前重點文字便利貼 (5 colors, pinnable, instant keyword search, one-tap copy)
+ * - Tab 5: 考前黑板／錯題照片重點夾 (SAF picker with zero storage permissions + pinch-to-zoom viewer)
+ */
+public class StudyHubActivity extends Activity {
+
+    public static final String EXTRA_INITIAL_TAB = "extra_initial_tab";
+    public static final int TAB_PET = 0;
+    public static final int TAB_COUNTDOWN = 1;
+    public static final int TAB_CHECKLIST = 2;
+    public static final int TAB_SCHEDULE = 3;
+    public static final int TAB_NOTES = 4;
+    public static final int TAB_PHOTOS = 5;
+
+    private static final int REQ_PICK_PHOTO = 4001;
+    private static final String PREFS_UI = "hyj_app_ui_prefs";
+    private static final String KEY_DARK_MODE = "dark_mode_enabled";
+
+    private static final String[] TAB_LABELS = {
+            "🐾 EE寵物", "⏳ 倒數牌", "✅ 清單", "🗓️ 考程表", "🗒️ 便利貼", "📷 圖庫"
+    };
+    private static final String[] WEEKDAY_LABELS = {"週一", "週二", "週三", "週四", "週五"};
+    private static final String[] STAGE_NAMES = {
+            "Lv.1 微電火花", "Lv.2 閃電學徒", "Lv.3 高壓工程師", "Lv.4 超載電能體", "Lv.5 電機雷神"
+    };
+
+    private boolean darkMode = false;
+    private int activeTab = TAB_PET;
+
+    // Sub-tab / filter state
+    private int checklistFilter = 0; // 0=all, 1=undone, 2=done
+    private boolean weeklyScheduleMode = false;
+    private int selectedWeekday = 1; // 1=Mon .. 5=Fri
+    private String noteSearchQuery = "";
+    private String selectedPhotoSubject = "全部";
+    private String lastPetQuote = null;
+
+    // Root views
+    private LinearLayout rootLayout;
+    private View topInsetSpacer;
+    private View bottomInsetSpacer;
+    private TextView miniPetBadge;
+    private LinearLayout tabStripContainer;
+    private ScrollView contentScroll;
+    private LinearLayout contentContainer;
+    private Button fabButton;
+    private LinearLayout notesListHolder;
+
+    // Lightweight thumbnail cache (~6MB cap) for photo grid
+    private LruCache<String, Bitmap> thumbCache;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        try {
+            darkMode = loadDarkModePref();
+            activeTab = clamp(getIntent().getIntExtra(EXTRA_INITIAL_TAB, TAB_PET), TAB_PET, TAB_PHOTOS);
+            selectedWeekday = detectTodayWeekday();
+
+            thumbCache = new LruCache<String, Bitmap>(6 * 1024) {
+                @Override
+                protected int sizeOf(String key, Bitmap value) {
+                    return value != null ? Math.max(1, value.getByteCount() / 1024) : 1;
+                }
+            };
+
+            buildUi();
+            configureSystemBars();
+            setupInsets();
+            renderActiveTab();
+        } catch (Throwable t) {
+            Toast.makeText(this, "開啟考前衝刺中心失敗：" + t.getMessage(), Toast.LENGTH_LONG).show();
+            finish();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updateMiniPetBadge();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (thumbCache != null) {
+            thumbCache.evictAll();
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_PHOTO && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getData();
+            if (uri != null) {
+                showImportPhotoSheet(uri);
+            }
+        }
+    }
+
+    private boolean loadDarkModePref() {
+        try {
+            return getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_DARK_MODE, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private int detectTodayWeekday() {
+        int dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK);
+        switch (dow) {
+            case Calendar.TUESDAY: return 2;
+            case Calendar.WEDNESDAY: return 3;
+            case Calendar.THURSDAY: return 4;
+            case Calendar.FRIDAY: return 5;
+            default: return 1;
+        }
+    }
+
+    // ==================== Root Layout & Header ====================
+
+    private void buildUi() {
+        int topColor = Color.parseColor(darkMode ? "#0E1525" : "#0B132B");
+        int bodyColor = Color.parseColor(darkMode ? "#0B0F1A" : "#F1F5F9");
+
+        rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
+        rootLayout.setBackgroundColor(topColor);
+
+        topInsetSpacer = new View(this);
+        topInsetSpacer.setBackgroundColor(topColor);
+        rootLayout.addView(topInsetSpacer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0));
+
+        // Hero Header
+        LinearLayout heroHeader = new LinearLayout(this);
+        heroHeader.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable heroBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                darkMode
+                        ? new int[]{Color.parseColor("#0E1525"), Color.parseColor("#18294A")}
+                        : new int[]{Color.parseColor("#0B132B"), Color.parseColor("#16285A")}
+        );
+        heroHeader.setBackground(heroBg);
+        heroHeader.setPadding(dp(16), dp(10), dp(16), dp(14));
+
+        // Top nav bar row
+        LinearLayout navRow = new LinearLayout(this);
+        navRow.setOrientation(LinearLayout.HORIZONTAL);
+        navRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button backBtn = createFrostedButton("← 返回");
+        backBtn.setOnClickListener(v -> finish());
+        navRow.addView(backBtn);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText("考前衝刺中心");
+        titleTv.setTextColor(Color.WHITE);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tLp.leftMargin = dp(12);
+        navRow.addView(titleTv, tLp);
+
+        miniPetBadge = new TextView(this);
+        miniPetBadge.setTextColor(Color.parseColor("#FEF08A"));
+        miniPetBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        miniPetBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        miniPetBadge.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable mpBg = new GradientDrawable();
+        mpBg.setColor(Color.argb(42, 250, 204, 21));
+        mpBg.setCornerRadius(dp(999));
+        mpBg.setStroke(dp(1), Color.argb(105, 250, 204, 21));
+        miniPetBadge.setBackground(mpBg);
+        miniPetBadge.setOnClickListener(v -> switchTab(TAB_PET));
+        navRow.addView(miniPetBadge);
+
+        heroHeader.addView(navRow);
+
+        // 6-Tab Horizontal Scrollable Strip
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tsLp.topMargin = dp(12);
+
+        tabStripContainer = new LinearLayout(this);
+        tabStripContainer.setOrientation(LinearLayout.HORIZONTAL);
+        tabScroll.addView(tabStripContainer);
+        heroHeader.addView(tabScroll, tsLp);
+
+        rootLayout.addView(heroHeader);
+
+        // Main Body Frame (ScrollView + Contextual FAB)
+        FrameLayout bodyFrame = new FrameLayout(this);
+        bodyFrame.setBackgroundColor(bodyColor);
+
+        contentScroll = new ScrollView(this);
+        contentScroll.setFillViewport(true);
+
+        contentContainer = new LinearLayout(this);
+        contentContainer.setOrientation(LinearLayout.VERTICAL);
+        contentContainer.setPadding(dp(16), dp(16), dp(16), dp(88));
+        contentScroll.addView(contentContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bodyFrame.addView(contentScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Contextual FAB
+        fabButton = new Button(this);
+        fabButton.setAllCaps(false);
+        fabButton.setTextColor(Color.WHITE);
+        fabButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        fabButton.setTypeface(Typeface.DEFAULT_BOLD);
+        fabButton.setPadding(dp(20), dp(12), dp(20), dp(12));
+        fabButton.setMinHeight(0);
+        fabButton.setMinimumHeight(0);
+        fabButton.setStateListAnimator(null);
+        fabButton.setElevation(dp(8));
+        GradientDrawable fabBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")}
+        );
+        fabBg.setCornerRadius(dp(999));
+        fabButton.setBackground(fabBg);
+        fabButton.setOnClickListener(v -> onFabClicked());
+
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        fabLp.rightMargin = dp(18);
+        fabLp.bottomMargin = dp(18);
+        bodyFrame.addView(fabButton, fabLp);
+
+        rootLayout.addView(bodyFrame, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        bottomInsetSpacer = new View(this);
+        bottomInsetSpacer.setBackgroundColor(bodyColor);
+        rootLayout.addView(bottomInsetSpacer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0));
+
+        setContentView(rootLayout);
+        updateMiniPetBadge();
+        rebuildTabStrip();
+    }
+
+    private void updateMiniPetBadge() {
+        if (miniPetBadge == null) return;
+        EEPetManager.PetState pet = EEPetManager.getState(this);
+        miniPetBadge.setText("⚡ Lv." + pet.level + " · " + pet.batteryPercent + "%");
+    }
+
+    private void rebuildTabStrip() {
+        if (tabStripContainer == null) return;
+        tabStripContainer.removeAllViews();
+        for (int i = 0; i < TAB_LABELS.length; i++) {
+            final int tabIdx = i;
+            boolean selected = (i == activeTab);
+            TextView pill = new TextView(this);
+            pill.setText(TAB_LABELS[i]);
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            pill.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            pill.setTextColor(selected ? Color.WHITE : Color.parseColor("#CBD5E1"));
+            pill.setPadding(dp(13), dp(7), dp(13), dp(7));
+
+            GradientDrawable bg = new GradientDrawable();
+            if (selected) {
+                bg.setColors(new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")});
+                bg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+                bg.setStroke(dp(1), Color.argb(120, 147, 197, 253));
+            } else {
+                bg.setColor(Color.argb(30, 255, 255, 255));
+                bg.setStroke(dp(1), Color.argb(42, 255, 255, 255));
+            }
+            bg.setCornerRadius(dp(999));
+            pill.setBackground(bg);
+            pill.setOnClickListener(v -> switchTab(tabIdx));
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < TAB_LABELS.length - 1) lp.rightMargin = dp(8);
+            tabStripContainer.addView(pill, lp);
+        }
+    }
+
+    private void switchTab(int newTab) {
+        if (activeTab == newTab) return;
+        activeTab = newTab;
+        rebuildTabStrip();
+        renderActiveTab();
+        if (contentScroll != null) {
+            contentScroll.scrollTo(0, 0);
+        }
+    }
+
+    private void updateFabForActiveTab() {
+        if (fabButton == null) return;
+        switch (activeTab) {
+            case TAB_PET:
+                fabButton.setVisibility(View.GONE);
+                break;
+            case TAB_COUNTDOWN:
+                fabButton.setText("＋ 新增倒數");
+                fabButton.setVisibility(View.VISIBLE);
+                break;
+            case TAB_CHECKLIST:
+                fabButton.setText("＋ 新增項目");
+                fabButton.setVisibility(View.VISIBLE);
+                break;
+            case TAB_SCHEDULE:
+                fabButton.setText(weeklyScheduleMode ? "＋ 新增課程" : "＋ 新增考程");
+                fabButton.setVisibility(View.VISIBLE);
+                break;
+            case TAB_NOTES:
+                fabButton.setText("＋ 新增便利貼");
+                fabButton.setVisibility(View.VISIBLE);
+                break;
+            case TAB_PHOTOS:
+                fabButton.setText("＋ 匯入照片");
+                fabButton.setVisibility(View.VISIBLE);
+                break;
+        }
+    }
+
+    private void onFabClicked() {
+        switch (activeTab) {
+            case TAB_COUNTDOWN:
+                showCountdownEditor(null);
+                break;
+            case TAB_CHECKLIST:
+                showChecklistEditor(null);
+                break;
+            case TAB_SCHEDULE:
+                if (weeklyScheduleMode) {
+                    showClassSlotEditor(null);
+                } else {
+                    showExamSessionEditor(null);
+                }
+                break;
+            case TAB_NOTES:
+                showNoteEditor(null);
+                break;
+            case TAB_PHOTOS:
+                launchPhotoPicker();
+                break;
+        }
+    }
+
+    private void renderActiveTab() {
+        updateMiniPetBadge();
+        updateFabForActiveTab();
+        contentContainer.removeAllViews();
+        notesListHolder = null;
+
+        switch (activeTab) {
+            case TAB_PET:
+                renderPetTab();
+                break;
+            case TAB_COUNTDOWN:
+                renderCountdownTab();
+                break;
+            case TAB_CHECKLIST:
+                renderChecklistTab();
+                break;
+            case TAB_SCHEDULE:
+                renderScheduleTab();
+                break;
+            case TAB_NOTES:
+                renderNotesTab();
+                break;
+            case TAB_PHOTOS:
+                renderPhotosTab();
+                break;
+        }
+    }
+
+    // ==================== TAB 0: EE 閃電電子寵物 ====================
+
+    private void renderPetTab() {
+        EEPetManager.PetState pet = EEPetManager.getState(this);
+        StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(this);
+
+        // Hero Interactive Pet Stage Card
+        LinearLayout stageCard = createCard(true);
+        stageCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        stageCard.setPadding(dp(16), dp(16), dp(16), dp(18));
+
+        // Top name & level row
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout nameCol = new LinearLayout(this);
+        nameCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView nameTv = new TextView(this);
+        nameTv.setText(pet.name);
+        nameTv.setTextColor(textPrimary());
+        nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+        nameCol.addView(nameTv);
+
+        TextView stageTv = new TextView(this);
+        stageTv.setText("Lv." + pet.level + "  " + pet.stageTitle
+                + (pet.supercharged ? " · ⚡ 超載中" : (pet.sleepy ? " · 💤 電力偏低" : " · 穩定供電")));
+        stageTv.setTextColor(Color.parseColor(darkMode ? "#93C5FD" : "#2563EB"));
+        stageTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        stageTv.setTypeface(Typeface.DEFAULT_BOLD);
+        nameCol.addView(stageTv);
+
+        headRow.addView(nameCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button renameBtn = createSmallChipButton("✏️ 改名", false);
+        renameBtn.setOnClickListener(v -> showRenamePetSheet(pet.name));
+        headRow.addView(renameBtn);
+        stageCard.addView(headRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Speech Bubble
+        TextView bubbleTv = new TextView(this);
+        bubbleTv.setText(lastPetQuote != null ? lastPetQuote : EEPetManager.getAmbientGreeting(pet));
+        bubbleTv.setTextColor(textPrimary());
+        bubbleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        bubbleTv.setGravity(Gravity.CENTER);
+        bubbleTv.setPadding(dp(14), dp(10), dp(14), dp(10));
+        GradientDrawable bBg = new GradientDrawable();
+        bBg.setColor(Color.parseColor(darkMode ? "#1E293B" : "#EFF6FF"));
+        bBg.setCornerRadius(dp(14));
+        bBg.setStroke(dp(1), Color.parseColor(darkMode ? "#334155" : "#BFDBFE"));
+        bubbleTv.setBackground(bBg);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.topMargin = dp(12);
+        stageCard.addView(bubbleTv, bLp);
+
+        // 60fps Animated EEPetView
+        EEPetView petView = new EEPetView(this);
+        petView.updateState(pet, darkMode);
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(215));
+        pvLp.topMargin = dp(6);
+        stageCard.addView(petView, pvLp);
+
+        TextView tapHint = new TextView(this);
+        tapHint.setText("👆 點點電寶跟牠互動，累積刷題時間與打勾複習清單都能充電升級！");
+        tapHint.setTextColor(textSecondary());
+        tapHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        tapHint.setGravity(Gravity.CENTER);
+        stageCard.addView(tapHint);
+
+        contentContainer.addView(stageCard);
+
+        // Status Gauges Card (Battery + EXP)
+        LinearLayout metersCard = createCard(false);
+
+        TextView batteryLabel = new TextView(this);
+        batteryLabel.setText("🔋 電池狀態  " + pet.batteryPercent + "%");
+        batteryLabel.setTextColor(textPrimary());
+        batteryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        batteryLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        metersCard.addView(batteryLabel);
+
+        String batteryColor = pet.batteryPercent >= 80 ? "#F59E0B"
+                : (pet.batteryPercent < 30 ? "#EF4444" : "#2563EB");
+        View batteryBar = createProgressBar(pet.batteryPercent, 100, batteryColor);
+        LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+        bbLp.topMargin = dp(6);
+        bbLp.bottomMargin = dp(14);
+        metersCard.addView(batteryBar, bbLp);
+
+        TextView expLabel = new TextView(this);
+        boolean maxLv = pet.level >= STAGE_NAMES.length;
+        expLabel.setText(maxLv
+                ? ("✨ 已達最高形態！總經驗值 " + pet.totalExp + " EXP")
+                : ("✨ 進化經驗值  " + pet.currentLevelExp + " / " + pet.nextLevelExp + " EXP（總計 " + pet.totalExp + "）"));
+        expLabel.setTextColor(textPrimary());
+        expLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        expLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        metersCard.addView(expLabel);
+
+        View expBar = createProgressBar(maxLv ? 100 : pet.currentLevelExp, maxLv ? 100 : pet.nextLevelExp, "#6366F1");
+        LinearLayout.LayoutParams ebLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+        ebLp.topMargin = dp(6);
+        ebLp.bottomMargin = dp(12);
+        metersCard.addView(expBar, ebLp);
+
+        // Live Pet Tap Binding (updates quote + meters smoothly)
+        petView.setOnPetTapListener(() -> {
+            lastPetQuote = EEPetManager.onPetTapped(this);
+            EEPetManager.PetState updated = EEPetManager.getState(this);
+            petView.updateState(updated, darkMode);
+            bubbleTv.setText(lastPetQuote);
+            stageTv.setText("Lv." + updated.level + "  " + updated.stageTitle
+                    + (updated.supercharged ? " · ⚡ 超載中" : (updated.sleepy ? " · 💤 電力偏低" : " · 穩定供電")));
+            batteryLabel.setText("🔋 電池狀態  " + updated.batteryPercent + "%");
+            boolean isMax = updated.level >= STAGE_NAMES.length;
+            expLabel.setText(isMax
+                    ? ("✨ 已達最高形態！總經驗值 " + updated.totalExp + " EXP")
+                    : ("✨ 進化經驗值  " + updated.currentLevelExp + " / " + updated.nextLevelExp + " EXP（總計 " + updated.totalExp + "）"));
+            updateMiniPetBadge();
+        });
+
+        // Mini stats strip
+        LinearLayout statRow = new LinearLayout(this);
+        statRow.setOrientation(LinearLayout.HORIZONTAL);
+        statRow.addView(createMiniStatBox("🔥 連續打卡", stats.currentStreak + " 天"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        statRow.addView(createSpacer(dp(8), 1));
+        statRow.addView(createMiniStatBox("⏱️ 累計刷題", stats.totalMinutes + " 分鐘"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        statRow.addView(createSpacer(dp(8), 1));
+        statRow.addView(createMiniStatBox("👋 互動次數", pet.totalPats + " 次"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metersCard.addView(statRow);
+
+        contentContainer.addView(metersCard);
+
+        // Evolution Roadmap Card
+        LinearLayout evoCard = createCard(false);
+        TextView evoTitle = new TextView(this);
+        evoTitle.setText("⚡ 進化圖鑑（共 5 階形態）");
+        evoTitle.setTextColor(textPrimary());
+        evoTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        evoTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        etLp.bottomMargin = dp(10);
+        evoCard.addView(evoTitle, etLp);
+
+        int[] reqExps = {0, 60, 180, 420, 850};
+        for (int i = 0; i < STAGE_NAMES.length; i++) {
+            boolean unlocked = pet.level >= (i + 1);
+            boolean current = pet.level == (i + 1);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(9), dp(12), dp(9));
+            GradientDrawable rBg = new GradientDrawable();
+            if (current) {
+                rBg.setColor(darkMode ? Color.argb(55, 59, 130, 246) : Color.parseColor("#DBEAFE"));
+                rBg.setStroke(dp(1), Color.parseColor("#3B82F6"));
+            } else {
+                rBg.setColor(Color.parseColor(darkMode ? "#162035" : "#F8FAFC"));
+                rBg.setStroke(dp(1), borderColor());
+            }
+            rBg.setCornerRadius(dp(12));
+            row.setBackground(rBg);
+
+            TextView badge = new TextView(this);
+            badge.setText(unlocked ? (current ? "⚡ 目前" : "✓ 已解鎖") : "🔒 " + reqExps[i] + " EXP");
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            badge.setTypeface(Typeface.DEFAULT_BOLD);
+            badge.setTextColor(unlocked
+                    ? Color.parseColor(current ? (darkMode ? "#93C5FD" : "#1D4ED8") : (darkMode ? "#6EE7B7" : "#047857"))
+                    : textSecondary());
+
+            TextView stName = new TextView(this);
+            stName.setText(STAGE_NAMES[i] + (i >= 2 ? " 👑" : ""));
+            stName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            stName.setTypeface(current ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            stName.setTextColor(unlocked ? textPrimary() : textSecondary());
+            row.addView(stName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(badge);
+
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < STAGE_NAMES.length - 1) rowLp.bottomMargin = dp(6);
+            evoCard.addView(row, rowLp);
+        }
+        contentContainer.addView(evoCard);
+    }
+
+    private void showRenamePetSheet(String currentName) {
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout root = createSheetRoot();
+        root.addView(createSheetTitle("✏️ 幫你的 EE 寵物取名"));
+
+        EditText input = createStyledInput("輸入名字（最多 14 字）", currentName);
+        root.addView(input, createMarginLp(0, dp(10), 0, dp(14)));
+
+        LinearLayout btnRow = createSheetButtonRow(sheet, "儲存名字", () -> {
+            String n = input.getText().toString().trim();
+            if (n.isEmpty()) {
+                Toast.makeText(this, "請輸入寵物名字", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            EEPetManager.renamePet(this, n);
+            sheet.dismiss();
+            renderActiveTab();
+            Toast.makeText(this, "⚡ 已將寵物改名為「" + n + "」", Toast.LENGTH_SHORT).show();
+        });
+        root.addView(btnRow);
+        finishBottomSheet(sheet, root);
+    }
+
+    // ==================== TAB 1: 多組段考／檢定倒數牌 ====================
+
+    private void renderCountdownTab() {
+        List<StudyHubStore.CountdownItem> list = StudyHubStore.loadCountdowns(this);
+        if (list.isEmpty()) {
+            contentContainer.addView(createEmptyStateCard(
+                    "⏳",
+                    "還沒有設定段考或檢定倒數",
+                    "把第三次段考、丙級／乙級檢定、統測模擬考通通放進來，每天打開一眼看剩幾天！",
+                    "＋ 新增第一個倒數",
+                    v -> showCountdownEditor(null)
+            ));
+            return;
+        }
+
+        Calendar today = Calendar.getInstance();
+        for (StudyHubStore.CountdownItem item : list) {
+            int days = item.daysRemainingFrom(today);
+            String[] theme = StudyHubStore.resolveNoteColorTheme(item.colorKey);
+            String bgHex = darkMode ? theme[5] : theme[2];
+            String strokeHex = darkMode ? theme[6] : theme[3];
+            String accentHex = darkMode ? theme[7] : theme[4];
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(16), dp(14), dp(16), dp(14));
+            GradientDrawable cBg = new GradientDrawable();
+            cBg.setColor(Color.parseColor(bgHex));
+            cBg.setCornerRadius(dp(18));
+            cBg.setStroke(dp(1), Color.parseColor(strokeHex));
+            card.setBackground(cBg);
+
+            LinearLayout topRow = new LinearLayout(this);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            LinearLayout infoCol = new LinearLayout(this);
+            infoCol.setOrientation(LinearLayout.VERTICAL);
+
+            TextView titleTv = new TextView(this);
+            titleTv.setText(item.title);
+            titleTv.setTextColor(textPrimary());
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+            infoCol.addView(titleTv);
+
+            TextView dateTv = new TextView(this);
+            dateTv.setText("📅 目標日期：" + item.formatDate());
+            dateTv.setTextColor(textSecondary());
+            dateTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dLp.topMargin = dp(3);
+            infoCol.addView(dateTv, dLp);
+
+            if (item.motto != null && !item.motto.trim().isEmpty()) {
+                TextView mottoTv = new TextView(this);
+                mottoTv.setText("💬 " + item.motto.trim());
+                mottoTv.setTextColor(Color.parseColor(accentHex));
+                mottoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                mottoTv.setTypeface(Typeface.DEFAULT_BOLD);
+                LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                mLp.topMargin = dp(6);
+                infoCol.addView(mottoTv, mLp);
+            }
+            topRow.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            // Big Days Badge
+            LinearLayout dayBox = new LinearLayout(this);
+            dayBox.setOrientation(LinearLayout.VERTICAL);
+            dayBox.setGravity(Gravity.CENTER);
+            dayBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+            GradientDrawable dbBg = new GradientDrawable();
+            dbBg.setColor(Color.parseColor(darkMode ? "#0F172A" : "#FFFFFF"));
+            dbBg.setCornerRadius(dp(14));
+            dbBg.setStroke(dp(1), Color.parseColor(strokeHex));
+            dayBox.setBackground(dbBg);
+
+            TextView bigNum = new TextView(this);
+            TextView subLbl = new TextView(this);
+            if (days > 0) {
+                bigNum.setText(String.valueOf(days));
+                bigNum.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+                subLbl.setText("天後登場");
+            } else if (days == 0) {
+                bigNum.setText("🔥");
+                bigNum.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+                subLbl.setText("就是今天!");
+            } else {
+                bigNum.setText("+" + Math.abs(days));
+                bigNum.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+                subLbl.setText("天前已考");
+            }
+            bigNum.setTextColor(Color.parseColor(accentHex));
+            bigNum.setTypeface(Typeface.DEFAULT_BOLD);
+            subLbl.setTextColor(textSecondary());
+            subLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            dayBox.addView(bigNum);
+            dayBox.addView(subLbl);
+            LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            boxLp.leftMargin = dp(12);
+            topRow.addView(dayBox, boxLp);
+            card.addView(topRow);
+
+            // Action row
+            LinearLayout actRow = new LinearLayout(this);
+            actRow.setOrientation(LinearLayout.HORIZONTAL);
+            actRow.setGravity(Gravity.END);
+            LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            aLp.topMargin = dp(12);
+
+            Button editBtn = createSmallChipButton("✏️ 編輯", false);
+            editBtn.setOnClickListener(v -> showCountdownEditor(item));
+            actRow.addView(editBtn);
+
+            Button delBtn = createSmallChipButton("🗑️ 刪除", true);
+            delBtn.setOnClickListener(v -> showConfirmDeleteSheet(
+                    "刪除倒數牌",
+                    "確定要刪除「" + item.title + "」嗎？",
+                    () -> {
+                        StudyHubStore.deleteCountdown(this, item.id);
+                        renderActiveTab();
+                    }));
+            LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            delLp.leftMargin = dp(8);
+            actRow.addView(delBtn, delLp);
+
+            card.addView(actRow, aLp);
+            contentContainer.addView(card, createMarginLp(0, 0, 0, dp(12)));
+        }
+    }
+
+    private void showCountdownEditor(StudyHubStore.CountdownItem existing) {
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout root = createSheetRoot();
+        root.addView(createSheetTitle(existing == null ? "⏳ 新增段考／檢定倒數" : "⏳ 編輯倒數牌"));
+
+        Calendar defaultCal = Calendar.getInstance();
+        defaultCal.add(Calendar.DAY_OF_MONTH, 14);
+        final int[] pickedY = {existing != null ? existing.year : defaultCal.get(Calendar.YEAR)};
+        final int[] pickedM = {existing != null ? existing.month : (defaultCal.get(Calendar.MONTH) + 1)};
+        final int[] pickedD = {existing != null ? existing.day : defaultCal.get(Calendar.DAY_OF_MONTH)};
+        final String[] pickedColor = {existing != null ? existing.colorKey : "blue"};
+
+        root.addView(createFieldLabel("考試名稱"));
+        EditText titleEt = createStyledInput("例如：第三次段考、室內配線丙級", existing != null ? existing.title : "");
+        root.addView(titleEt, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("目標日期"));
+        Button dateBtn = createPickerButton(String.format(Locale.US, "📅 %04d/%02d/%02d（點此更改）",
+                pickedY[0], pickedM[0], pickedD[0]));
+        dateBtn.setOnClickListener(v -> {
+            int dialogTheme = darkMode
+                    ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                    : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+            DatePickerDialog dpDlg = new DatePickerDialog(this, dialogTheme, (view, y, m, d) -> {
+                pickedY[0] = y;
+                pickedM[0] = m + 1;
+                pickedD[0] = d;
+                dateBtn.setText(String.format(Locale.US, "📅 %04d/%02d/%02d（點此更改）", y, m + 1, d));
+            }, pickedY[0], pickedM[0] - 1, pickedD[0]);
+            dpDlg.show();
+        });
+        root.addView(dateBtn, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("給自己的應援語（選填）"));
+        EditText mottoEt = createStyledInput("例如：數位邏輯 90 分以上！", existing != null ? existing.motto : "");
+        root.addView(mottoEt, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("卡片主題色"));
+        root.addView(createColorPickerRow(pickedColor), createMarginLp(0, dp(6), 0, dp(14)));
+
+        root.addView(createSheetButtonRow(sheet, "儲存倒數", () -> {
+            String title = titleEt.getText().toString().trim();
+            if (title.isEmpty()) {
+                Toast.makeText(this, "請輸入考試名稱", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            StudyHubStore.CountdownItem item = existing != null ? existing : new StudyHubStore.CountdownItem();
+            item.title = title;
+            item.motto = mottoEt.getText().toString().trim();
+            item.year = pickedY[0];
+            item.month = pickedM[0];
+            item.day = pickedD[0];
+            item.colorKey = pickedColor[0];
+            StudyHubStore.saveCountdown(this, item);
+            sheet.dismiss();
+            renderActiveTab();
+        }));
+        finishBottomSheet(sheet, root);
+    }
+
+    // ==================== TAB 2: 考前複習進度 Checklist ====================
+
+    private void renderChecklistTab() {
+        List<StudyHubStore.ChecklistItem> all = StudyHubStore.loadChecklist(this);
+        int total = all.size();
+        int doneCount = 0;
+        for (StudyHubStore.ChecklistItem c : all) {
+            if (c.done) doneCount++;
+        }
+        int pct = total == 0 ? 0 : Math.round(doneCount * 100f / total);
+
+        // Progress Hero Card
+        LinearLayout progCard = createCard(true);
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout pCol = new LinearLayout(this);
+        pCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView pTitle = new TextView(this);
+        pTitle.setText("✅ 考前複習完成度  " + pct + "%");
+        pTitle.setTextColor(textPrimary());
+        pTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        pTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        pCol.addView(pTitle);
+
+        TextView pSub = new TextView(this);
+        pSub.setText("已完成 " + doneCount + " / " + total + " 項  •  打勾會自動幫 EE 電寶充電 ⚡");
+        pSub.setTextColor(textSecondary());
+        pSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        pCol.addView(pSub);
+
+        topRow.addView(pCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (doneCount > 0) {
+            final int completedTotal = doneCount;
+            Button clearDone = createSmallChipButton("清除已完成", true);
+            clearDone.setOnClickListener(v -> showConfirmDeleteSheet(
+                    "清除已完成項目",
+                    "確定要移除已打勾的 " + completedTotal + " 個項目嗎？",
+                    () -> {
+                        StudyHubStore.clearCompletedChecklist(this);
+                        renderActiveTab();
+                    }));
+            topRow.addView(clearDone);
+        }
+        progCard.addView(topRow);
+
+        View bar = createProgressBar(doneCount, Math.max(1, total), pct == 100 && total > 0 ? "#10B981" : "#2563EB");
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+        bLp.topMargin = dp(10);
+        progCard.addView(bar, bLp);
+        contentContainer.addView(progCard);
+
+        // Filter Chips
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] filters = {"全部 (" + total + ")", "未完成 (" + (total - doneCount) + ")", "已完成 (" + doneCount + ")"};
+        for (int i = 0; i < filters.length; i++) {
+            final int idx = i;
+            TextView chip = createSelectableChip(filters[i], checklistFilter == i);
+            chip.setOnClickListener(v -> {
+                checklistFilter = idx;
+                renderActiveTab();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(8);
+            filterRow.addView(chip, lp);
+        }
+        contentContainer.addView(filterRow, createMarginLp(0, 0, 0, dp(12)));
+
+        // Filtered Items
+        List<StudyHubStore.ChecklistItem> visible = new ArrayList<>();
+        for (StudyHubStore.ChecklistItem c : all) {
+            if (checklistFilter == 1 && c.done) continue;
+            if (checklistFilter == 2 && !c.done) continue;
+            visible.add(c);
+        }
+
+        if (visible.isEmpty()) {
+            contentContainer.addView(createEmptyStateCard(
+                    "✅",
+                    total == 0 ? "還沒有建立複習進度項目" : "目前篩選條件下沒有項目",
+                    total == 0 ? "把考前必讀章節、錯題本、實習電路圖列成清單，每打勾一項還能幫 EE 電寶充電喔！" : "點上方切換檢視其他項目，或按右下角新增。",
+                    "＋ 新增複習項目",
+                    v -> showChecklistEditor(null)
+            ));
+            return;
+        }
+
+        for (StudyHubStore.ChecklistItem item : visible) {
+            LinearLayout row = createCard(false);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(11), dp(12), dp(11));
+
+            // Tactile Checkbox
+            TextView check = new TextView(this);
+            check.setText(item.done ? "✓" : "");
+            check.setGravity(Gravity.CENTER);
+            check.setTextColor(Color.WHITE);
+            check.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            check.setTypeface(Typeface.DEFAULT_BOLD);
+            GradientDrawable ckBg = new GradientDrawable();
+            ckBg.setCornerRadius(dp(9));
+            if (item.done) {
+                ckBg.setColor(Color.parseColor("#10B981"));
+            } else {
+                ckBg.setColor(Color.TRANSPARENT);
+                ckBg.setStroke(dp(2), Color.parseColor(darkMode ? "#475569" : "#94A3B8"));
+            }
+            check.setBackground(ckBg);
+            LinearLayout.LayoutParams ckLp = new LinearLayout.LayoutParams(dp(26), dp(26));
+            ckLp.rightMargin = dp(12);
+            row.addView(check, ckLp);
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+
+            TextView taskTv = new TextView(this);
+            taskTv.setText(item.task);
+            taskTv.setTextColor(item.done ? textSecondary() : textPrimary());
+            taskTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            taskTv.setTypeface(item.done ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
+            if (item.done) {
+                taskTv.setPaintFlags(taskTv.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+            }
+            textCol.addView(taskTv);
+
+            TextView subjPill = new TextView(this);
+            subjPill.setText(item.subject);
+            subjPill.setTextColor(Color.parseColor(darkMode ? "#93C5FD" : "#1D4ED8"));
+            subjPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            subjPill.setTypeface(Typeface.DEFAULT_BOLD);
+            subjPill.setPadding(dp(8), dp(2), dp(8), dp(2));
+            GradientDrawable spBg = new GradientDrawable();
+            spBg.setColor(darkMode ? Color.argb(40, 59, 130, 246) : Color.parseColor("#EFF6FF"));
+            spBg.setCornerRadius(dp(999));
+            subjPill.setBackground(spBg);
+            LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            spLp.topMargin = dp(4);
+            textCol.addView(subjPill, spLp);
+
+            row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            // Toggle on tap
+            View.OnClickListener toggleAction = v -> {
+                boolean wasDone = item.done;
+                item.done = !wasDone;
+                StudyHubStore.addOrUpdateChecklist(this, item);
+                if (!wasDone) {
+                    EEPetManager.rewardStudyMilestone(this, 15, 8);
+                    Toast.makeText(this, "✅ 完成一項！EE 電寶充電 +8% ⚡", Toast.LENGTH_SHORT).show();
+                }
+                renderActiveTab();
+            };
+            check.setOnClickListener(toggleAction);
+            textCol.setOnClickListener(toggleAction);
+
+            // Delete button
+            Button delBtn = createSmallChipButton("✕", true);
+            delBtn.setOnClickListener(v -> {
+                StudyHubStore.deleteChecklistItem(this, item.id);
+                renderActiveTab();
+            });
+            LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlLp.leftMargin = dp(8);
+            row.addView(delBtn, dlLp);
+
+            contentContainer.addView(row);
+        }
+    }
+
+    private void showChecklistEditor(StudyHubStore.ChecklistItem existing) {
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout root = createSheetRoot();
+        root.addView(createSheetTitle(existing == null ? "✅ 新增考前複習項目" : "✅ 編輯複習項目"));
+
+        final String[] pickedSubject = {existing != null ? existing.subject : StudyHubStore.SUBJECT_PRESETS[0]};
+
+        root.addView(createFieldLabel("科目分類"));
+        root.addView(createSubjectSelectorScroll(pickedSubject, null), createMarginLp(0, dp(6), 0, dp(10)));
+
+        root.addView(createFieldLabel("待完成複習任務"));
+        EditText taskEt = createStyledInput("例如：刷完第 5 章正反器題庫、重做錯題本", existing != null ? existing.task : "");
+        root.addView(taskEt, createMarginLp(0, dp(4), 0, dp(14)));
+
+        root.addView(createSheetButtonRow(sheet, "加入清單", () -> {
+            String task = taskEt.getText().toString().trim();
+            if (task.isEmpty()) {
+                Toast.makeText(this, "請輸入複習任務內容", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            StudyHubStore.ChecklistItem item = existing != null ? existing : new StudyHubStore.ChecklistItem();
+            item.subject = pickedSubject[0];
+            item.task = task;
+            StudyHubStore.addOrUpdateChecklist(this, item);
+            sheet.dismiss();
+            renderActiveTab();
+        }));
+        finishBottomSheet(sheet, root);
+    }
+
+    // ==================== TAB 3: 段考考程表 & 每週課表 ====================
+
+    private void renderScheduleTab() {
+        // Segmented Toggle
+        LinearLayout segWrap = new LinearLayout(this);
+        segWrap.setOrientation(LinearLayout.HORIZONTAL);
+        segWrap.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable segBg = new GradientDrawable();
+        segBg.setColor(Color.parseColor(darkMode ? "#162035" : "#E2E8F0"));
+        segBg.setCornerRadius(dp(14));
+        segWrap.setBackground(segBg);
+
+        TextView examSeg = createSegmentItem("📝 段考考程表", !weeklyScheduleMode);
+        examSeg.setOnClickListener(v -> {
+            weeklyScheduleMode = false;
+            renderActiveTab();
+        });
+        TextView weekSeg = createSegmentItem("📅 每週課表", weeklyScheduleMode);
+        weekSeg.setOnClickListener(v -> {
+            weeklyScheduleMode = true;
+            renderActiveTab();
+        });
+
+        segWrap.addView(examSeg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        segWrap.addView(weekSeg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        contentContainer.addView(segWrap, createMarginLp(0, 0, 0, dp(14)));
+
+        if (weeklyScheduleMode) {
+            renderWeeklyTimetableContent();
+        } else {
+            renderExamScheduleContent();
+        }
+    }
+
+    private void renderExamScheduleContent() {
+        List<StudyHubStore.ExamSessionItem> sessions = StudyHubStore.loadExamSchedule(this);
+        if (sessions.isEmpty()) {
+            contentContainer.addView(createEmptyStateCard(
+                    "📝",
+                    "尚未建立段考考程表",
+                    "輸入每節考試的日期、時間、科目與考試範圍，系統會自動標亮「🔥 考試進行中」與「⚡ 下一節考試」！",
+                    "＋ 新增第一節考程",
+                    v -> showExamSessionEditor(null)
+            ));
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        int nextUpcomingId = -1;
+        for (StudyHubStore.ExamSessionItem s : sessions) {
+            if (s.getStartMillis() > now) {
+                nextUpcomingId = s.id;
+                break;
+            }
+        }
+
+        for (StudyHubStore.ExamSessionItem s : sessions) {
+            boolean inProgress = now >= s.getStartMillis() && now <= s.getEndMillis();
+            boolean isNext = (s.id == nextUpcomingId);
+            boolean finished = now > s.getEndMillis();
+
+            LinearLayout card = createCard(inProgress || isNext);
+            if (inProgress) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor(darkMode ? "#2E1C14" : "#FFF7ED"));
+                bg.setCornerRadius(dp(16));
+                bg.setStroke(dp(2), Color.parseColor("#F97316"));
+                card.setBackground(bg);
+            } else if (isNext) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor(darkMode ? "#162544" : "#EFF6FF"));
+                bg.setCornerRadius(dp(16));
+                bg.setStroke(dp(2), Color.parseColor("#3B82F6"));
+                card.setBackground(bg);
+            } else if (finished) {
+                card.setAlpha(0.68f);
+            }
+
+            LinearLayout topRow = new LinearLayout(this);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView metaTv = new TextView(this);
+            metaTv.setText("📅 " + s.dateLabel + "  •  " + s.periodLabel + "  (" + s.formatTimeRange() + ")");
+            metaTv.setTextColor(textSecondary());
+            metaTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            metaTv.setTypeface(Typeface.DEFAULT_BOLD);
+            topRow.addView(metaTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (inProgress || isNext || finished) {
+                TextView statusBadge = new TextView(this);
+                statusBadge.setText(inProgress ? "🔥 考試進行中" : (isNext ? "⚡ 下一節考試" : "已結束"));
+                statusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                statusBadge.setTypeface(Typeface.DEFAULT_BOLD);
+                statusBadge.setTextColor(Color.WHITE);
+                statusBadge.setPadding(dp(9), dp(3), dp(9), dp(3));
+                GradientDrawable sbBg = new GradientDrawable();
+                sbBg.setColor(Color.parseColor(inProgress ? "#EA580C" : (isNext ? "#2563EB" : "#64748B")));
+                sbBg.setCornerRadius(dp(999));
+                statusBadge.setBackground(sbBg);
+                topRow.addView(statusBadge);
+            }
+            card.addView(topRow);
+
+            TextView subjTv = new TextView(this);
+            subjTv.setText(s.subject);
+            subjTv.setTextColor(textPrimary());
+            subjTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+            subjTv.setTypeface(Typeface.DEFAULT_BOLD);
+            card.addView(subjTv, createMarginLp(0, dp(6), 0, dp(2)));
+
+            if (s.scope != null && !s.scope.trim().isEmpty()) {
+                TextView scopeTv = new TextView(this);
+                scopeTv.setText("📖 範圍：" + s.scope.trim());
+                scopeTv.setTextColor(textSecondary());
+                scopeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                card.addView(scopeTv, createMarginLp(0, dp(2), 0, dp(4)));
+            }
+
+            LinearLayout actRow = new LinearLayout(this);
+            actRow.setOrientation(LinearLayout.HORIZONTAL);
+            actRow.setGravity(Gravity.END);
+            Button editBtn = createSmallChipButton("✏️ 編輯", false);
+            editBtn.setOnClickListener(v -> showExamSessionEditor(s));
+            actRow.addView(editBtn);
+
+            Button delBtn = createSmallChipButton("🗑️ 刪除", true);
+            delBtn.setOnClickListener(v -> showConfirmDeleteSheet(
+                    "刪除考程",
+                    "確定要刪除「" + s.subject + "（" + s.dateLabel + "）」嗎？",
+                    () -> {
+                        StudyHubStore.deleteExamSession(this, s.id);
+                        renderActiveTab();
+                    }));
+            LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlLp.leftMargin = dp(8);
+            actRow.addView(delBtn, dlLp);
+            card.addView(actRow, createMarginLp(0, dp(8), 0, 0));
+
+            contentContainer.addView(card);
+        }
+    }
+
+    private void showExamSessionEditor(StudyHubStore.ExamSessionItem existing) {
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout root = createSheetRoot();
+        root.addView(createSheetTitle(existing == null ? "📝 新增段考考程" : "📝 編輯段考考程"));
+
+        Calendar cal = Calendar.getInstance();
+        final int[] pY = {existing != null ? existing.year : cal.get(Calendar.YEAR)};
+        final int[] pM = {existing != null ? existing.month : (cal.get(Calendar.MONTH) + 1)};
+        final int[] pD = {existing != null ? existing.day : cal.get(Calendar.DAY_OF_MONTH)};
+        final int[] sH = {existing != null ? existing.startHour : 8};
+        final int[] sMin = {existing != null ? existing.startMinute : 10};
+        final int[] eH = {existing != null ? existing.endHour : 9};
+        final int[] eMin = {existing != null ? existing.endMinute : 0};
+
+        int dlgTheme = darkMode
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+
+        root.addView(createFieldLabel("考試科目（可點選快填或自訂）"));
+        EditText subjEt = createStyledInput("例如：數位邏輯", existing != null ? existing.subject : "");
+        final String[] dummyPick = {existing != null ? existing.subject : ""};
+        root.addView(createSubjectSelectorScroll(dummyPick, s -> subjEt.setText(s)), createMarginLp(0, dp(4), 0, dp(6)));
+        root.addView(subjEt, createMarginLp(0, 0, 0, dp(10)));
+
+        root.addView(createFieldLabel("日期與節次"));
+        LinearLayout dpRow = new LinearLayout(this);
+        dpRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button dateBtn = createPickerButton(String.format(Locale.US, "📅 %04d/%02d/%02d", pY[0], pM[0], pD[0]));
+        dateBtn.setOnClickListener(v -> new DatePickerDialog(this, dlgTheme, (view, y, m, d) -> {
+            pY[0] = y;
+            pM[0] = m + 1;
+            pD[0] = d;
+            dateBtn.setText(String.format(Locale.US, "📅 %04d/%02d/%02d", y, m + 1, d));
+        }, pY[0], pM[0] - 1, pD[0]).show());
+        dpRow.addView(dateBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
+
+        EditText periodEt = createStyledInput("第 1 節", existing != null ? existing.periodLabel : "第 1 節");
+        LinearLayout.LayoutParams peLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        peLp.leftMargin = dp(8);
+        dpRow.addView(periodEt, peLp);
+        root.addView(dpRow, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("起迄時間"));
+        LinearLayout timeRow = new LinearLayout(this);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button startBtn = createPickerButton(String.format(Locale.US, "開始 %02d:%02d", sH[0], sMin[0]));
+        startBtn.setOnClickListener(v -> new TimePickerDialog(this, dlgTheme, (view, h, m) -> {
+            sH[0] = h;
+            sMin[0] = m;
+            startBtn.setText(String.format(Locale.US, "開始 %02d:%02d", h, m));
+        }, sH[0], sMin[0], true).show());
+        timeRow.addView(startBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button endBtn = createPickerButton(String.format(Locale.US, "結束 %02d:%02d", eH[0], eMin[0]));
+        endBtn.setOnClickListener(v -> new TimePickerDialog(this, dlgTheme, (view, h, m) -> {
+            eH[0] = h;
+            eMin[0] = m;
+            endBtn.setText(String.format(Locale.US, "結束 %02d:%02d", h, m));
+        }, eH[0], eMin[0], true).show());
+        LinearLayout.LayoutParams ebLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ebLp.leftMargin = dp(8);
+        timeRow.addView(endBtn, ebLp);
+        root.addView(timeRow, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("考試範圍／備註（選填）"));
+        EditText scopeEt = createStyledInput("例如：Ch.4~Ch.6 卡諾圖與正反器", existing != null ? existing.scope : "");
+        root.addView(scopeEt, createMarginLp(0, dp(4), 0, dp(14)));
+
+        root.addView(createSheetButtonRow(sheet, "儲存考程", () -> {
+            String subj = subjEt.getText().toString().trim();
+            if (subj.isEmpty()) {
+                Toast.makeText(this, "請輸入考試科目", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if ((eH[0] * 60 + eMin[0]) <= (sH[0] * 60 + sMin[0])) {
+                Toast.makeText(this, "結束時間需晚於開始時間", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            StudyHubStore.ExamSessionItem item = existing != null ? existing : new StudyHubStore.ExamSessionItem();
+            item.year = pY[0];
+            item.month = pM[0];
+            item.day = pD[0];
+            item.dateLabel = String.format(Locale.US, "%04d/%02d/%02d", pY[0], pM[0], pD[0]);
+            String p = periodEt.getText().toString().trim();
+            item.periodLabel = p.isEmpty() ? "第 1 節" : p;
+            item.startHour = sH[0];
+            item.startMinute = sMin[0];
+            item.endHour = eH[0];
+            item.endMinute = eMin[0];
+            item.subject = subj;
+            item.scope = scopeEt.getText().toString().trim();
+            StudyHubStore.saveExamSession(this, item);
+            sheet.dismiss();
+            renderActiveTab();
+        }));
+        finishBottomSheet(sheet, root);
+    }
+
+    private void renderWeeklyTimetableContent() {
+        // Mon..Fri chips
+        LinearLayout dayRow = new LinearLayout(this);
+        dayRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < WEEKDAY_LABELS.length; i++) {
+            final int wd = i + 1;
+            TextView chip = createSelectableChip(WEEKDAY_LABELS[i], selectedWeekday == wd);
+            chip.setGravity(Gravity.CENTER);
+            chip.setOnClickListener(v -> {
+                selectedWeekday = wd;
+                renderActiveTab();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < WEEKDAY_LABELS.length - 1) lp.rightMargin = dp(6);
+            dayRow.addView(chip, lp);
+        }
+        contentContainer.addView(dayRow, createMarginLp(0, 0, 0, dp(12)));
+
+        List<StudyHubStore.ClassSlotItem> all = StudyHubStore.loadWeeklyTimetable(this);
+        List<StudyHubStore.ClassSlotItem> dayList = new ArrayList<>();
+        for (StudyHubStore.ClassSlotItem slot : all) {
+            if (slot.weekday == selectedWeekday) dayList.add(slot);
+        }
+
+        if (dayList.isEmpty()) {
+            contentContainer.addView(createEmptyStateCard(
+                    "📅",
+                    WEEKDAY_LABELS[selectedWeekday - 1] + " 還沒有排入課程",
+                    "把每天第 1～8 節的課表與教室記錄下來，滑開就能快速查詢！",
+                    "＋ 新增 " + WEEKDAY_LABELS[selectedWeekday - 1] + " 課程",
+                    v -> showClassSlotEditor(null)
+            ));
+            return;
+        }
+
+        for (StudyHubStore.ClassSlotItem slot : dayList) {
+            LinearLayout card = createCard(false);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView periodBadge = new TextView(this);
+            periodBadge.setText("第 " + slot.period + " 節");
+            periodBadge.setGravity(Gravity.CENTER);
+            periodBadge.setTextColor(Color.WHITE);
+            periodBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            periodBadge.setTypeface(Typeface.DEFAULT_BOLD);
+            periodBadge.setPadding(dp(11), dp(8), dp(11), dp(8));
+            GradientDrawable pbBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")}
+            );
+            pbBg.setCornerRadius(dp(12));
+            periodBadge.setBackground(pbBg);
+            LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pbLp.rightMargin = dp(12);
+            card.addView(periodBadge, pbLp);
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+
+            TextView subjTv = new TextView(this);
+            subjTv.setText(slot.subject);
+            subjTv.setTextColor(textPrimary());
+            subjTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+            subjTv.setTypeface(Typeface.DEFAULT_BOLD);
+            col.addView(subjTv);
+
+            if (slot.roomOrNote != null && !slot.roomOrNote.trim().isEmpty()) {
+                TextView roomTv = new TextView(this);
+                roomTv.setText("📍 " + slot.roomOrNote.trim());
+                roomTv.setTextColor(textSecondary());
+                roomTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                col.addView(roomTv);
+            }
+            card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button editBtn = createSmallChipButton("✏️", false);
+            editBtn.setOnClickListener(v -> showClassSlotEditor(slot));
+            card.addView(editBtn);
+
+            Button delBtn = createSmallChipButton("🗑️", true);
+            delBtn.setOnClickListener(v -> showConfirmDeleteSheet(
+                    "刪除課程",
+                    "確定要刪除" + WEEKDAY_LABELS[slot.weekday - 1] + "第 " + slot.period + " 節「" + slot.subject + "」嗎？",
+                    () -> {
+                        StudyHubStore.deleteClassSlot(this, slot.id);
+                        renderActiveTab();
+                    }));
+            LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlLp.leftMargin = dp(6);
+            card.addView(delBtn, dlLp);
+
+            contentContainer.addView(card);
+        }
+    }
+
+    private void showClassSlotEditor(StudyHubStore.ClassSlotItem existing) {
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout root = createSheetRoot();
+        root.addView(createSheetTitle(existing == null ? "📅 新增每週課程" : "📅 編輯課程"));
+
+        final int[] pickedWd = {existing != null ? existing.weekday : selectedWeekday};
+        final int[] pickedPeriod = {existing != null ? existing.period : 1};
+
+        root.addView(createFieldLabel("星期"));
+        LinearLayout wdRow = new LinearLayout(this);
+        wdRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView[] wdChips = new TextView[5];
+        for (int i = 0; i < 5; i++) {
+            final int wd = i + 1;
+            wdChips[i] = createSelectableChip(WEEKDAY_LABELS[i], pickedWd[0] == wd);
+            wdChips[i].setGravity(Gravity.CENTER);
+            wdChips[i].setOnClickListener(v -> {
+                pickedWd[0] = wd;
+                for (int j = 0; j < 5; j++) styleChipView(wdChips[j], pickedWd[0] == (j + 1));
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < 4) lp.rightMargin = dp(6);
+            wdRow.addView(wdChips[i], lp);
+        }
+        root.addView(wdRow, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("節次"));
+        HorizontalScrollView pScroll = new HorizontalScrollView(this);
+        pScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout pRow = new LinearLayout(this);
+        pRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView[] pChips = new TextView[8];
+        for (int i = 0; i < 8; i++) {
+            final int p = i + 1;
+            pChips[i] = createSelectableChip("第" + p + "節", pickedPeriod[0] == p);
+            pChips[i].setOnClickListener(v -> {
+                pickedPeriod[0] = p;
+                for (int j = 0; j < 8; j++) styleChipView(pChips[j], pickedPeriod[0] == (j + 1));
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < 7) lp.rightMargin = dp(6);
+            pRow.addView(pChips[i], lp);
+        }
+        pScroll.addView(pRow);
+        root.addView(pScroll, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("科目名稱"));
+        EditText subjEt = createStyledInput("例如：基本電學、工業配線實習", existing != null ? existing.subject : "");
+        final String[] dummy = {existing != null ? existing.subject : ""};
+        root.addView(createSubjectSelectorScroll(dummy, s -> subjEt.setText(s)), createMarginLp(0, dp(4), 0, dp(6)));
+        root.addView(subjEt, createMarginLp(0, 0, 0, dp(10)));
+
+        root.addView(createFieldLabel("教室／備註（選填）"));
+        EditText roomEt = createStyledInput("例如：電機館 3F 實習工場", existing != null ? existing.roomOrNote : "");
+        root.addView(roomEt, createMarginLp(0, dp(4), 0, dp(14)));
+
+        root.addView(createSheetButtonRow(sheet, "儲存課程", () -> {
+            String subj = subjEt.getText().toString().trim();
+            if (subj.isEmpty()) {
+                Toast.makeText(this, "請輸入科目名稱", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            StudyHubStore.ClassSlotItem item = existing != null ? existing : new StudyHubStore.ClassSlotItem();
+            item.weekday = pickedWd[0];
+            item.period = pickedPeriod[0];
+            item.subject = subj;
+            item.roomOrNote = roomEt.getText().toString().trim();
+            selectedWeekday = pickedWd[0];
+            StudyHubStore.saveClassSlot(this, item);
+            sheet.dismiss();
+            renderActiveTab();
+        }));
+        finishBottomSheet(sheet, root);
+    }
+
+    // ==================== TAB 4: 考前重點文字便利貼 ====================
+
+    private void renderNotesTab() {
+        // Live Search Input (kept stable outside notesListHolder so typing never loses focus!)
+        EditText searchEt = createStyledInput("🔍 搜尋標題、科目或公式關鍵字...", noteSearchQuery);
+        searchEt.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void afterTextChanged(Editable s) {
+                noteSearchQuery = s != null ? s.toString().trim() : "";
+                populateNotesList();
+            }
+        });
+        contentContainer.addView(searchEt, createMarginLp(0, 0, 0, dp(12)));
+
+        notesListHolder = new LinearLayout(this);
+        notesListHolder.setOrientation(LinearLayout.VERTICAL);
+        contentContainer.addView(notesListHolder, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        populateNotesList();
+    }
+
+    private void populateNotesList() {
+        if (notesListHolder == null) return;
+        notesListHolder.removeAllViews();
+
+        List<StudyHubStore.StickyNoteItem> all = StudyHubStore.loadNotes(this);
+        String q = noteSearchQuery.toLowerCase(Locale.ROOT);
+        List<StudyHubStore.StickyNoteItem> filtered = new ArrayList<>();
+        for (StudyHubStore.StickyNoteItem n : all) {
+            if (q.isEmpty()
+                    || (n.title != null && n.title.toLowerCase(Locale.ROOT).contains(q))
+                    || (n.content != null && n.content.toLowerCase(Locale.ROOT).contains(q))
+                    || (n.subject != null && n.subject.toLowerCase(Locale.ROOT).contains(q))) {
+                filtered.add(n);
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            notesListHolder.addView(createEmptyStateCard(
+                    "🗒️",
+                    all.isEmpty() ? "還沒有任何考前重點便利貼" : "找不到符合「" + noteSearchQuery + "」的便利貼",
+                    all.isEmpty() ? "把容易忘的公式、腳位表、考前重點記在這裡，支援 5 色分類、置頂與關鍵字瞬搜！" : "換個關鍵字試試，或按右下角新增一張新的便利貼。",
+                    "＋ 新增重點便利貼",
+                    v -> showNoteEditor(null)
+            ));
+            return;
+        }
+
+        for (StudyHubStore.StickyNoteItem note : filtered) {
+            String[] theme = StudyHubStore.resolveNoteColorTheme(note.colorKey);
+            String bgHex = darkMode ? theme[5] : theme[2];
+            String strokeHex = darkMode ? theme[6] : theme[3];
+            String accentHex = darkMode ? theme[7] : theme[4];
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(15), dp(13), dp(15), dp(12));
+            GradientDrawable cBg = new GradientDrawable();
+            cBg.setColor(Color.parseColor(bgHex));
+            cBg.setCornerRadius(dp(16));
+            cBg.setStroke(dp(1), Color.parseColor(strokeHex));
+            card.setBackground(cBg);
+            card.setOnClickListener(v -> showNoteEditor(note));
+
+            LinearLayout headRow = new LinearLayout(this);
+            headRow.setOrientation(LinearLayout.HORIZONTAL);
+            headRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView subjPill = new TextView(this);
+            subjPill.setText((note.pinned ? "📌 " : "") + note.subject);
+            subjPill.setTextColor(Color.parseColor(accentHex));
+            subjPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            subjPill.setTypeface(Typeface.DEFAULT_BOLD);
+            subjPill.setPadding(dp(9), dp(3), dp(9), dp(3));
+            GradientDrawable spBg = new GradientDrawable();
+            spBg.setColor(Color.parseColor(darkMode ? "#0F172A" : "#FFFFFF"));
+            spBg.setCornerRadius(dp(999));
+            subjPill.setBackground(spBg);
+            headRow.addView(subjPill);
+            headRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+
+            Button pinBtn = createSmallChipButton(note.pinned ? "取消置頂" : "📌 置頂", false);
+            pinBtn.setOnClickListener(v -> {
+                note.pinned = !note.pinned;
+                StudyHubStore.saveNote(this, note);
+                populateNotesList();
+            });
+            headRow.addView(pinBtn);
+            card.addView(headRow);
+
+            if (note.title != null && !note.title.trim().isEmpty()) {
+                TextView titleTv = new TextView(this);
+                titleTv.setText(note.title.trim());
+                titleTv.setTextColor(textPrimary());
+                titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+                card.addView(titleTv, createMarginLp(0, dp(8), 0, dp(3)));
+            }
+
+            TextView contentTv = new TextView(this);
+            contentTv.setText(note.content);
+            contentTv.setTextColor(textPrimary());
+            contentTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            contentTv.setMaxLines(6);
+            contentTv.setEllipsize(TextUtils.TruncateAt.END);
+            contentTv.setLineSpacing(dp(3), 1f);
+            card.addView(contentTv, createMarginLp(0, dp(2), 0, dp(10)));
+
+            LinearLayout footRow = new LinearLayout(this);
+            footRow.setOrientation(LinearLayout.HORIZONTAL);
+            footRow.setGravity(Gravity.END);
+
+            Button copyBtn = createSmallChipButton("📋 複製", false);
+            copyBtn.setOnClickListener(v -> copyTextToClipboard(
+                    (note.title != null && !note.title.isEmpty() ? note.title + "\n" : "") + note.content));
+            footRow.addView(copyBtn);
+
+            Button editBtn = createSmallChipButton("✏️ 編輯", false);
+            editBtn.setOnClickListener(v -> showNoteEditor(note));
+            LinearLayout.LayoutParams edLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            edLp.leftMargin = dp(6);
+            footRow.addView(editBtn, edLp);
+
+            Button delBtn = createSmallChipButton("🗑️", true);
+            delBtn.setOnClickListener(v -> showConfirmDeleteSheet(
+                    "刪除便利貼",
+                    "確定要刪除這張重點便利貼嗎？",
+                    () -> {
+                        StudyHubStore.deleteNote(this, note.id);
+                        populateNotesList();
+                    }));
+            LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlLp.leftMargin = dp(6);
+            footRow.addView(delBtn, dlLp);
+
+            card.addView(footRow);
+            notesListHolder.addView(card, createMarginLp(0, 0, 0, dp(11)));
+        }
+    }
+
+    private void showNoteEditor(StudyHubStore.StickyNoteItem existing) {
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout root = createSheetRoot();
+        root.addView(createSheetTitle(existing == null ? "🗒️ 新增考前重點便利貼" : "🗒️ 編輯便利貼"));
+
+        final String[] pickedSubject = {existing != null ? existing.subject : StudyHubStore.SUBJECT_PRESETS[0]};
+        final String[] pickedColor = {existing != null ? existing.colorKey : "amber"};
+
+        root.addView(createFieldLabel("科目標籤"));
+        root.addView(createSubjectSelectorScroll(pickedSubject, null), createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("標題"));
+        EditText titleEt = createStyledInput("例如：戴維寧等效電路步驟", existing != null ? existing.title : "");
+        root.addView(titleEt, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("重點內容"));
+        EditText contentEt = createStyledInput("輸入公式、口訣或容易搞混的重點...", existing != null ? existing.content : "");
+        contentEt.setSingleLine(false);
+        contentEt.setMinLines(4);
+        contentEt.setMaxLines(8);
+        contentEt.setGravity(Gravity.TOP | Gravity.START);
+        contentEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        root.addView(contentEt, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("便利貼底色"));
+        root.addView(createColorPickerRow(pickedColor), createMarginLp(0, dp(6), 0, dp(14)));
+
+        root.addView(createSheetButtonRow(sheet, "儲存便利貼", () -> {
+            String body = contentEt.getText().toString().trim();
+            String title = titleEt.getText().toString().trim();
+            if (body.isEmpty() && title.isEmpty()) {
+                Toast.makeText(this, "請輸入標題或重點內容", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            StudyHubStore.StickyNoteItem item = existing != null ? existing : new StudyHubStore.StickyNoteItem();
+            item.subject = pickedSubject[0];
+            item.title = title;
+            item.content = body;
+            item.colorKey = pickedColor[0];
+            StudyHubStore.saveNote(this, item);
+            sheet.dismiss();
+            renderActiveTab();
+        }));
+        finishBottomSheet(sheet, root);
+    }
+
+    private void copyTextToClipboard(String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("HYJ 重點便利貼", text));
+                Toast.makeText(this, "📋 已複製重點內容", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ==================== TAB 5: 考前黑板／錯題照片重點夾 ====================
+
+    private void renderPhotosTab() {
+        // Subject filter chips
+        HorizontalScrollView fScroll = new HorizontalScrollView(this);
+        fScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout fRow = new LinearLayout(this);
+        fRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        List<String> filterOpts = new ArrayList<>();
+        filterOpts.add("全部");
+        for (String s : StudyHubStore.SUBJECT_PRESETS) filterOpts.add(s);
+
+        for (int i = 0; i < filterOpts.size(); i++) {
+            final String subj = filterOpts.get(i);
+            TextView chip = createSelectableChip(subj, subj.equals(selectedPhotoSubject));
+            chip.setOnClickListener(v -> {
+                selectedPhotoSubject = subj;
+                renderActiveTab();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < filterOpts.size() - 1) lp.rightMargin = dp(7);
+            fRow.addView(chip, lp);
+        }
+        fScroll.addView(fRow);
+        contentContainer.addView(fScroll, createMarginLp(0, 0, 0, dp(12)));
+
+        List<StudyHubStore.PhotoNoteItem> all = StudyHubStore.loadPhotos(this);
+        List<StudyHubStore.PhotoNoteItem> visible = new ArrayList<>();
+        for (StudyHubStore.PhotoNoteItem p : all) {
+            if ("全部".equals(selectedPhotoSubject) || selectedPhotoSubject.equals(p.subject)) {
+                visible.add(p);
+            }
+        }
+
+        if (visible.isEmpty()) {
+            contentContainer.addView(createEmptyStateCard(
+                    "📷",
+                    all.isEmpty() ? "重點圖庫還是空的" : "「" + selectedPhotoSubject + "」目前沒有重點照片",
+                    "匯入老師黑板抄寫、實習電路圖或錯題截圖，依科目分好資料夾，點擊即可雙指縮放看清每個字（無須相簿權限）！",
+                    "＋ 從相簿匯入照片",
+                    v -> launchPhotoPicker()
+            ));
+            return;
+        }
+
+        // 2-column thumbnail grid
+        for (int i = 0; i < visible.size(); i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+
+            row.addView(createPhotoCard(visible.get(i)),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(createSpacer(dp(10), 1));
+            if (i + 1 < visible.size()) {
+                row.addView(createPhotoCard(visible.get(i + 1)),
+                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            } else {
+                row.addView(new View(this),
+                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            contentContainer.addView(row, createMarginLp(0, 0, 0, dp(10)));
+        }
+    }
+
+    private LinearLayout createPhotoCard(StudyHubStore.PhotoNoteItem item) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cBg = new GradientDrawable();
+        cBg.setColor(cardBgColor());
+        cBg.setCornerRadius(dp(16));
+        cBg.setStroke(dp(1), borderColor());
+        card.setBackground(cBg);
+        card.setClipToOutline(true);
+        card.setOnClickListener(v -> showPhotoZoomViewer(item));
+
+        ImageView thumb = new ImageView(this);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumb.setBackgroundColor(Color.parseColor(darkMode ? "#1E293B" : "#E2E8F0"));
+        Bitmap bmp = loadThumbnailCached(item.fileName);
+        if (bmp != null) {
+            thumb.setImageBitmap(bmp);
+        }
+        card.addView(thumb, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(138)));
+
+        LinearLayout meta = new LinearLayout(this);
+        meta.setOrientation(LinearLayout.VERTICAL);
+        meta.setPadding(dp(10), dp(9), dp(10), dp(10));
+
+        TextView subjTv = new TextView(this);
+        subjTv.setText(item.subject);
+        subjTv.setTextColor(Color.parseColor(darkMode ? "#93C5FD" : "#1D4ED8"));
+        subjTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        subjTv.setTypeface(Typeface.DEFAULT_BOLD);
+        meta.addView(subjTv);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(item.title);
+        titleTv.setTextColor(textPrimary());
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titleTv.setMaxLines(1);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        meta.addView(titleTv, createMarginLp(0, dp(2), 0, 0));
+
+        if (item.memo != null && !item.memo.trim().isEmpty()) {
+            TextView memoTv = new TextView(this);
+            memoTv.setText(item.memo.trim());
+            memoTv.setTextColor(textSecondary());
+            memoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            memoTv.setMaxLines(1);
+            memoTv.setEllipsize(TextUtils.TruncateAt.END);
+            meta.addView(memoTv, createMarginLp(0, dp(2), 0, 0));
+        }
+
+        card.addView(meta);
+        return card;
+    }
+
+    private void launchPhotoPicker() {
+        try {
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+            pick.setType("image/*");
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(Intent.createChooser(pick, "選擇黑板或錯題照片"), REQ_PICK_PHOTO);
+        } catch (Throwable t) {
+            Toast.makeText(this, "無法開啟相簿選擇器", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showImportPhotoSheet(Uri sourceUri) {
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout root = createSheetRoot();
+        root.addView(createSheetTitle("📷 歸檔重點照片"));
+
+        // Small preview thumbnail
+        ImageView preview = new ImageView(this);
+        preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable pvBg = new GradientDrawable();
+        pvBg.setColor(Color.parseColor(darkMode ? "#1E293B" : "#E2E8F0"));
+        pvBg.setCornerRadius(dp(12));
+        preview.setBackground(pvBg);
+        preview.setClipToOutline(true);
+        root.addView(preview, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(140)));
+
+        new Thread(() -> {
+            Bitmap previewBmp = decodeDownsampledFromUri(sourceUri, 480);
+            runOnUiThread(() -> {
+                if (previewBmp != null && sheet.isShowing()) {
+                    preview.setImageBitmap(previewBmp);
+                }
+            });
+        }).start();
+
+        final String[] pickedSubject = {
+                "全部".equals(selectedPhotoSubject) ? StudyHubStore.SUBJECT_PRESETS[0] : selectedPhotoSubject
+        };
+
+        root.addView(createFieldLabel("科目資料夾"), createMarginLp(0, dp(10), 0, 0));
+        root.addView(createSubjectSelectorScroll(pickedSubject, null), createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("照片標題"));
+        EditText titleEt = createStyledInput("例如：卡諾圖化簡黑板筆記", "");
+        root.addView(titleEt, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("備註（選填）"));
+        EditText memoEt = createStyledInput("例如：這題必考！注意輸出反相", "");
+        root.addView(memoEt, createMarginLp(0, dp(4), 0, dp(14)));
+
+        final boolean[] saving = {false};
+        root.addView(createSheetButtonRow(sheet, "儲存到重點圖庫", () -> {
+            if (saving[0]) return;
+            saving[0] = true;
+            String title = titleEt.getText().toString().trim();
+            if (title.isEmpty()) title = pickedSubject[0] + " 重點筆記";
+            final String finalTitle = title;
+            final String finalMemo = memoEt.getText().toString().trim();
+            final String finalSubject = pickedSubject[0];
+
+            Toast.makeText(this, "正在壓縮並儲存照片...", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                String savedFile = saveDownsampledPhotoToVault(sourceUri);
+                runOnUiThread(() -> {
+                    saving[0] = false;
+                    if (savedFile == null) {
+                        Toast.makeText(this, "讀取照片失敗，請重新選擇圖片", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    StudyHubStore.PhotoNoteItem item = new StudyHubStore.PhotoNoteItem();
+                    item.title = finalTitle;
+                    item.subject = finalSubject;
+                    item.memo = finalMemo;
+                    item.fileName = savedFile;
+                    StudyHubStore.savePhoto(this, item);
+                    EEPetManager.rewardStudyMilestone(this, 10, 5);
+                    if (sheet.isShowing()) sheet.dismiss();
+                    renderActiveTab();
+                    Toast.makeText(this, "📷 已儲存重點照片！電寶充電 +5% ⚡", Toast.LENGTH_SHORT).show();
+                });
+            }).start();
+        }));
+        finishBottomSheet(sheet, root);
+    }
+
+    private void showPhotoZoomViewer(StudyHubStore.PhotoNoteItem item) {
+        Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(Color.parseColor("#050814"));
+
+        ZoomableImageView zoomView = new ZoomableImageView(this);
+        frame.addView(zoomView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Load high-res downsampled bitmap cleanly off main thread
+        File file = StudyHubStore.resolvePhotoFile(this, item.fileName);
+        if (file != null && file.exists()) {
+            new Thread(() -> {
+                Bitmap full = decodeDownsampledFromFile(file, 1600);
+                runOnUiThread(() -> {
+                    if (full != null && dlg.isShowing()) {
+                        zoomView.setImageBitmap(full);
+                    }
+                });
+            }).start();
+        }
+
+        // Top translucent bar
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(Color.argb(185, 11, 19, 43));
+        topBar.setPadding(dp(14), dp(44), dp(14), dp(12));
+
+        Button closeBtn = createFrostedButton("✕ 關閉");
+        closeBtn.setOnClickListener(v -> dlg.dismiss());
+        topBar.addView(closeBtn);
+
+        TextView subjTv = new TextView(this);
+        subjTv.setText(item.subject);
+        subjTv.setTextColor(Color.parseColor("#FEF08A"));
+        subjTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        subjTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sLp.leftMargin = dp(12);
+        topBar.addView(subjTv, sLp);
+
+        Button editBtn = createFrostedButton("✏️ 編輯");
+        editBtn.setOnClickListener(v -> {
+            dlg.dismiss();
+            showEditPhotoMetaSheet(item);
+        });
+        topBar.addView(editBtn);
+
+        Button delBtn = createFrostedButton("🗑️");
+        delBtn.setOnClickListener(v -> showConfirmDeleteSheet(
+                "刪除重點照片",
+                "確定要永久刪除「" + item.title + "」嗎？",
+                () -> {
+                    dlg.dismiss();
+                    if (thumbCache != null && item.fileName != null) {
+                        thumbCache.remove(item.fileName);
+                    }
+                    StudyHubStore.deletePhoto(this, item.id);
+                    renderActiveTab();
+                }));
+        LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlLp.leftMargin = dp(8);
+        topBar.addView(delBtn, dlLp);
+
+        frame.addView(topBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+        // Bottom caption bar
+        LinearLayout botBar = new LinearLayout(this);
+        botBar.setOrientation(LinearLayout.VERTICAL);
+        botBar.setBackgroundColor(Color.argb(195, 11, 19, 43));
+        botBar.setPadding(dp(18), dp(12), dp(18), dp(32));
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(item.title);
+        titleTv.setTextColor(Color.WHITE);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        botBar.addView(titleTv);
+
+        if (item.memo != null && !item.memo.trim().isEmpty()) {
+            TextView memoTv = new TextView(this);
+            memoTv.setText(item.memo.trim());
+            memoTv.setTextColor(Color.parseColor("#CBD5E1"));
+            memoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            botBar.addView(memoTv, createMarginLp(0, dp(3), 0, 0));
+        }
+
+        TextView hintTv = new TextView(this);
+        hintTv.setText("🔍 支援雙指縮放、拖曳平移，雙擊圖片可快速放大／還原");
+        hintTv.setTextColor(Color.parseColor("#93C5FD"));
+        hintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        botBar.addView(hintTv, createMarginLp(0, dp(6), 0, 0));
+
+        frame.addView(botBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        dlg.setOnDismissListener(d -> zoomView.setImageBitmap(null));
+        dlg.setContentView(frame);
+        dlg.show();
+    }
+
+    private void showEditPhotoMetaSheet(StudyHubStore.PhotoNoteItem item) {
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout root = createSheetRoot();
+        root.addView(createSheetTitle("✏️ 編輯照片資訊"));
+
+        final String[] pickedSubject = {item.subject};
+        root.addView(createFieldLabel("科目資料夾"));
+        root.addView(createSubjectSelectorScroll(pickedSubject, null), createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("照片標題"));
+        EditText titleEt = createStyledInput("輸入標題", item.title);
+        root.addView(titleEt, createMarginLp(0, dp(4), 0, dp(10)));
+
+        root.addView(createFieldLabel("備註"));
+        EditText memoEt = createStyledInput("輸入備註", item.memo);
+        root.addView(memoEt, createMarginLp(0, dp(4), 0, dp(14)));
+
+        root.addView(createSheetButtonRow(sheet, "更新資訊", () -> {
+            String t = titleEt.getText().toString().trim();
+            if (!t.isEmpty()) item.title = t;
+            item.subject = pickedSubject[0];
+            item.memo = memoEt.getText().toString().trim();
+            StudyHubStore.savePhoto(this, item);
+            sheet.dismiss();
+            renderActiveTab();
+        }));
+        finishBottomSheet(sheet, root);
+    }
+
+    private Bitmap loadThumbnailCached(String fileName) {
+        if (fileName == null || fileName.isEmpty()) return null;
+        Bitmap cached = thumbCache != null ? thumbCache.get(fileName) : null;
+        if (cached != null && !cached.isRecycled()) return cached;
+
+        File f = StudyHubStore.resolvePhotoFile(this, fileName);
+        if (f == null || !f.exists()) return null;
+        Bitmap bmp = decodeDownsampledFromFile(f, 420);
+        if (bmp != null && thumbCache != null) {
+            thumbCache.put(fileName, bmp);
+        }
+        return bmp;
+    }
+
+    private String saveDownsampledPhotoToVault(Uri uri) {
+        Bitmap bmp = null;
+        FileOutputStream fos = null;
+        try {
+            bmp = decodeDownsampledFromUri(uri, 1600);
+            if (bmp == null) return null;
+            String fileName = "photo_" + System.currentTimeMillis() + ".jpg";
+            File outFile = new File(StudyHubStore.getPhotosDir(this), fileName);
+            fos = new FileOutputStream(outFile);
+            boolean ok = bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos);
+            fos.flush();
+            return ok ? fileName : null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            try {
+                if (fos != null) fos.close();
+            } catch (Throwable ignored) {
+            }
+            if (bmp != null && !bmp.isRecycled()) {
+                bmp.recycle();
+            }
+        }
+    }
+
+    private Bitmap decodeDownsampledFromUri(Uri uri, int maxDim) {
+        InputStream boundsStream = null;
+        InputStream decodeStream = null;
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            boundsStream = getContentResolver().openInputStream(uri);
+            if (boundsStream == null) return null;
+            BitmapFactory.decodeStream(boundsStream, null, opts);
+            boundsStream.close();
+            boundsStream = null;
+
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
+            opts.inSampleSize = computeSampleSize(opts.outWidth, opts.outHeight, maxDim);
+            opts.inJustDecodeBounds = false;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+
+            decodeStream = getContentResolver().openInputStream(uri);
+            if (decodeStream == null) return null;
+            Bitmap decoded = BitmapFactory.decodeStream(decodeStream, null, opts);
+            return scaleDownIfNeeded(decoded, maxDim);
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            try { if (boundsStream != null) boundsStream.close(); } catch (Throwable ignored) {}
+            try { if (decodeStream != null) decodeStream.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private Bitmap decodeDownsampledFromFile(File file, int maxDim) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
+
+            opts.inSampleSize = computeSampleSize(opts.outWidth, opts.outHeight, maxDim);
+            opts.inJustDecodeBounds = false;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap decoded = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+            return scaleDownIfNeeded(decoded, maxDim);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static int computeSampleSize(int w, int h, int maxDim) {
+        int sample = 1;
+        while ((w / sample) > maxDim * 2 || (h / sample) > maxDim * 2) {
+            sample *= 2;
+        }
+        return sample;
+    }
+
+    private static Bitmap scaleDownIfNeeded(Bitmap src, int maxDim) {
+        if (src == null) return null;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        int largest = Math.max(w, h);
+        if (largest <= maxDim) return src;
+        float ratio = (float) maxDim / largest;
+        int nw = Math.max(1, Math.round(w * ratio));
+        int nh = Math.max(1, Math.round(h * ratio));
+        Bitmap scaled = Bitmap.createScaledBitmap(src, nw, nh, true);
+        if (scaled != src) {
+            src.recycle();
+        }
+        return scaled;
+    }
+
+    // ==================== Reusable Modern UI Helpers ====================
+
+    private interface StringConsumer {
+        void accept(String value);
+    }
+
+    private HorizontalScrollView createSubjectSelectorScroll(String[] pickedHolder, StringConsumer onPick) {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView[] chips = new TextView[StudyHubStore.SUBJECT_PRESETS.length];
+        for (int i = 0; i < StudyHubStore.SUBJECT_PRESETS.length; i++) {
+            final String s = StudyHubStore.SUBJECT_PRESETS[i];
+            chips[i] = createSelectableChip(s, s.equals(pickedHolder[0]));
+            chips[i].setOnClickListener(v -> {
+                pickedHolder[0] = s;
+                for (int j = 0; j < chips.length; j++) {
+                    styleChipView(chips[j], StudyHubStore.SUBJECT_PRESETS[j].equals(s));
+                }
+                if (onPick != null) onPick.accept(s);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < chips.length - 1) lp.rightMargin = dp(6);
+            row.addView(chips[i], lp);
+        }
+        scroll.addView(row);
+        return scroll;
+    }
+
+    private LinearLayout createColorPickerRow(String[] pickedColorHolder) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView[] chips = new TextView[StudyHubStore.NOTE_COLORS.length];
+        for (int i = 0; i < StudyHubStore.NOTE_COLORS.length; i++) {
+            final String key = StudyHubStore.NOTE_COLORS[i][0];
+            final String label = StudyHubStore.NOTE_COLORS[i][1];
+            final String accentHex = darkMode ? StudyHubStore.NOTE_COLORS[i][7] : StudyHubStore.NOTE_COLORS[i][4];
+            final String bgHex = darkMode ? StudyHubStore.NOTE_COLORS[i][5] : StudyHubStore.NOTE_COLORS[i][2];
+
+            TextView c = new TextView(this);
+            c.setText(label);
+            c.setGravity(Gravity.CENTER);
+            c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            c.setTypeface(Typeface.DEFAULT_BOLD);
+            c.setTextColor(Color.parseColor(accentHex));
+            c.setPadding(dp(8), dp(8), dp(8), dp(8));
+            chips[i] = c;
+
+            Runnable apply = () -> {
+                for (int j = 0; j < chips.length; j++) {
+                    boolean sel = StudyHubStore.NOTE_COLORS[j][0].equals(pickedColorHolder[0]);
+                    GradientDrawable gd = new GradientDrawable();
+                    gd.setColor(Color.parseColor(darkMode ? StudyHubStore.NOTE_COLORS[j][5] : StudyHubStore.NOTE_COLORS[j][2]));
+                    gd.setCornerRadius(dp(10));
+                    gd.setStroke(dp(sel ? 2 : 1), Color.parseColor(sel
+                            ? (darkMode ? StudyHubStore.NOTE_COLORS[j][7] : StudyHubStore.NOTE_COLORS[j][4])
+                            : (darkMode ? StudyHubStore.NOTE_COLORS[j][6] : StudyHubStore.NOTE_COLORS[j][3])));
+                    chips[j].setBackground(gd);
+                }
+            };
+            c.setOnClickListener(v -> {
+                pickedColorHolder[0] = key;
+                apply.run();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < chips.length - 1) lp.rightMargin = dp(6);
+            row.addView(c, lp);
+            if (i == chips.length - 1) apply.run();
+        }
+        return row;
+    }
+
+    private LinearLayout createCard(boolean elevated) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(15), dp(14), dp(15), dp(14));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(cardBgColor());
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), borderColor());
+        card.setBackground(bg);
+        if (elevated) {
+            card.setElevation(dp(3));
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(12);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    private LinearLayout createEmptyStateCard(String emoji, String title, String desc,
+                                              String ctaText, View.OnClickListener onCta) {
+        LinearLayout card = createCard(false);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(22), dp(28), dp(22), dp(26));
+
+        TextView eTv = new TextView(this);
+        eTv.setText(emoji);
+        eTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 40);
+        card.addView(eTv);
+
+        TextView tTv = new TextView(this);
+        tTv.setText(title);
+        tTv.setTextColor(textPrimary());
+        tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        tTv.setTypeface(Typeface.DEFAULT_BOLD);
+        tTv.setGravity(Gravity.CENTER);
+        card.addView(tTv, createMarginLp(0, dp(10), 0, dp(6)));
+
+        TextView dTv = new TextView(this);
+        dTv.setText(desc);
+        dTv.setTextColor(textSecondary());
+        dTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        dTv.setGravity(Gravity.CENTER);
+        dTv.setLineSpacing(dp(3), 1f);
+        card.addView(dTv, createMarginLp(0, 0, 0, dp(16)));
+
+        Button cta = new Button(this);
+        cta.setText(ctaText);
+        cta.setAllCaps(false);
+        cta.setTextColor(Color.WHITE);
+        cta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        cta.setTypeface(Typeface.DEFAULT_BOLD);
+        cta.setPadding(dp(20), dp(11), dp(20), dp(11));
+        cta.setMinHeight(0);
+        cta.setMinimumHeight(0);
+        cta.setStateListAnimator(null);
+        GradientDrawable cBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")}
+        );
+        cBg.setCornerRadius(dp(999));
+        cta.setBackground(cBg);
+        cta.setOnClickListener(onCta);
+        card.addView(cta);
+
+        return card;
+    }
+
+    private LinearLayout createMiniStatBox(String label, String value) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(8), dp(10), dp(8), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(darkMode ? "#162035" : "#F8FAFC"));
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), borderColor());
+        box.setBackground(bg);
+
+        TextView vTv = new TextView(this);
+        vTv.setText(value);
+        vTv.setTextColor(textPrimary());
+        vTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        vTv.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(vTv);
+
+        TextView lTv = new TextView(this);
+        lTv.setText(label);
+        lTv.setTextColor(textSecondary());
+        lTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        box.addView(lTv, createMarginLp(0, dp(2), 0, 0));
+        return box;
+    }
+
+    private View createProgressBar(int value, int max, String fillHex) {
+        LinearLayout track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable tBg = new GradientDrawable();
+        tBg.setColor(Color.parseColor(darkMode ? "#1E293B" : "#E2E8F0"));
+        tBg.setCornerRadius(dp(999));
+        track.setBackground(tBg);
+
+        float frac = Math.max(0f, Math.min(1f, max <= 0 ? 0f : (float) value / max));
+        if (frac > 0.001f) {
+            View fill = new View(this);
+            GradientDrawable fBg = new GradientDrawable();
+            fBg.setColor(Color.parseColor(fillHex));
+            fBg.setCornerRadius(dp(999));
+            fill.setBackground(fBg);
+            track.addView(fill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, frac));
+        }
+        if (frac < 0.999f) {
+            track.addView(new View(this), new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f - frac));
+        }
+        return track;
+    }
+
+    private TextView createSegmentItem(String text, boolean active) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        tv.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        tv.setTextColor(active ? Color.WHITE : textSecondary());
+        tv.setPadding(dp(10), dp(9), dp(10), dp(9));
+        GradientDrawable bg = new GradientDrawable();
+        if (active) {
+            bg.setColors(new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")});
+            bg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+        } else {
+            bg.setColor(Color.TRANSPARENT);
+        }
+        bg.setCornerRadius(dp(11));
+        tv.setBackground(bg);
+        return tv;
+    }
+
+    private TextView createSelectableChip(String text, boolean selected) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setPadding(dp(12), dp(7), dp(12), dp(7));
+        styleChipView(tv, selected);
+        return tv;
+    }
+
+    private void styleChipView(TextView tv, boolean selected) {
+        tv.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        tv.setTextColor(selected ? Color.WHITE : textSecondary());
+        GradientDrawable bg = new GradientDrawable();
+        if (selected) {
+            bg.setColor(Color.parseColor("#2563EB"));
+        } else {
+            bg.setColor(cardBgColor());
+            bg.setStroke(dp(1), borderColor());
+        }
+        bg.setCornerRadius(dp(999));
+        tv.setBackground(bg);
+    }
+
+    private Button createSmallChipButton(String label, boolean danger) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(dp(11), dp(6), dp(11), dp(6));
+        b.setStateListAnimator(null);
+
+        GradientDrawable bg = new GradientDrawable();
+        if (danger) {
+            b.setTextColor(Color.parseColor(darkMode ? "#FCA5A5" : "#DC2626"));
+            bg.setColor(darkMode ? Color.argb(42, 239, 68, 68) : Color.parseColor("#FEF2F2"));
+            bg.setStroke(dp(1), darkMode ? Color.argb(72, 248, 113, 113) : Color.parseColor("#FECACA"));
+        } else {
+            b.setTextColor(Color.parseColor(darkMode ? "#93C5FD" : "#1D4ED8"));
+            bg.setColor(darkMode ? Color.argb(42, 59, 130, 246) : Color.parseColor("#EFF6FF"));
+            bg.setStroke(dp(1), darkMode ? Color.argb(72, 96, 165, 250) : Color.parseColor("#BFDBFE"));
+        }
+        bg.setCornerRadius(dp(999));
+        b.setBackground(bg);
+        return b;
+    }
+
+    private Button createFrostedButton(String label) {
+        Button btn = new Button(this);
+        btn.setText(label);
+        btn.setAllCaps(false);
+        btn.setTextColor(Color.WHITE);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setMinHeight(0);
+        btn.setMinimumHeight(0);
+        btn.setMinWidth(0);
+        btn.setMinimumWidth(0);
+        btn.setPadding(dp(13), dp(7), dp(13), dp(7));
+        btn.setStateListAnimator(null);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#24FFFFFF"));
+        bg.setCornerRadius(dp(999));
+        bg.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
+        btn.setBackground(bg);
+        return btn;
+    }
+
+    private Button createPickerButton(String label) {
+        Button btn = new Button(this);
+        btn.setText(label);
+        btn.setAllCaps(false);
+        btn.setTextColor(textPrimary());
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        btn.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        btn.setPadding(dp(13), dp(11), dp(13), dp(11));
+        btn.setMinHeight(0);
+        btn.setMinimumHeight(0);
+        btn.setStateListAnimator(null);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(inputBgColor());
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), borderColor());
+        btn.setBackground(bg);
+        return btn;
+    }
+
+    private EditText createStyledInput(String hint, String initial) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        if (initial != null) et.setText(initial);
+        et.setSingleLine(true);
+        et.setTextColor(textPrimary());
+        et.setHintTextColor(textSecondary());
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        et.setPadding(dp(13), dp(11), dp(13), dp(11));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(inputBgColor());
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), borderColor());
+        et.setBackground(bg);
+        return et;
+    }
+
+    // ==================== Bottom Sheet Helpers ====================
+
+    private Dialog createBottomSheetDialog() {
+        Dialog sheet = new Dialog(this,
+                darkMode ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
+        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        return sheet;
+    }
+
+    private LinearLayout createSheetRoot() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(14), dp(20), dp(22));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(darkMode ? "#111827" : "#FFFFFF"));
+        float r = dp(24);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        if (darkMode) {
+            bg.setStroke(dp(1), Color.argb(38, 226, 232, 240));
+        }
+        root.setBackground(bg);
+
+        View handle = new View(this);
+        GradientDrawable hBg = new GradientDrawable();
+        hBg.setColor(Color.parseColor(darkMode ? "#475569" : "#CBD5E1"));
+        hBg.setCornerRadius(dp(99));
+        handle.setBackground(hBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp(12);
+        root.addView(handle, hLp);
+        return root;
+    }
+
+    private TextView createSheetTitle(String title) {
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextColor(textPrimary());
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private TextView createFieldLabel(String label) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(textSecondary());
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        return tv;
+    }
+
+    private LinearLayout createSheetButtonRow(Dialog sheet, String primaryLabel, Runnable onSave) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button cancelBtn = new Button(this);
+        cancelBtn.setText("取消");
+        cancelBtn.setAllCaps(false);
+        cancelBtn.setTextColor(textSecondary());
+        cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        cancelBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        cancelBtn.setPadding(dp(18), dp(12), dp(18), dp(12));
+        cancelBtn.setMinHeight(0);
+        cancelBtn.setMinimumHeight(0);
+        cancelBtn.setStateListAnimator(null);
+        GradientDrawable cBg = new GradientDrawable();
+        cBg.setColor(inputBgColor());
+        cBg.setCornerRadius(dp(999));
+        cBg.setStroke(dp(1), borderColor());
+        cancelBtn.setBackground(cBg);
+        cancelBtn.setOnClickListener(v -> sheet.dismiss());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.rightMargin = dp(10);
+        row.addView(cancelBtn, cLp);
+
+        Button saveBtn = new Button(this);
+        saveBtn.setText(primaryLabel);
+        saveBtn.setAllCaps(false);
+        saveBtn.setTextColor(Color.WHITE);
+        saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        saveBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        saveBtn.setPadding(dp(18), dp(12), dp(18), dp(12));
+        saveBtn.setMinHeight(0);
+        saveBtn.setMinimumHeight(0);
+        saveBtn.setStateListAnimator(null);
+        GradientDrawable sBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")}
+        );
+        sBg.setCornerRadius(dp(999));
+        saveBtn.setBackground(sBg);
+        saveBtn.setOnClickListener(v -> onSave.run());
+        row.addView(saveBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    private void finishBottomSheet(Dialog sheet, LinearLayout root) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(root);
+        sheet.setContentView(scroll);
+        Window w = sheet.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setGravity(Gravity.BOTTOM);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        sheet.show();
+    }
+
+    private void showConfirmDeleteSheet(String title, String message, Runnable onConfirm) {
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout root = createSheetRoot();
+        root.addView(createSheetTitle(title));
+
+        TextView msg = new TextView(this);
+        msg.setText(message);
+        msg.setTextColor(textSecondary());
+        msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        msg.setLineSpacing(dp(3), 1f);
+        root.addView(msg, createMarginLp(0, 0, 0, dp(18)));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button cancel = new Button(this);
+        cancel.setText("取消");
+        cancel.setAllCaps(false);
+        cancel.setTextColor(textSecondary());
+        cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        cancel.setTypeface(Typeface.DEFAULT_BOLD);
+        cancel.setPadding(dp(18), dp(12), dp(18), dp(12));
+        cancel.setMinHeight(0);
+        cancel.setMinimumHeight(0);
+        cancel.setStateListAnimator(null);
+        GradientDrawable cBg = new GradientDrawable();
+        cBg.setColor(inputBgColor());
+        cBg.setCornerRadius(dp(999));
+        cBg.setStroke(dp(1), borderColor());
+        cancel.setBackground(cBg);
+        cancel.setOnClickListener(v -> sheet.dismiss());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cLp.rightMargin = dp(10);
+        row.addView(cancel, cLp);
+
+        Button del = new Button(this);
+        del.setText("確定刪除");
+        del.setAllCaps(false);
+        del.setTextColor(Color.WHITE);
+        del.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        del.setTypeface(Typeface.DEFAULT_BOLD);
+        del.setPadding(dp(18), dp(12), dp(18), dp(12));
+        del.setMinHeight(0);
+        del.setMinimumHeight(0);
+        del.setStateListAnimator(null);
+        GradientDrawable dBg = new GradientDrawable();
+        dBg.setColor(Color.parseColor("#DC2626"));
+        dBg.setCornerRadius(dp(999));
+        del.setBackground(dBg);
+        del.setOnClickListener(v -> {
+            sheet.dismiss();
+            onConfirm.run();
+        });
+        row.addView(del, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(row);
+
+        finishBottomSheet(sheet, root);
+    }
+
+    // ==================== Theme & System Bar Utilities ====================
+
+    private int textPrimary() {
+        return Color.parseColor(darkMode ? "#F1F5F9" : "#0F172A");
+    }
+
+    private int textSecondary() {
+        return Color.parseColor(darkMode ? "#94A3B8" : "#64748B");
+    }
+
+    private int cardBgColor() {
+        return Color.parseColor(darkMode ? "#131C31" : "#FFFFFF");
+    }
+
+    private int inputBgColor() {
+        return Color.parseColor(darkMode ? "#1A2540" : "#F8FAFC");
+    }
+
+    private int borderColor() {
+        return darkMode ? Color.argb(34, 226, 232, 240) : Color.parseColor("#E2E8F0");
+    }
+
+    private LinearLayout.LayoutParams createMarginLp(int l, int t, int r, int b) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(l, t, r, b);
+        return lp;
+    }
+
+    private View createSpacer(int w, int h) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(w, h));
+        return v;
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    }
+
+    private static int clamp(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureSystemBars() {
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+            View decorView = window.getDecorView();
+            if (decorView == null) return;
+
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            window.setStatusBarColor(Color.parseColor(darkMode ? "#0E1525" : "#0B132B"));
+            window.setNavigationBarColor(Color.parseColor(darkMode ? "#0B0F1A" : "#F1F5F9"));
+
+            if (Build.VERSION.SDK_INT >= 30) {
+                Api30Helper.configureSystemBars(window, decorView, !darkMode);
+            } else if (Build.VERSION.SDK_INT >= 26) {
+                int flags = decorView.getSystemUiVisibility();
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (darkMode) {
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                } else {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                decorView.setSystemUiVisibility(flags);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void setupInsets() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            Api30Helper.attachRootInsets(rootLayout, topInsetSpacer, bottomInsetSpacer);
+        }
+    }
+
+    private static final class Api30Helper {
+        static void configureSystemBars(Window window, View decorView, boolean lightNavIcons) {
+            window.setDecorFitsSystemWindows(false);
+            applyAppearance(window, lightNavIcons);
+            decorView.post(() -> {
+                try {
+                    applyAppearance(window, lightNavIcons);
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+
+        private static void applyAppearance(Window window, boolean lightNavIcons) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int appearance = lightNavIcons ? WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0;
+                controller.setSystemBarsAppearance(
+                        appearance,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                );
+            }
+        }
+
+        static void attachRootInsets(View rootLayout, View topSpacer, View bottomSpacer) {
+            rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets sys = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                int top = sys.top;
+                int bottom = Math.max(sys.bottom, ime.bottom);
+
+                ViewGroup.LayoutParams topLp = topSpacer.getLayoutParams();
+                if (topLp != null && topLp.height != top) {
+                    topLp.height = top;
+                    topSpacer.setLayoutParams(topLp);
+                }
+                ViewGroup.LayoutParams botLp = bottomSpacer.getLayoutParams();
+                if (botLp != null && botLp.height != bottom) {
+                    botLp.height = bottom;
+                    bottomSpacer.setLayoutParams(botLp);
+                }
+                return insets;
+            });
+            rootLayout.requestApplyInsets();
+        }
+    }
+}

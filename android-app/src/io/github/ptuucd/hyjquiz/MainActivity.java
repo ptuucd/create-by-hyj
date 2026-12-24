@@ -609,7 +609,10 @@ public class MainActivity extends Activity {
                 StudyStatsManager.showStudyStatsSheet(this, darkModeEnabled);
             });
 
-            // 2. Highlighted Quick Action: Floating Scratchpad / Calculation Board
+            // 2. Exam Command Center & EE Pet Hub Card (6 quick-jump shortcuts)
+            addStudyHubBanner(root, dark, sheet);
+
+            // 3. Highlighted Quick Action: Floating Scratchpad / Calculation Board
             boolean hasDraft = scratchpadOverlay != null && scratchpadOverlay.hasStrokes();
             addQuickToolItem(root,
                     hasDraft ? "✍️ 繼續手寫算式板（已保留算式）" : "✍️ 開啟手寫草稿紙／算式板",
@@ -673,6 +676,128 @@ public class MainActivity extends Activity {
             sheet.show();
         } catch (Throwable ignored) {
         }
+    }
+
+    private void addStudyHubBanner(LinearLayout parent, boolean dark, Dialog sheet) {
+        EEPetManager.PetState pet = EEPetManager.getState(this);
+        StudyHubStore.CountdownItem nearest = StudyHubStore.getNearestUpcomingCountdown(this);
+        List<StudyHubStore.ChecklistItem> checklist = StudyHubStore.loadChecklist(this);
+        int doneTasks = 0;
+        for (StudyHubStore.ChecklistItem c : checklist) {
+            if (c.done) doneTasks++;
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(13), dp(14), dp(13));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(dark ? Color.parseColor("#16213A") : Color.parseColor("#F8FAFC"));
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), dark ? Color.argb(46, 147, 197, 253) : Color.parseColor("#CBD5E1"));
+        card.setBackground(bg);
+
+        // Header row
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        headRow.setOnClickListener(v -> {
+            sheet.dismiss();
+            openStudyHub(StudyHubActivity.TAB_PET);
+        });
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText("⚡ 考前衝刺中心");
+        titleTv.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titleCol.addView(titleTv);
+
+        String countdownSummary;
+        if (nearest != null) {
+            int d = nearest.daysRemainingFrom(java.util.Calendar.getInstance());
+            countdownSummary = d > 0
+                    ? ("⏳ " + nearest.title + " 剩 " + d + " 天")
+                    : (d == 0 ? ("🔥 今天就是 " + nearest.title + "！") : ("⏳ " + nearest.title + " 已結束"));
+        } else {
+            countdownSummary = "⏳ 尚未設定倒數";
+        }
+        String checkSummary = checklist.isEmpty() ? "" : ("  •  ✅ " + doneTasks + "/" + checklist.size());
+
+        TextView subTv = new TextView(this);
+        subTv.setText(countdownSummary + checkSummary);
+        subTv.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#475569"));
+        subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(2);
+        titleCol.addView(subTv, sLp);
+        headRow.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView petPill = new TextView(this);
+        petPill.setText("🐾 Lv." + pet.level + " · " + pet.batteryPercent + "%");
+        petPill.setTextColor(Color.parseColor(dark ? "#FEF08A" : "#B45309"));
+        petPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        petPill.setTypeface(Typeface.DEFAULT_BOLD);
+        petPill.setPadding(dp(9), dp(4), dp(9), dp(4));
+        GradientDrawable ppBg = new GradientDrawable();
+        ppBg.setColor(dark ? Color.argb(46, 250, 204, 21) : Color.parseColor("#FEF3C7"));
+        ppBg.setCornerRadius(dp(999));
+        ppBg.setStroke(dp(1), dark ? Color.argb(90, 250, 204, 21) : Color.parseColor("#FDE68A"));
+        petPill.setBackground(ppBg);
+        headRow.addView(petPill);
+        card.addView(headRow);
+
+        // 2x3 Quick Jump Grid
+        String[][] tiles = {
+                {"🐾 EE寵物", String.valueOf(StudyHubActivity.TAB_PET)},
+                {"⏳ 倒數牌", String.valueOf(StudyHubActivity.TAB_COUNTDOWN)},
+                {"✅ 複習清單", String.valueOf(StudyHubActivity.TAB_CHECKLIST)},
+                {"🗓️ 考程課表", String.valueOf(StudyHubActivity.TAB_SCHEDULE)},
+                {"🗒️ 便利貼", String.valueOf(StudyHubActivity.TAB_NOTES)},
+                {"📷 重點圖庫", String.valueOf(StudyHubActivity.TAB_PHOTOS)}
+        };
+
+        for (int r = 0; r < 2; r++) {
+            LinearLayout gridRow = new LinearLayout(this);
+            gridRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams grLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            grLp.topMargin = dp(r == 0 ? 10 : 7);
+
+            for (int c = 0; c < 3; c++) {
+                int idx = r * 3 + c;
+                final int targetTab = Integer.parseInt(tiles[idx][1]);
+                TextView tile = new TextView(this);
+                tile.setText(tiles[idx][0]);
+                tile.setGravity(Gravity.CENTER);
+                tile.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#1E293B"));
+                tile.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                tile.setTypeface(Typeface.DEFAULT_BOLD);
+                tile.setPadding(dp(6), dp(9), dp(6), dp(9));
+                GradientDrawable tBg = new GradientDrawable();
+                tBg.setColor(dark ? Color.parseColor("#1E2C4D") : Color.WHITE);
+                tBg.setCornerRadius(dp(11));
+                tBg.setStroke(dp(1), dark ? Color.argb(38, 148, 163, 184) : Color.parseColor("#E2E8F0"));
+                tile.setBackground(tBg);
+                tile.setOnClickListener(v -> {
+                    sheet.dismiss();
+                    openStudyHub(targetTab);
+                });
+
+                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (c < 2) tLp.rightMargin = dp(7);
+                gridRow.addView(tile, tLp);
+            }
+            card.addView(gridRow, grLp);
+        }
+
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.bottomMargin = dp(10);
+        parent.addView(card, cLp);
     }
 
     private void addStudyStreakBanner(LinearLayout parent, boolean dark, View.OnClickListener onClick) {
@@ -862,6 +987,16 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rLp.bottomMargin = dp(8);
         parent.addView(row, rLp);
+    }
+
+    private void openStudyHub(int initialTab) {
+        try {
+            Intent intent = new Intent(this, StudyHubActivity.class);
+            intent.putExtra(StudyHubActivity.EXTRA_INITIAL_TAB, initialTab);
+            startActivity(intent);
+        } catch (Throwable e) {
+            Toast.makeText(this, "無法開啟考前衝刺中心", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void openReminderManager() {

@@ -399,6 +399,10 @@ public final class ReminderManager {
         cancelNotification(context, id);
         if (target != null) {
             saveReminders(context, items);
+            try {
+                EEPetManager.rewardStudyMilestone(context, 12, 8);
+            } catch (Throwable ignored) {
+            }
             if (target.enabled) {
                 scheduleNextAlarm(context, target, true);
             } else {
