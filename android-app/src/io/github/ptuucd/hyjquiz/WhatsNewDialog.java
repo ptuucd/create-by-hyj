@@ -34,14 +34,14 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"📢", "#FEF3C7", "系統公告手機訊息推播通知",
-                    "重要公告支援直接推送至手機狀態列，點開即可查看完整內容或一鍵標記已讀，並貼心提供通知權限設定引導。"},
-            {"⚡", "#DBEAFE", "EE 寵物每日寫題經驗上限提升至 500 點",
-                    "寫題目累計的寵物經驗每日上限由 120 點大幅提升至 500 點，刷題衝刺升級 Lv.6～Lv.10 更過癮！"},
-            {"🌠", "#EDE9FE", "Lv.6～Lv.10 進階型態＋寫題陪伴＋深色重製",
-                    "完整支援 10 階進化型態與外觀自由搭配、題庫頁浮動陪伴寵物、深色高對比題目配色、滑動導覽列與全彈窗下拉關閉。"},
-            {"🛠️", "#DCFCE7", "常態性維護與體驗優化",
-                    "例行系統穩定度調整與效能細節優化。"}
+            {"🌌", "#DBEAFE", "升等解鎖 10 款動態全景舞台背景",
+                    "從靜謐電室、霓虹夜景、星空、極光雪峰、月下櫻庭到創世極光殿，每升一階解鎖一款動態背景，可於「換裝」自由切換與預覽！"},
+            {"⚔️", "#EDE9FE", "全新帥氣頭飾＆背飾光武・6 槽位獨立自由混搭",
+                    "不再全部硬疊雜亂！新增電競耳機、雷皇王冠、雷神額飾、賽博電角、量子光環與幻能披風、機械光翼、雙雷光刃、浮游光翼砲、雷紋神輪，全數獨立自由選配或關閉。"},
+            {"📢", "#FEF3C7", "系統公告手機推播＆每日刷題經驗上限 500 點",
+                    "重要公告直接以手機狀態列訊息通知送達，寫題目每日寵物經驗上限提升至 500 點，升級解鎖更快速！"},
+            {"🛠️", "#DCFCE7", "常態性維護與視覺對比優化",
+                    "強化寵物臉部高對比與 3D 立體光澤表現，以及例行系統穩定度優化。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -79,7 +79,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 17L;
+        return 18L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

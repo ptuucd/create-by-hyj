@@ -41,8 +41,11 @@ public final class EEPetManager {
     private static final String KEY_COLOR_THEME = "pet_color_theme";
     private static final String KEY_BODY_STYLE = "pet_body_style";
     private static final String KEY_EYE_STYLE = "pet_eye_style";
-    private static final String KEY_ACCESSORY_STYLE = "pet_accessory_style";
+    private static final String KEY_ACCESSORY_STYLE = "pet_accessory_style"; // legacy fallback
     private static final String KEY_EQUIPPED_FORM_LV = "pet_equipped_form_lv"; // 0 = auto highest
+    private static final String KEY_BACKGROUND_STYLE = "pet_background_style"; // 0 = auto match level, 1..10 = unlocked backdrop
+    private static final String KEY_HEAD_STYLE = "pet_head_style";             // 0 = auto, 1 = none, 2..6 = specific headpiece
+    private static final String KEY_BACK_STYLE = "pet_back_style";             // 0 = auto, 1 = none, 2..6 = specific back gear
     private static final String KEY_COMPANION_ENABLED = "pet_quiz_companion_enabled";
     private static final String KEY_COMPANION_SNAP_RIGHT = "pet_companion_snap_right";
     private static final String KEY_COMPANION_Y_RATIO = "pet_companion_y_ratio";
@@ -88,21 +91,34 @@ public final class EEPetManager {
     };
 
     public static final String[] STAGE_ICONS = {
-            "✨", "⚡", "👑", "🪽", "🌩️",
-            "⚔️", "🔥", "🌌", "☄️", "🌠"
+            "⚡", "🌅", "🌃", "🌙", "🏔️",
+            "⛈️", "🌸", "💠", "🪐", "👑"
+    };
+
+    public static final String[] STAGE_BACKDROP_NAMES = {
+            "⚡ 靜謐電室",
+            "🌅 晨曦微光",
+            "🌃 霓虹夜景",
+            "🌙 靜謐星空",
+            "🏔️ 極光雪峰",
+            "⛈️ 雷霆雲海",
+            "🌸 月下櫻庭",
+            "💠 量子視界",
+            "🪐 深空星雲",
+            "👑 創世極光殿"
     };
 
     public static final String[] STAGE_TRAITS = {
-            "初心電能核心",
-            "脈衝天線・單軌星核",
-            "黃金雷冠・能量增幅",
-            "雙側電漿閃電翼",
-            "寶石雷冠・雷霆光環",
-            "戰術肩甲・雙雷光刃",
-            "六芒電磁陣・蒼龍雙翼",
-            "雙層量子軌道・超導角",
-            "六翼熾天雷翅・浮游雷槍",
-            "極光星環・創世雷霆領域"
+            "解鎖背景：⚡ 靜謐電室・基礎機體與配色",
+            "解鎖背景：🌅 晨曦微光 ＋ 頭飾 🎧 電競耳機",
+            "解鎖背景：🌃 霓虹夜景 ＋ 頭飾 👑 雷皇王冠",
+            "解鎖背景：🌙 靜謐星空 ＋ 背飾 🧣 幻能披風",
+            "解鎖背景：🏔️ 極光雪峰 ＋ 背飾 🪽 機械光翼",
+            "解鎖背景：⛈️ 雷霆雲海 ＋ 頭飾 ⚡ 雷神額飾 ＋ 背飾 ⚔️ 雙雷光刃",
+            "解鎖背景：🌸 月下櫻庭 ＋ 頭飾 😈 賽博電角",
+            "解鎖背景：💠 量子視界 ＋ 背飾 💠 浮游光翼砲",
+            "解鎖背景：🪐 深空星雲 ＋ 頭飾 💫 量子光環",
+            "解鎖背景：👑 創世極光殿 ＋ 背飾 ⭕ 雷紋神輪"
     };
 
     public static final String[] COLOR_THEME_NAMES = {
@@ -128,12 +144,36 @@ public final class EEPetManager {
             "😎 酷炫墨鏡"
     };
 
+    // Headpieces: 0=Auto, 1=None, 2..6=Specific Badass Headgear
+    public static final String[] HEAD_STYLE_NAMES = {
+            "⚡ 依等級自動",
+            "🚫 無頭飾",
+            "🎧 電競耳機",
+            "👑 雷皇王冠",
+            "⚡ 雷神額飾",
+            "😈 賽博電角",
+            "💫 量子光環"
+    };
+    public static final int[] HEAD_UNLOCK_LEVELS = {1, 1, 2, 3, 6, 7, 9};
+
+    // Back Gear / Weapons: 0=Auto, 1=None, 2..6=Specific Badass Back Equipment
+    public static final String[] BACK_STYLE_NAMES = {
+            "⚡ 依等級自動",
+            "🚫 無背飾",
+            "🧣 幻能披風",
+            "🪽 機械光翼",
+            "⚔️ 雙雷光刃",
+            "💠 浮游光翼砲",
+            "⭕ 雷紋神輪"
+    };
+    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10};
+
     public static final String[] ACCESSORY_STYLE_NAMES = {
             "⚡ 依等級自動",
-            "🪽 雷電雙翼",
-            "👑 皇冠光環",
-            "⚔️ 雙雷光刃",
-            "🌌 簡約電核"
+            "🪽 機械光翼",
+            "👑 雷皇王冠",
+            "💫 量子光環",
+            "✨ 純淨極簡"
     };
 
     private static final String[] QUOTES_HIGH = {
@@ -184,20 +224,56 @@ public final class EEPetManager {
     private EEPetManager() {
     }
 
+    public static int defaultHeadForLevel(int lv) {
+        if (lv <= 1) return 1; // None
+        if (lv == 2) return 2; // Gaming Headphones
+        if (lv <= 5) return 3; // Thunder Crown
+        if (lv == 6 || lv == 8) return 4; // V-Fin Mecha Crest
+        if (lv == 7) return 5; // Cyber Horns
+        if (lv == 9) return 6; // Quantum Halo
+        return 3;              // Lv.10 Imperial Crown
+    }
+
+    public static int defaultBackForLevel(int lv) {
+        if (lv <= 3) return 1; // None
+        if (lv == 4) return 2; // Energy Cape
+        if (lv == 5 || lv == 7 || lv == 9) return 3; // Mecha Energy Wings
+        if (lv == 6) return 4; // Twin Plasma Katanas
+        if (lv == 8) return 5; // Floating Fin Funnels
+        return 6;              // Lv.10 Raijin Thunder Ring
+    }
+
     public static final class PetAppearance {
         public final int colorTheme;      // 0..5
         public final int bodyStyle;       // 0..3
         public final int eyeStyle;        // 0..3
-        public final int accessoryStyle;  // 0..4
+        public final int accessoryStyle;  // legacy 0..4
         public final int equippedFormLv;  // 0 = auto highest, 1..10 = locked unlocked form
+        public final int backgroundStyle; // 0 = follow level, 1..10 = unlocked scenic backdrop
+        public final int headStyle;       // 0 = auto, 1 = none, 2..6 = headpiece
+        public final int backStyle;       // 0 = auto, 1 = none, 2..6 = back gear
 
         public PetAppearance(int colorTheme, int bodyStyle, int eyeStyle,
                              int accessoryStyle, int equippedFormLv) {
+            this(colorTheme, bodyStyle, eyeStyle, accessoryStyle, equippedFormLv, 0, 0, 0);
+        }
+
+        public PetAppearance(int colorTheme, int bodyStyle, int eyeStyle,
+                             int accessoryStyle, int equippedFormLv, int backgroundStyle) {
+            this(colorTheme, bodyStyle, eyeStyle, accessoryStyle, equippedFormLv, backgroundStyle, 0, 0);
+        }
+
+        public PetAppearance(int colorTheme, int bodyStyle, int eyeStyle,
+                             int accessoryStyle, int equippedFormLv, int backgroundStyle,
+                             int headStyle, int backStyle) {
             this.colorTheme = clamp(colorTheme, 0, COLOR_THEME_NAMES.length - 1);
             this.bodyStyle = clamp(bodyStyle, 0, BODY_STYLE_NAMES.length - 1);
             this.eyeStyle = clamp(eyeStyle, 0, EYE_STYLE_NAMES.length - 1);
             this.accessoryStyle = clamp(accessoryStyle, 0, ACCESSORY_STYLE_NAMES.length - 1);
             this.equippedFormLv = clamp(equippedFormLv, 0, MAX_LEVEL);
+            this.backgroundStyle = clamp(backgroundStyle, 0, MAX_LEVEL);
+            this.headStyle = clamp(headStyle, 0, HEAD_STYLE_NAMES.length - 1);
+            this.backStyle = clamp(backStyle, 0, BACK_STYLE_NAMES.length - 1);
         }
 
         public int resolveDisplayLevel(int actualLevel) {
@@ -205,6 +281,33 @@ public final class EEPetManager {
                 return equippedFormLv;
             }
             return clamp(actualLevel, 1, MAX_LEVEL);
+        }
+
+        public int resolveBackdropLevel(int actualLevel) {
+            if (backgroundStyle >= 1 && backgroundStyle <= actualLevel) {
+                return backgroundStyle;
+            }
+            return resolveDisplayLevel(actualLevel);
+        }
+
+        public int resolveEffectiveHead(int actualLevel, int displayLevel) {
+            if (headStyle == 1) return 1;
+            if (headStyle >= 2 && headStyle < HEAD_UNLOCK_LEVELS.length) {
+                if (actualLevel >= HEAD_UNLOCK_LEVELS[headStyle]) {
+                    return headStyle;
+                }
+            }
+            return defaultHeadForLevel(displayLevel);
+        }
+
+        public int resolveEffectiveBack(int actualLevel, int displayLevel) {
+            if (backStyle == 1) return 1;
+            if (backStyle >= 2 && backStyle < BACK_UNLOCK_LEVELS.length) {
+                if (actualLevel >= BACK_UNLOCK_LEVELS[backStyle]) {
+                    return backStyle;
+                }
+            }
+            return defaultBackForLevel(displayLevel);
         }
     }
 
@@ -247,6 +350,18 @@ public final class EEPetManager {
 
         public int effectiveDisplayLevel() {
             return appearance.resolveDisplayLevel(level);
+        }
+
+        public int effectiveBackdropLevel() {
+            return appearance.resolveBackdropLevel(level);
+        }
+
+        public int effectiveHeadStyle() {
+            return appearance.resolveEffectiveHead(level, effectiveDisplayLevel());
+        }
+
+        public int effectiveBackStyle() {
+            return appearance.resolveEffectiveBack(level, effectiveDisplayLevel());
         }
     }
 
@@ -374,17 +489,34 @@ public final class EEPetManager {
     }
 
     private static PetAppearance loadAppearance(SharedPreferences prefs) {
+        int legacyAcc = prefs.getInt(KEY_ACCESSORY_STYLE, 0);
+        int defaultHead = (legacyAcc == 4) ? 1 : 0;
+        int defaultBack = (legacyAcc == 4) ? 1 : 0;
         return new PetAppearance(
                 prefs.getInt(KEY_COLOR_THEME, 0),
                 prefs.getInt(KEY_BODY_STYLE, 0),
                 prefs.getInt(KEY_EYE_STYLE, 0),
-                prefs.getInt(KEY_ACCESSORY_STYLE, 0),
-                prefs.getInt(KEY_EQUIPPED_FORM_LV, 0)
+                legacyAcc,
+                prefs.getInt(KEY_EQUIPPED_FORM_LV, 0),
+                prefs.getInt(KEY_BACKGROUND_STYLE, 0),
+                prefs.getInt(KEY_HEAD_STYLE, defaultHead),
+                prefs.getInt(KEY_BACK_STYLE, defaultBack)
         );
     }
 
     public static synchronized void saveAppearance(Context ctx, int colorTheme, int bodyStyle,
                                                    int eyeStyle, int accessoryStyle, int equippedFormLv) {
+        SharedPreferences p = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        saveAppearance(ctx, colorTheme, bodyStyle, eyeStyle, accessoryStyle, equippedFormLv,
+                p.getInt(KEY_BACKGROUND_STYLE, 0),
+                p.getInt(KEY_HEAD_STYLE, 0),
+                p.getInt(KEY_BACK_STYLE, 0));
+    }
+
+    public static synchronized void saveAppearance(Context ctx, int colorTheme, int bodyStyle,
+                                                   int eyeStyle, int accessoryStyle,
+                                                   int equippedFormLv, int backgroundStyle,
+                                                   int headStyle, int backStyle) {
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putInt(KEY_COLOR_THEME, clamp(colorTheme, 0, COLOR_THEME_NAMES.length - 1))
@@ -392,6 +524,9 @@ public final class EEPetManager {
                 .putInt(KEY_EYE_STYLE, clamp(eyeStyle, 0, EYE_STYLE_NAMES.length - 1))
                 .putInt(KEY_ACCESSORY_STYLE, clamp(accessoryStyle, 0, ACCESSORY_STYLE_NAMES.length - 1))
                 .putInt(KEY_EQUIPPED_FORM_LV, clamp(equippedFormLv, 0, MAX_LEVEL))
+                .putInt(KEY_BACKGROUND_STYLE, clamp(backgroundStyle, 0, MAX_LEVEL))
+                .putInt(KEY_HEAD_STYLE, clamp(headStyle, 0, HEAD_STYLE_NAMES.length - 1))
+                .putInt(KEY_BACK_STYLE, clamp(backStyle, 0, BACK_STYLE_NAMES.length - 1))
                 .apply();
     }
 
@@ -399,6 +534,13 @@ public final class EEPetManager {
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putInt(KEY_EQUIPPED_FORM_LV, clamp(formLv, 0, MAX_LEVEL))
+                .apply();
+    }
+
+    public static synchronized void setBackgroundStyle(Context ctx, int backgroundStyle) {
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_BACKGROUND_STYLE, clamp(backgroundStyle, 0, MAX_LEVEL))
                 .apply();
     }
 
