@@ -422,7 +422,7 @@
         <div class="form-group">
           <label>4. 廣播內容（網頁版會彈窗提示；App 版會以手機訊息通知送出）</label>
           <textarea id="notice-msg-input" rows="3" placeholder="輸入要廣播的通知訊息內容..."></textarea>
-          <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__、----- 分隔線</div>
+          <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、&gt; 引用、**粗體**、*斜體*、***粗斜體***、__底線__、~~刪除線~~、`公式`、----- 分隔線</div>
         </div>
         <button type="button" id="send-notice-btn" class="btn" onclick="submitAdminNotice()">📣 立即發送廣播通知</button>
       </div>
@@ -564,7 +564,7 @@
         <div class="form-group">
           <label>網站副標題（選填，支援直接按 Enter 換行）</label>
           <textarea id="cfg-subtitle" rows="3" placeholder="可按 Enter 換行輸入多行公告或警語..."></textarea>
-          <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__、----- 分隔線</div>
+          <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、&gt; 引用、**粗體**、*斜體*、***粗斜體***、__底線__、~~刪除線~~、`公式`、----- 分隔線</div>
         </div>
       </div>
 
@@ -743,7 +743,7 @@
           </div>
           <div id="post-editor" class="rich-editor-area" contenteditable="true" data-placeholder="在此輸入筆記或文章內容，可點上方「🖼️ 插入圖片」一次多選照片，或直接按 Ctrl+V 貼上截圖..."></div>
         </div>
-        <div class="hyj-md-hint">✨ 同時支援直接輸入 Discord 語法：# / ## / ###（需加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__、----- 分隔線</div>
+        <div class="hyj-md-hint">✨ 同時支援直接輸入 Discord 語法：# / ## / ###（需加空格）、- 清單、&gt; 引用、**粗體**、*斜體*、***粗斜體***、__底線__、~~刪除線~~、`公式`、----- 分隔線</div>
       </div>
 
       <details style="margin-bottom:16px; font-size:13px; color:#64748b;">
@@ -920,7 +920,7 @@
         <div id="ue-notice-custom-box" style="display:none; margin-top:8px;">
           <input type="text" id="ue-notice-title" placeholder="通知標題（例：暱稱重製 / 管理員權限異動）" style="margin-bottom:6px;" />
           <textarea id="ue-notice-msg" rows="2" placeholder="可選填通知內容（留白將自動帶入系統說明）"></textarea>
-          <div class="hyj-md-hint">✨ 支援 Discord 語法（# / ## / ### 需加空格、- 清單、**粗體**、*斜體*、__底線__、-----）</div>
+          <div class="hyj-md-hint">✨ 支援 Discord 語法（# / ## / ### 需加空格、- 清單、&gt; 引用、**粗體**、*斜體*、__底線__、~~刪除線~~、`公式`、-----）</div>
         </div>
       </div>
 
@@ -1033,7 +1033,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=9"></script>
+  <script src="./hyj-sync.js?v=10"></script>
   <script>
     const CONFIG = {
       owner: 'ptuucd',
@@ -1097,6 +1097,9 @@
     let pendingDeleteCatIndex = -1;
 
     const editorEl = document.getElementById('post-editor');
+    if (window.HYJ_SYNC && window.HYJ_SYNC.attachMarkdownToolbar) {
+      ['notice-msg-input', 'cfg-subtitle', 'ue-notice-msg'].forEach(id => window.HYJ_SYNC.attachMarkdownToolbar(id));
+    }
     const wrapperEl = document.getElementById('editor-wrapper');
 
     function markEditorDirty() {
@@ -1333,7 +1336,7 @@
     function sanitizePastedHtml(htmlStr) {
       const cleanedRaw = String(htmlStr || '').replace(/<!--[\s\S]*?-->/g, '');
       const doc = new DOMParser().parseFromString(cleanedRaw, 'text/html');
-      doc.querySelectorAll('script, style, meta, link, template, iframe, object, embed, svg, math, form').forEach(el => el.remove());
+      doc.querySelectorAll('script, style, meta, link, template, noscript, noembed, xmp, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
           const name = attr.name.toLowerCase();
@@ -1353,12 +1356,13 @@
             if (safeProps.length > 0) el.setAttribute('style', safeProps.join(';'));
             else el.removeAttribute('style');
           }
-          if ((name === 'href' || name === 'xlink:href') && /^\s*(javascript|vbscript|data):/i.test(attr.value)) {
+          const normAttrUrl = String(attr.value || '').replace(/[\u0000-\u0020]+/g, '');
+          if ((name === 'href' || name === 'xlink:href') && /^(javascript|vbscript|data):/i.test(normAttrUrl)) {
             el.removeAttribute(attr.name);
           }
           if (name === 'src') {
-            if (/^\s*(javascript|vbscript):/i.test(attr.value)) el.removeAttribute(attr.name);
-            if (/^\s*data:/i.test(attr.value) && !/^\s*data:image\/(png|jpe?g|gif|webp);/i.test(attr.value)) el.removeAttribute(attr.name);
+            if (/^(javascript|vbscript):/i.test(normAttrUrl)) el.removeAttribute(attr.name);
+            if (/^data:/i.test(normAttrUrl) && !/^data:image\/(png|jpe?g|gif|webp);/i.test(normAttrUrl)) el.removeAttribute(attr.name);
           }
         });
       });
@@ -1367,22 +1371,25 @@
 
     function sanitizeAdminEditorHtml(raw, renderMarkdown) {
       const str = String(raw || '');
-      if (renderMarkdown && !/<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str)) {
+      const hasHtmlOrEntity = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str)
+        || /&(lt|gt|amp|quot|nbsp|#\d+|#x[0-9a-f]+);/i.test(str);
+      if (renderMarkdown && !hasHtmlOrEntity) {
         return (window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown)
           ? window.HYJ_SYNC.renderDiscordMarkdown(str)
           : escapeHtml(str).replace(/\n/g, '<br>');
       }
       const doc = new DOMParser().parseFromString(str, 'text/html');
-      doc.querySelectorAll('script, style, link, meta, template, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
+      doc.querySelectorAll('script, style, link, meta, template, noscript, noembed, xmp, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
           const name = attr.name.toLowerCase();
           const val = String(attr.value || '');
+          const normUrl = val.replace(/[\u0000-\u0020]+/g, '');
           if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') el.removeAttribute(attr.name);
-          if ((name === 'href' || name === 'xlink:href') && /^\s*(javascript|vbscript|data):/i.test(val)) el.removeAttribute(attr.name);
+          if ((name === 'href' || name === 'xlink:href') && /^(javascript|vbscript|data):/i.test(normUrl)) el.removeAttribute(attr.name);
           if (name === 'src') {
-            if (/^\s*(javascript|vbscript):/i.test(val)) el.removeAttribute(attr.name);
-            if (/^\s*data:/i.test(val) && !/^\s*data:image\/(png|jpe?g|gif|webp);/i.test(val)) el.removeAttribute(attr.name);
+            if (/^(javascript|vbscript):/i.test(normUrl)) el.removeAttribute(attr.name);
+            if (/^data:/i.test(normUrl) && !/^data:image\/(png|jpe?g|gif|webp);/i.test(normUrl)) el.removeAttribute(attr.name);
           }
         });
       });
@@ -2695,6 +2702,7 @@
     function syncFormFromData() {
       document.getElementById('cfg-title').value = siteData.siteTitle || '';
       document.getElementById('cfg-subtitle').value = siteData.siteSubtitle || '';
+      if (window.HYJ_SYNC && window.HYJ_SYNC.resetMarkdownPreview) window.HYJ_SYNC.resetMarkdownPreview('cfg-subtitle');
       document.getElementById('cfg-sug-url').value = siteData.suggestionApiUrl || '';
       document.getElementById('cfg-user-sync-url').value = siteData.userSyncApiUrl || '';
       document.getElementById('cfg-google-client-id').value = siteData.googleClientId || '';
@@ -3010,6 +3018,7 @@
       document.getElementById('ue-notice-custom-box').style.display = 'none';
       document.getElementById('ue-notice-title').value = '';
       document.getElementById('ue-notice-msg').value = '';
+      if (window.HYJ_SYNC && window.HYJ_SYNC.resetMarkdownPreview) window.HYJ_SYNC.resetMarkdownPreview('ue-notice-msg');
       document.getElementById('user-edit-modal').style.display = 'flex';
     }
 
@@ -3214,6 +3223,7 @@
           });
         }
         document.getElementById('notice-msg-input').value = '';
+        if (window.HYJ_SYNC && window.HYJ_SYNC.resetMarkdownPreview) window.HYJ_SYNC.resetMarkdownPreview('notice-msg-input');
         noticeSelectedUids.clear();
         renderNoticeUserPicker();
         const doneMsg = platform === 'app'
@@ -4059,7 +4069,7 @@
       const fileInput = document.getElementById('post-image');
 
       if (!title || (!plainText && !hasMediaOrTable)) { alert('請填寫文章標題與內容！'); return; }
-      if (linkUrl && /^\s*(javascript|vbscript|data):/i.test(linkUrl)) {
+      if (linkUrl && /^(javascript|vbscript|data):/i.test(linkUrl.replace(/[\u0000-\u0020]+/g, ''))) {
         alert('按鈕網址格式不安全，請使用 https:// 或 http:// 開頭的網址！');
         return;
       }
@@ -4129,7 +4139,8 @@
       document.getElementById('post-title').value = post.title;
 
       const raw = String(post.content || '');
-      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|blockquote|hr|code|pre|mark)\b/i.test(raw);
+      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(raw)
+        || /&(lt|gt|amp|quot|nbsp|#\d+|#x[0-9a-f]+);/i.test(raw);
       editorEl.innerHTML = hasHtmlTag ? sanitizeAdminEditorHtml(raw) : escapeHtml(raw).replace(/\n/g, '<br>');
 
       document.getElementById('post-link-text').value = post.linkText || '';
@@ -4166,7 +4177,8 @@
       document.getElementById('post-title').value = `${post.title} (複製)`;
 
       const raw = String(post.content || '');
-      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|blockquote|hr|code|pre|mark)\b/i.test(raw);
+      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(raw)
+        || /&(lt|gt|amp|quot|nbsp|#\d+|#x[0-9a-f]+);/i.test(raw);
       editorEl.innerHTML = hasHtmlTag ? sanitizeAdminEditorHtml(raw) : escapeHtml(raw).replace(/\n/g, '<br>');
 
       document.getElementById('post-link-text').value = post.linkText || '';

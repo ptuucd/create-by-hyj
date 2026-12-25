@@ -109,7 +109,15 @@
       .hyj-md-ul li { margin: 2px 0; }
       .hyj-md-li { position: relative; padding-left: 16px; margin: 2px 0; }
       .hyj-md-li::before { content: "•"; position: absolute; left: 2px; font-weight: 700; opacity: 0.85; }
+      .hyj-md-quote { margin: 5px 0; padding: 4px 10px; border-left: 3.5px solid #3b82f6; background: rgba(59, 130, 246, 0.08); border-radius: 0 6px 6px 0; }
+      .hyj-md-code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.9em; background: rgba(100, 116, 139, 0.16); padding: 1px 5px; border-radius: 4px; }
       .hyj-md-hint { font-size: 12px; color: #64748b; margin-top: 5px; line-height: 1.5; }
+      .hyj-md-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
+      .hyj-md-btn { border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-size: 11.5px; font-weight: 700; padding: 3px 8px; border-radius: 6px; cursor: pointer; line-height: 1.3; font-family: inherit; transition: 0.15s; }
+      .hyj-md-btn:hover { background: #e2e8f0; border-color: #94a3b8; }
+      .hyj-md-btn-preview { margin-left: auto; background: #dbeafe; border-color: #93c5fd; color: #1d4ed8; }
+      .hyj-md-btn-preview:hover { background: #bfdbfe; }
+      .hyj-md-preview-box { display: none; min-height: 76px; padding: 10px 12px; border: 1.5px solid #93c5fd; border-radius: 8px; background: #f8fafc; color: #1e293b; font-size: 14px; line-height: 1.65; word-break: break-word; }
     `;
     (document.head || document.documentElement).appendChild(style);
   }
@@ -127,13 +135,23 @@
     while (j <= n - d.length) {
       const c = s[j];
       if (c === '\\') { j += 2; continue; }
+      if (c === '`') {
+        const endTick = s.indexOf('`', j + 1);
+        if (endTick > j + 1) { j = endTick + 1; continue; }
+      }
       if (s.startsWith(d, j) && j > from && !/\s/.test(s[j - 1])) {
         if (d === '*') {
           let run = 1;
           while (j + run < n && s[j + run] === '*') run++;
           if (run === 1) return j;
+          if (run === 3 && mdHasInnerOpener(s, '**', from, j)) return j + 2;
           j += run;
           continue;
+        }
+        if (d === '**') {
+          let run = 2;
+          while (j + run < n && s[j + run] === '*') run++;
+          if (run === 3 && mdHasInnerOpener(s, '*', from, j)) return j + 1;
         }
         return j;
       }
@@ -148,15 +166,47 @@
     return -1;
   }
 
+  function mdHasInnerOpener(s, marker, from, to) {
+    for (let k = from; k <= to - marker.length; k++) {
+      const c = s[k];
+      if (c === '\\') { k++; continue; }
+      if (c === '`') {
+        const endTick = s.indexOf('`', k + 1);
+        if (endTick > k + 1 && endTick < to) { k = endTick; continue; }
+      }
+      if (c === '*') {
+        let run = 1;
+        while (k + run < to && s[k + run] === '*') run++;
+        if (run === marker.length && k + run < to && !/\s/.test(s[k + run])) return true;
+        k += run - 1;
+      }
+    }
+    return false;
+  }
+
   function renderDiscordInlineHtml(s) {
     let out = '';
     const n = s.length;
     let p = 0;
     while (p < n) {
       const c = s[p];
-      if (c === '\\' && p + 1 < n && '\\*_#-'.includes(s[p + 1])) {
+      if (c === '\\' && p + 1 < n && '\\*_#-~`>'.includes(s[p + 1])) {
         out += escapeHtml(s[p + 1]);
         p += 2;
+        continue;
+      }
+      if (c === '`') {
+        const closeTick = s.indexOf('`', p + 1);
+        if (closeTick > p + 1) {
+          const innerCode = s.slice(p + 1, closeTick);
+          if (innerCode.trim()) {
+            out += '<code class="hyj-md-code">' + escapeHtml(innerCode) + '</code>';
+            p = closeTick + 1;
+            continue;
+          }
+        }
+        out += '`';
+        p++;
         continue;
       }
       if (c === '*') {
@@ -227,6 +277,20 @@
         p++;
         continue;
       }
+      if (c === '~' && s.startsWith('~~', p)) {
+        const startS = p + 2;
+        if (startS < n && !/\s/.test(s[startS])) {
+          const closeS = mdFindClose(s, '~~', startS);
+          if (closeS > startS) {
+            out += '<s>' + renderDiscordInlineHtml(s.slice(startS, closeS)) + '</s>';
+            p = closeS + 2;
+            continue;
+          }
+        }
+        out += '~';
+        p++;
+        continue;
+      }
       out += escapeHtml(c);
       p++;
     }
@@ -236,7 +300,7 @@
   function renderDiscordMarkdown(raw) {
     const str = String(raw || '');
     if (!str) return '';
-    if (!/[*_#\-\\]/.test(str)) {
+    if (!/[*_#\-\\~`>]/.test(str)) {
       return escapeHtml(str).replace(/\r\n|\r|\n/g, '<br>');
     }
     const rows = str.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
@@ -282,6 +346,12 @@
           continue;
         }
       }
+      if (rest.startsWith('> ') && rest.slice(2).trim()) {
+        closeList();
+        out.push('<blockquote class="hyj-md-quote">' + renderDiscordInlineHtml(rest.slice(2).trim()) + '</blockquote>');
+        prevWasPlain = false;
+        continue;
+      }
       if (rest.startsWith('- ') && rest.slice(2).trim()) {
         if (!inList) {
           out.push('<ul class="hyj-md-ul">');
@@ -312,7 +382,8 @@
         if (ch.nodeType === 3) {
           if (ch.nodeValue && ch.nodeValue.length > 0) return ch;
         } else if (ch.nodeType === 1) {
-          if (ch.tagName === 'BR' || ch.tagName === 'IMG') return null;
+          if (ch.tagName === 'BR' || ch.tagName === 'IMG' || ch.tagName === 'CODE'
+              || ch.tagName === 'PRE' || ch.tagName === 'A') return null;
           const t = firstTextNodeOf(ch);
           if (t) return t;
         }
@@ -338,9 +409,28 @@
       return false;
     }
 
+    function hasNestedContentAfterBr(el) {
+      const brs = el.querySelectorAll('br');
+      for (const br of brs) {
+        let cur = br;
+        while (cur && cur !== el) {
+          let sib = cur.nextSibling;
+          while (sib) {
+            if ((sib.nodeType === 3 && sib.nodeValue && sib.nodeValue.trim()) || sib.nodeType === 1) {
+              return true;
+            }
+            sib = sib.nextSibling;
+          }
+          cur = cur.parentNode;
+        }
+      }
+      return false;
+    }
+
     function splitBlockOnBr(el) {
       const parent = el.parentNode;
       if (!parent) return [];
+      const origStyle = el.getAttribute('style') || '';
       const pieces = [];
       let cur = [];
       for (const ch of Array.from(el.childNodes)) {
@@ -355,6 +445,7 @@
       const created = [];
       for (const nodes of pieces) {
         const d = doc.createElement('div');
+        if (origStyle) d.setAttribute('style', origStyle);
         if (nodes.length === 0) d.appendChild(doc.createElement('br'));
         else nodes.forEach(n => d.appendChild(n));
         parent.insertBefore(d, el);
@@ -371,7 +462,7 @@
         let hasMdLine = false;
         let lineBuf = '';
         const checkLine = (txt) => {
-          if (/^(#{1,3} | *- |\s*-{3,}\s*$)/.test(txt)) hasMdLine = true;
+          if (/^(#{1,3} | *> | *- |\s*-{3,}\s*$)/.test(txt)) hasMdLine = true;
         };
         for (const ch of el.childNodes) {
           if (ch.nodeType === 1 && ch.tagName === 'BR') { checkLine(lineBuf); lineBuf = ''; }
@@ -383,8 +474,10 @@
         segs.forEach(segEl => transformSimpleBlock(segEl));
         return;
       }
+      if (hasNestedContentAfterBr(el)) return;
+      const origStyle = el.getAttribute('style') || '';
       const fullTxt = el.textContent || '';
-      if (/^\s*-{3,}\s*$/.test(fullTxt) && !el.querySelector('a, img')) {
+      if (/^\s*-{3,}\s*$/.test(fullTxt) && !el.querySelector('a, img, code, pre')) {
         const hr = doc.createElement('hr');
         hr.className = 'hyj-md-hr';
         el.parentNode.replaceChild(hr, el);
@@ -401,8 +494,19 @@
         firstTn.nodeValue = val.slice(stripLen);
         const h = doc.createElement(hTag);
         h.className = hCls;
+        if (origStyle) h.setAttribute('style', origStyle);
         while (el.firstChild) h.appendChild(el.firstChild);
         el.parentNode.replaceChild(h, el);
+        return;
+      }
+      const quoteMatch = val.match(/^( *)> /);
+      if (quoteMatch && fullTxt.slice(quoteMatch[0].length).trim()) {
+        firstTn.nodeValue = val.slice(quoteMatch[0].length);
+        const bq = doc.createElement('blockquote');
+        bq.className = 'hyj-md-quote';
+        if (origStyle) bq.setAttribute('style', origStyle);
+        while (el.firstChild) bq.appendChild(el.firstChild);
+        el.parentNode.replaceChild(bq, el);
         return;
       }
       const bulletMatch = val.match(/^( *)- /);
@@ -411,6 +515,7 @@
         firstTn.nodeValue = val.slice(bulletMatch[0].length);
         const liDiv = doc.createElement('div');
         liDiv.className = 'hyj-md-li';
+        if (origStyle) liDiv.setAttribute('style', origStyle);
         if (indentLvl > 0) liDiv.style.marginLeft = (indentLvl * 16) + 'px';
         while (el.firstChild) liDiv.appendChild(el.firstChild);
         el.parentNode.replaceChild(liDiv, el);
@@ -425,7 +530,7 @@
       const hasMeaningful = seg.some(n => (n.nodeType === 3 && n.nodeValue && n.nodeValue.trim()) || (n.nodeType === 1 && n.tagName !== 'BR'));
       if (hasMeaningful) {
         const combined = seg.map(n => n.textContent || '').join('');
-        if (/^(#{1,3} | *- |\s*-{3,}\s*$)/.test(combined)) {
+        if (/^(#{1,3} | *> | *- |\s*-{3,}\s*$)/.test(combined)) {
           const wrap = doc.createElement('div');
           if (beforeNode) doc.body.insertBefore(wrap, beforeNode);
           else doc.body.appendChild(wrap);
@@ -448,9 +553,11 @@
     }
     flushSeg(null);
 
-    // Transform <p> and <div> blocks
+    // Transform <p> and <div> blocks (skip inside pre, code, li, blockquote)
     Array.from(doc.body.querySelectorAll('div, p')).forEach(el => {
-      if (!el.classList.contains('hyj-md-li')) transformSimpleBlock(el);
+      if (el.classList.contains('hyj-md-li')) return;
+      if (el.closest('pre, code, li, blockquote')) return;
+      transformSimpleBlock(el);
     });
 
     // Pass 2: inline markdown on text nodes (excluding code/pre/script/style & raw URLs)
@@ -459,7 +566,7 @@
     let cur;
     while ((cur = walker.nextNode())) {
       const val = cur.nodeValue || '';
-      if (!/[*_\\]/.test(val)) continue;
+      if (!/[*_\\~`]/.test(val)) continue;
       if (/^\s*https?:\/\//i.test(val)) continue;
       let skip = false;
       let pEl = cur.parentElement;
@@ -479,6 +586,153 @@
         while (span.firstChild) frag.appendChild(span.firstChild);
         if (tn.parentNode) tn.parentNode.replaceChild(frag, tn);
       }
+    }
+  }
+
+  function attachMarkdownToolbar(target) {
+    if (typeof document === 'undefined') return;
+    const ta = typeof target === 'string' ? document.getElementById(target) : target;
+    if (!ta || ta.dataset.hyjMdToolbarAttached === '1') return;
+    ta.dataset.hyjMdToolbarAttached = '1';
+    injectDiscordMdStyles();
+
+    const bar = document.createElement('div');
+    bar.className = 'hyj-md-bar';
+
+    const previewBox = document.createElement('div');
+    previewBox.className = 'hyj-md-preview-box';
+
+    const tools = [
+      { label: 'H1', mode: 'line', token: '# ' },
+      { label: 'H2', mode: 'line', token: '## ' },
+      { label: 'H3', mode: 'line', token: '### ' },
+      { label: '• 清單', mode: 'line', token: '- ' },
+      { label: '❝ 引用', mode: 'line', token: '> ' },
+      { label: 'B', mode: 'wrap', token: '**' },
+      { label: 'I', mode: 'wrap', token: '*', style: 'font-style:italic;' },
+      { label: 'U', mode: 'wrap', token: '__', style: 'text-decoration:underline;' },
+      { label: 'S', mode: 'wrap', token: '~~', style: 'text-decoration:line-through;' },
+      { label: '<> 公式', mode: 'wrap', token: '`' },
+      { label: '— 分隔線', mode: 'hr', token: '-----' }
+    ];
+
+    const fmtButtons = [];
+    let inPreview = false;
+
+    const applyLine = (prefix) => {
+      const val = ta.value || '';
+      let s = ta.selectionStart || 0;
+      let e = ta.selectionEnd || 0;
+      if (s > e) [s, e] = [e, s];
+      const lineStart = (s === 0) ? 0 : (val.lastIndexOf('\n', s - 1) + 1);
+      if (s === e) {
+        if (val.slice(lineStart).startsWith(prefix)) {
+          ta.value = val.slice(0, lineStart) + val.slice(lineStart + prefix.length);
+          const pos = Math.max(lineStart, s - prefix.length);
+          ta.setSelectionRange(pos, pos);
+        } else {
+          ta.value = val.slice(0, lineStart) + prefix + val.slice(lineStart);
+          ta.setSelectionRange(s + prefix.length, s + prefix.length);
+        }
+      } else {
+        let lineEnd = val.indexOf('\n', e);
+        if (lineEnd < 0) lineEnd = val.length;
+        const lines = val.slice(lineStart, lineEnd).split('\n').map(l =>
+          l.startsWith(prefix) ? l.slice(prefix.length) : prefix + l
+        );
+        const rep = lines.join('\n');
+        ta.value = val.slice(0, lineStart) + rep + val.slice(lineEnd);
+        ta.setSelectionRange(lineStart, lineStart + rep.length);
+      }
+      ta.focus();
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    const applyWrap = (tok) => {
+      const val = ta.value || '';
+      let s = ta.selectionStart || 0;
+      let e = ta.selectionEnd || 0;
+      if (s > e) [s, e] = [e, s];
+      if (s === e) {
+        ta.value = val.slice(0, s) + tok + tok + val.slice(e);
+        ta.setSelectionRange(s + tok.length, s + tok.length);
+      } else {
+        const sel = val.slice(s, e);
+        ta.value = val.slice(0, s) + tok + sel + tok + val.slice(e);
+        ta.setSelectionRange(s + tok.length, s + tok.length + sel.length);
+      }
+      ta.focus();
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    const applyHr = () => {
+      const val = ta.value || '';
+      const pos = ta.selectionStart || 0;
+      const needNl = pos > 0 && val[pos - 1] !== '\n';
+      const ins = (needNl ? '\n' : '') + '-----\n';
+      ta.value = val.slice(0, pos) + ins + val.slice(pos);
+      ta.setSelectionRange(pos + ins.length, pos + ins.length);
+      ta.focus();
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    tools.forEach(t => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hyj-md-btn';
+      btn.textContent = t.label;
+      if (t.style) btn.setAttribute('style', t.style);
+      btn.addEventListener('click', () => {
+        if (inPreview) return;
+        if (t.mode === 'line') applyLine(t.token);
+        else if (t.mode === 'wrap') applyWrap(t.token);
+        else applyHr();
+      });
+      bar.appendChild(btn);
+      fmtButtons.push(btn);
+    });
+
+    const pvBtn = document.createElement('button');
+    pvBtn.type = 'button';
+    pvBtn.className = 'hyj-md-btn hyj-md-btn-preview';
+    pvBtn.textContent = '👁️ 預覽';
+    const exitPreview = (shouldFocus) => {
+      if (!inPreview) return;
+      inPreview = false;
+      previewBox.style.display = 'none';
+      previewBox.innerHTML = '';
+      ta.style.display = '';
+      pvBtn.textContent = '👁️ 預覽';
+      fmtButtons.forEach(b => { b.disabled = false; b.style.opacity = ''; });
+      if (shouldFocus) ta.focus();
+    };
+    ta._hyjResetMdPreview = () => exitPreview(false);
+
+    pvBtn.addEventListener('click', () => {
+      if (!inPreview) {
+        inPreview = true;
+        const raw = (ta.value || '').trim();
+        previewBox.innerHTML = raw ? renderDiscordMarkdown(ta.value) : '<span style="color:#94a3b8;">（尚未輸入內容，點「✏️ 編輯」返回輸入）</span>';
+        ta.style.display = 'none';
+        previewBox.style.display = 'block';
+        pvBtn.textContent = '✏️ 編輯';
+        fmtButtons.forEach(b => { b.disabled = true; b.style.opacity = '0.45'; });
+      } else {
+        exitPreview(true);
+      }
+    });
+    bar.appendChild(pvBtn);
+
+    ta.parentNode.insertBefore(bar, ta);
+    if (ta.nextSibling) ta.parentNode.insertBefore(previewBox, ta.nextSibling);
+    else ta.parentNode.appendChild(previewBox);
+  }
+
+  function resetMarkdownPreview(target) {
+    if (typeof document === 'undefined') return;
+    const ta = typeof target === 'string' ? document.getElementById(target) : target;
+    if (ta && typeof ta._hyjResetMdPreview === 'function') {
+      ta._hyjResetMdPreview();
     }
   }
 
@@ -2744,6 +2998,8 @@
     renderDiscordMarkdown,
     renderDiscordInlineHtml,
     applyDiscordMarkdownToDoc,
+    attachMarkdownToolbar,
+    resetMarkdownPreview,
     encodeCursor,
     decodeCursor,
     extractQuizIdFromUrl,

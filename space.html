@@ -585,7 +585,7 @@
           <input type="file" id="comp-inline-img-input" accept="image/*" multiple style="display:none;" onchange="handleInlineImageFiles(this.files); this.value='';" />
           <div id="comp-editor" class="rich-editor" contenteditable="true" data-placeholder="寫點想記錄或分享的話（若只上傳影片或檔案也可以留空）..."></div>
         </div>
-        <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__、----- 分隔線</div>
+        <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、&gt; 引用、**粗體**、*斜體*、***粗斜體***、__底線__、~~刪除線~~、`公式`、----- 分隔線</div>
       </div>
 
       <div class="form-group">
@@ -688,7 +688,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=9"></script>
+  <script src="./hyj-sync.js?v=10"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -1003,26 +1003,28 @@
     function formatRichHtml(raw, renderMarkdown) {
       const str = String(raw || '');
       if (!str.trim()) return '';
-      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str);
-      if (!hasHtmlTag) {
+      const hasHtmlOrEntity = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str)
+        || /&(lt|gt|amp|quot|nbsp|#\d+|#x[0-9a-f]+);/i.test(str);
+      if (!hasHtmlOrEntity) {
         if (renderMarkdown && window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown) {
           return window.HYJ_SYNC.renderDiscordMarkdown(str);
         }
         return escapeHtml(str).replace(/\n/g, '<br>');
       }
       const doc = new DOMParser().parseFromString(str, 'text/html');
-      doc.querySelectorAll('script, style, link, meta, template, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
+      doc.querySelectorAll('script, style, link, meta, template, noscript, noembed, xmp, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
           const name = attr.name.toLowerCase();
           const val = String(attr.value || '');
+          const normUrl = val.replace(/[\u0000-\u0020]+/g, '');
           if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') el.removeAttribute(attr.name);
-          if ((name === 'href' || name === 'xlink:href') && /^\s*(javascript|vbscript|data):/i.test(val)) {
+          if ((name === 'href' || name === 'xlink:href') && /^(javascript|vbscript|data):/i.test(normUrl)) {
             el.removeAttribute(attr.name);
           }
           if (name === 'src') {
-            if (/^\s*(javascript|vbscript):/i.test(val)) el.removeAttribute(attr.name);
-            if (/^\s*data:/i.test(val) && !/^\s*data:image\/(png|jpe?g|gif|webp);/i.test(val)) el.removeAttribute(attr.name);
+            if (/^(javascript|vbscript):/i.test(normUrl)) el.removeAttribute(attr.name);
+            if (/^data:/i.test(normUrl) && !/^data:image\/(png|jpe?g|gif|webp);/i.test(normUrl)) el.removeAttribute(attr.name);
           }
         });
         if (el.tagName === 'A') {

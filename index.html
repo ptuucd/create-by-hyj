@@ -244,14 +244,14 @@
       <div class="form-group">
         <label>想說的話或建議內容</label>
         <textarea id="sug-content" rows="4" maxlength="1000" placeholder="請輸入你的建議或想法..."></textarea>
-        <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__、----- 分隔線</div>
+        <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、&gt; 引用、**粗體**、*斜體*、***粗斜體***、__底線__、~~刪除線~~、`公式`、----- 分隔線</div>
       </div>
       <button type="button" id="sug-submit-btn" class="btn" style="width:100%;" onclick="submitSuggestion()">匿名送出</button>
       <div id="sug-status" class="sug-status"></div>
     </div>
   </div>
 
-  <script src="./hyj-sync.js?v=9"></script>
+  <script src="./hyj-sync.js?v=10"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -364,6 +364,9 @@
         checkUrlHashOpen();
 
         if (window.HYJ_SYNC) {
+          if (window.HYJ_SYNC.attachMarkdownToolbar) {
+            window.HYJ_SYNC.attachMarkdownToolbar('sug-content');
+          }
           window.HYJ_SYNC.onChange(() => {
             bookmarkSet = loadBookmarks();
             updateUserAuthButton();
@@ -502,25 +505,27 @@
 
     function formatRichContent(raw) {
       const str = String(raw || '');
-      const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str);
-      if (!hasHtmlTag) {
+      const hasHtmlOrEntity = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str)
+        || /&(lt|gt|amp|quot|nbsp|#\d+|#x[0-9a-f]+);/i.test(str);
+      if (!hasHtmlOrEntity) {
         return (window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown)
           ? window.HYJ_SYNC.renderDiscordMarkdown(str)
           : escapeHtml(str).replace(/\n/g, '<br>');
       }
       const doc = new DOMParser().parseFromString(str, 'text/html');
-      doc.querySelectorAll('script, style, link, meta, template, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
+      doc.querySelectorAll('script, style, link, meta, template, noscript, noembed, xmp, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
           const name = attr.name.toLowerCase();
           const val = String(attr.value || '');
+          const normUrl = val.replace(/[\u0000-\u0020]+/g, '');
           if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') el.removeAttribute(attr.name);
-          if ((name === 'href' || name === 'xlink:href') && /^\s*(javascript|vbscript|data):/i.test(val)) {
+          if ((name === 'href' || name === 'xlink:href') && /^(javascript|vbscript|data):/i.test(normUrl)) {
             el.removeAttribute(attr.name);
           }
           if (name === 'src') {
-            if (/^\s*(javascript|vbscript):/i.test(val)) el.removeAttribute(attr.name);
-            if (/^\s*data:/i.test(val) && !/^\s*data:image\/(png|jpe?g|gif|webp);/i.test(val)) el.removeAttribute(attr.name);
+            if (/^(javascript|vbscript):/i.test(normUrl)) el.removeAttribute(attr.name);
+            if (/^data:/i.test(normUrl) && !/^data:image\/(png|jpe?g|gif|webp);/i.test(normUrl)) el.removeAttribute(attr.name);
           }
         });
         if (el.tagName === 'A') {
@@ -827,6 +832,9 @@
     function openSuggestModal() {
       const statusEl = document.getElementById('sug-status');
       statusEl.textContent = '';
+      if (window.HYJ_SYNC && window.HYJ_SYNC.resetMarkdownPreview) {
+        window.HYJ_SYNC.resetMarkdownPreview('sug-content');
+      }
       document.getElementById('suggest-modal').style.display = 'flex';
       document.body.style.overflow = 'hidden';
       setTimeout(() => document.getElementById('sug-content').focus(), 50);
@@ -864,6 +872,9 @@
         if (!result.ok) throw new Error(result.error || '傳送失敗');
 
         document.getElementById('sug-content').value = '';
+        if (window.HYJ_SYNC && window.HYJ_SYNC.resetMarkdownPreview) {
+          window.HYJ_SYNC.resetMarkdownPreview('sug-content');
+        }
         statusEl.style.color = '#16a34a';
         statusEl.textContent = '已成功匿名送出！感謝你的建議。';
         setTimeout(() => closeModal('suggest-modal'), 1400);
@@ -900,15 +911,16 @@
     });
 
     function sanitizeUrl(raw, allowDataImage = false) {
-      const s = String(raw || '').trim();
+      const s = String(raw || '').replace(/[\u0000-\u001F\u007F]+/g, '').trim();
       if (!s) return '';
-      if (/^(javascript|vbscript):/i.test(s)) return '';
-      if (/^data:/i.test(s)) {
-        return allowDataImage && /^data:image\/(png|jpe?g|gif|webp);/i.test(s) ? s : '';
+      const norm = s.replace(/[\u0000-\u0020]+/g, '');
+      if (/^(javascript|vbscript):/i.test(norm)) return '';
+      if (/^data:/i.test(norm)) {
+        return allowDataImage && /^data:image\/(png|jpe?g|gif|webp);/i.test(norm) ? s : '';
       }
       if (/^(https?:\/\/|\.{0,2}\/|#)/i.test(s)) return s;
       // 相對路徑檔名（例如 images/xxx.jpg）
-      if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return s;
+      if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(norm)) return s;
       return '';
     }
 
