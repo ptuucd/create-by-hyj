@@ -92,6 +92,397 @@
     }[m]));
   }
 
+  // ===== Shared Discord-style Markdown Renderer (XSS-safe; raw text stored unchanged) =====
+  // Supported: "# ", "## ", "### " (trailing space REQUIRED), "- " (trailing space REQUIRED),
+  //            "-----" (3+ dashes alone on a line), **bold**, *italic*, ***bold italic***,
+  //            __underline__, and backslash escapes \* \_ \# \- \\.
+  function injectDiscordMdStyles() {
+    if (typeof document === 'undefined' || document.getElementById('hyj-md-style')) return;
+    const style = document.createElement('style');
+    style.id = 'hyj-md-style';
+    style.textContent = `
+      .hyj-md-h1 { font-size: 1.48em; font-weight: 800; line-height: 1.3; margin: 6px 0 4px; color: inherit; }
+      .hyj-md-h2 { font-size: 1.28em; font-weight: 800; line-height: 1.35; margin: 5px 0 3px; color: inherit; }
+      .hyj-md-h3 { font-size: 1.13em; font-weight: 700; line-height: 1.4; margin: 4px 0 2px; color: inherit; }
+      .hyj-md-hr { border: none; border-top: 1.5px solid rgba(148, 163, 184, 0.55); margin: 8px 0; }
+      .hyj-md-ul { margin: 4px 0 6px; padding-left: 20px; list-style: disc; }
+      .hyj-md-ul li { margin: 2px 0; }
+      .hyj-md-li { position: relative; padding-left: 16px; margin: 2px 0; }
+      .hyj-md-li::before { content: "•"; position: absolute; left: 2px; font-weight: 700; opacity: 0.85; }
+      .hyj-md-hint { font-size: 12px; color: #64748b; margin-top: 5px; line-height: 1.5; }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', injectDiscordMdStyles, { once: true });
+    } else {
+      injectDiscordMdStyles();
+    }
+  }
+
+  function mdFindClose(s, d, from) {
+    const n = s.length;
+    let j = from;
+    while (j <= n - d.length) {
+      const c = s[j];
+      if (c === '\\') { j += 2; continue; }
+      if (s.startsWith(d, j) && j > from && !/\s/.test(s[j - 1])) {
+        if (d === '*') {
+          let run = 1;
+          while (j + run < n && s[j + run] === '*') run++;
+          if (run === 1) return j;
+          j += run;
+          continue;
+        }
+        return j;
+      }
+      if (c === '*' && d === '*') {
+        let run = 1;
+        while (j + run < n && s[j + run] === '*') run++;
+        j += run;
+        continue;
+      }
+      j++;
+    }
+    return -1;
+  }
+
+  function renderDiscordInlineHtml(s) {
+    let out = '';
+    const n = s.length;
+    let p = 0;
+    while (p < n) {
+      const c = s[p];
+      if (c === '\\' && p + 1 < n && '\\*_#-'.includes(s[p + 1])) {
+        out += escapeHtml(s[p + 1]);
+        p += 2;
+        continue;
+      }
+      if (c === '*') {
+        if (s.startsWith('***', p)) {
+          const start3 = p + 3;
+          if (start3 < n && !/\s/.test(s[start3])) {
+            const close3 = mdFindClose(s, '***', start3);
+            if (close3 > start3) {
+              out += '<strong><em>' + renderDiscordInlineHtml(s.slice(start3, close3)) + '</em></strong>';
+              p = close3 + 3;
+              continue;
+            }
+            const close2 = mdFindClose(s, '**', start3);
+            const close1 = mdFindClose(s, '*', start3);
+            if (close2 > start3 && close1 > close2) {
+              out += '<em>' + renderDiscordInlineHtml(s.slice(p + 1, close1)) + '</em>';
+              p = close1 + 1;
+              continue;
+            }
+            if (close1 > start3 && close2 > close1) {
+              out += '<strong>' + renderDiscordInlineHtml(s.slice(p + 2, close2)) + '</strong>';
+              p = close2 + 2;
+              continue;
+            }
+          }
+          out += '*';
+          p++;
+          continue;
+        }
+        if (s.startsWith('**', p)) {
+          const start2 = p + 2;
+          if (start2 < n && !/\s/.test(s[start2])) {
+            const close2 = mdFindClose(s, '**', start2);
+            if (close2 > start2) {
+              out += '<strong>' + renderDiscordInlineHtml(s.slice(start2, close2)) + '</strong>';
+              p = close2 + 2;
+              continue;
+            }
+          }
+          out += '*';
+          p++;
+          continue;
+        }
+        const start1 = p + 1;
+        if (start1 < n && !/\s/.test(s[start1])) {
+          const close1 = mdFindClose(s, '*', start1);
+          if (close1 > start1) {
+            out += '<em>' + renderDiscordInlineHtml(s.slice(start1, close1)) + '</em>';
+            p = close1 + 1;
+            continue;
+          }
+        }
+        out += '*';
+        p++;
+        continue;
+      }
+      if (c === '_' && s.startsWith('__', p)) {
+        const startU = p + 2;
+        if (startU < n && !/\s/.test(s[startU])) {
+          const closeU = mdFindClose(s, '__', startU);
+          if (closeU > startU) {
+            out += '<u>' + renderDiscordInlineHtml(s.slice(startU, closeU)) + '</u>';
+            p = closeU + 2;
+            continue;
+          }
+        }
+        out += '_';
+        p++;
+        continue;
+      }
+      out += escapeHtml(c);
+      p++;
+    }
+    return out;
+  }
+
+  function renderDiscordMarkdown(raw) {
+    const str = String(raw || '');
+    if (!str) return '';
+    if (!/[*_#\-\\]/.test(str)) {
+      return escapeHtml(str).replace(/\r\n|\r|\n/g, '<br>');
+    }
+    const rows = str.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const out = [];
+    let inList = false;
+    let prevWasPlain = false;
+    const closeList = () => {
+      if (inList) {
+        out.push('</ul>');
+        inList = false;
+      }
+    };
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      let ind = 0;
+      while (ind < row.length && row[ind] === ' ') ind++;
+      const rest = row.slice(ind);
+      const trimmed = rest.trim();
+
+      if (/^-{3,}$/.test(trimmed)) {
+        closeList();
+        out.push('<hr class="hyj-md-hr" />');
+        prevWasPlain = false;
+        continue;
+      }
+      if (ind === 0) {
+        if (rest.startsWith('### ') && rest.slice(4).trim()) {
+          closeList();
+          out.push('<h3 class="hyj-md-h3">' + renderDiscordInlineHtml(rest.slice(4).trim()) + '</h3>');
+          prevWasPlain = false;
+          continue;
+        }
+        if (rest.startsWith('## ') && rest.slice(3).trim()) {
+          closeList();
+          out.push('<h2 class="hyj-md-h2">' + renderDiscordInlineHtml(rest.slice(3).trim()) + '</h2>');
+          prevWasPlain = false;
+          continue;
+        }
+        if (rest.startsWith('# ') && rest.slice(2).trim()) {
+          closeList();
+          out.push('<h1 class="hyj-md-h1">' + renderDiscordInlineHtml(rest.slice(2).trim()) + '</h1>');
+          prevWasPlain = false;
+          continue;
+        }
+      }
+      if (rest.startsWith('- ') && rest.slice(2).trim()) {
+        if (!inList) {
+          out.push('<ul class="hyj-md-ul">');
+          inList = true;
+        }
+        const indentLvl = Math.min(3, Math.floor(ind / 2));
+        const st = indentLvl > 0 ? ` style="margin-left:${indentLvl * 16}px;"` : '';
+        out.push(`<li${st}>${renderDiscordInlineHtml(rest.slice(2).trim())}</li>`);
+        prevWasPlain = false;
+        continue;
+      }
+      closeList();
+      if (prevWasPlain) out.push('<br>');
+      out.push(renderDiscordInlineHtml(row));
+      prevWasPlain = true;
+    }
+    closeList();
+    return out.join('');
+  }
+
+  function applyDiscordMarkdownToDoc(doc) {
+    if (!doc || !doc.body) return;
+    const BLOCK_TAGS = new Set(['DIV', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'LI', 'TABLE', 'BLOCKQUOTE', 'HR', 'PRE']);
+    const SKIP_INLINE = new Set(['CODE', 'PRE', 'SCRIPT', 'STYLE']);
+
+    function firstTextNodeOf(el) {
+      for (const ch of el.childNodes) {
+        if (ch.nodeType === 3) {
+          if (ch.nodeValue && ch.nodeValue.length > 0) return ch;
+        } else if (ch.nodeType === 1) {
+          if (ch.tagName === 'BR' || ch.tagName === 'IMG') return null;
+          const t = firstTextNodeOf(ch);
+          if (t) return t;
+        }
+      }
+      return null;
+    }
+
+    function hasBlockChild(el) {
+      for (const ch of el.children) {
+        if (BLOCK_TAGS.has(ch.tagName) || ch.tagName === 'IMG') return true;
+      }
+      return false;
+    }
+
+    function hasContentAfterBr(el) {
+      let seenBr = false;
+      for (const ch of el.childNodes) {
+        if (ch.nodeType === 1 && ch.tagName === 'BR') { seenBr = true; continue; }
+        if (seenBr && ((ch.nodeType === 3 && ch.nodeValue && ch.nodeValue.trim()) || ch.nodeType === 1)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function splitBlockOnBr(el) {
+      const parent = el.parentNode;
+      if (!parent) return [];
+      const pieces = [];
+      let cur = [];
+      for (const ch of Array.from(el.childNodes)) {
+        if (ch.nodeType === 1 && ch.tagName === 'BR') {
+          pieces.push(cur);
+          cur = [];
+        } else {
+          cur.push(ch);
+        }
+      }
+      pieces.push(cur);
+      const created = [];
+      for (const nodes of pieces) {
+        const d = doc.createElement('div');
+        if (nodes.length === 0) d.appendChild(doc.createElement('br'));
+        else nodes.forEach(n => d.appendChild(n));
+        parent.insertBefore(d, el);
+        created.push(d);
+      }
+      el.remove();
+      return created;
+    }
+
+    function transformSimpleBlock(el) {
+      if (!el || !el.parentNode) return;
+      if (hasBlockChild(el)) return;
+      if (hasContentAfterBr(el)) {
+        let hasMdLine = false;
+        let lineBuf = '';
+        const checkLine = (txt) => {
+          if (/^(#{1,3} | *- |\s*-{3,}\s*$)/.test(txt)) hasMdLine = true;
+        };
+        for (const ch of el.childNodes) {
+          if (ch.nodeType === 1 && ch.tagName === 'BR') { checkLine(lineBuf); lineBuf = ''; }
+          else { lineBuf += (ch.textContent || ''); }
+        }
+        checkLine(lineBuf);
+        if (!hasMdLine) return;
+        const segs = splitBlockOnBr(el);
+        segs.forEach(segEl => transformSimpleBlock(segEl));
+        return;
+      }
+      const fullTxt = el.textContent || '';
+      if (/^\s*-{3,}\s*$/.test(fullTxt) && !el.querySelector('a, img')) {
+        const hr = doc.createElement('hr');
+        hr.className = 'hyj-md-hr';
+        el.parentNode.replaceChild(hr, el);
+        return;
+      }
+      const firstTn = firstTextNodeOf(el);
+      if (!firstTn) return;
+      const val = firstTn.nodeValue || '';
+      let hTag = null, hCls = null, stripLen = 0;
+      if (val.startsWith('### ') && fullTxt.slice(4).trim()) { hTag = 'h3'; hCls = 'hyj-md-h3'; stripLen = 4; }
+      else if (val.startsWith('## ') && fullTxt.slice(3).trim()) { hTag = 'h2'; hCls = 'hyj-md-h2'; stripLen = 3; }
+      else if (val.startsWith('# ') && fullTxt.slice(2).trim()) { hTag = 'h1'; hCls = 'hyj-md-h1'; stripLen = 2; }
+      if (hTag) {
+        firstTn.nodeValue = val.slice(stripLen);
+        const h = doc.createElement(hTag);
+        h.className = hCls;
+        while (el.firstChild) h.appendChild(el.firstChild);
+        el.parentNode.replaceChild(h, el);
+        return;
+      }
+      const bulletMatch = val.match(/^( *)- /);
+      if (bulletMatch && fullTxt.slice(bulletMatch[0].length).trim()) {
+        const indentLvl = Math.min(3, Math.floor(bulletMatch[1].length / 2));
+        firstTn.nodeValue = val.slice(bulletMatch[0].length);
+        const liDiv = doc.createElement('div');
+        liDiv.className = 'hyj-md-li';
+        if (indentLvl > 0) liDiv.style.marginLeft = (indentLvl * 16) + 'px';
+        while (el.firstChild) liDiv.appendChild(el.firstChild);
+        el.parentNode.replaceChild(liDiv, el);
+      }
+    }
+
+    // Wrap top-level bare inline runs in doc.body (e.g. Chrome contenteditable first line before <div>)
+    const bodyChildren = Array.from(doc.body.childNodes);
+    let seg = [];
+    const flushSeg = (beforeNode) => {
+      if (seg.length === 0) return;
+      const hasMeaningful = seg.some(n => (n.nodeType === 3 && n.nodeValue && n.nodeValue.trim()) || (n.nodeType === 1 && n.tagName !== 'BR'));
+      if (hasMeaningful) {
+        const combined = seg.map(n => n.textContent || '').join('');
+        if (/^(#{1,3} | *- |\s*-{3,}\s*$)/.test(combined)) {
+          const wrap = doc.createElement('div');
+          if (beforeNode) doc.body.insertBefore(wrap, beforeNode);
+          else doc.body.appendChild(wrap);
+          seg.forEach(n => wrap.appendChild(n));
+          transformSimpleBlock(wrap);
+          // If the segment ended with a <br> right outside, remove redundant trailing <br>
+          if (beforeNode && beforeNode.nodeType === 1 && beforeNode.tagName === 'BR') {
+            beforeNode.remove();
+          }
+        }
+      }
+      seg = [];
+    };
+    for (const node of bodyChildren) {
+      if (node.nodeType === 1 && (BLOCK_TAGS.has(node.tagName) || node.tagName === 'BR')) {
+        flushSeg(node);
+      } else {
+        seg.push(node);
+      }
+    }
+    flushSeg(null);
+
+    // Transform <p> and <div> blocks
+    Array.from(doc.body.querySelectorAll('div, p')).forEach(el => {
+      if (!el.classList.contains('hyj-md-li')) transformSimpleBlock(el);
+    });
+
+    // Pass 2: inline markdown on text nodes (excluding code/pre/script/style & raw URLs)
+    const walker = doc.createTreeWalker(doc.body, 4 /* NodeFilter.SHOW_TEXT */);
+    const textNodes = [];
+    let cur;
+    while ((cur = walker.nextNode())) {
+      const val = cur.nodeValue || '';
+      if (!/[*_\\]/.test(val)) continue;
+      if (/^\s*https?:\/\//i.test(val)) continue;
+      let skip = false;
+      let pEl = cur.parentElement;
+      while (pEl && pEl !== doc.body) {
+        if (SKIP_INLINE.has(pEl.tagName)) { skip = true; break; }
+        pEl = pEl.parentElement;
+      }
+      if (!skip) textNodes.push(cur);
+    }
+    for (const tn of textNodes) {
+      const rawTxt = tn.nodeValue || '';
+      const rendered = renderDiscordInlineHtml(rawTxt);
+      if (rendered !== escapeHtml(rawTxt)) {
+        const span = doc.createElement('span');
+        span.innerHTML = rendered;
+        const frag = doc.createDocumentFragment();
+        while (span.firstChild) frag.appendChild(span.firstChild);
+        if (tn.parentNode) tn.parentNode.replaceChild(frag, tn);
+      }
+    }
+  }
+
+
   function normalizeIds(arr) {
     if (!Array.isArray(arr)) return [];
     const set = new Set();
@@ -1203,8 +1594,8 @@
     const platTag = parsed.platform === 'app' ? ' · 📱 App 通知'
       : (parsed.platform === 'web' ? ' · 🌐 網頁版' : '');
     document.getElementById('hyj-notice-badge').textContent = typeLabel + platTag;
-    document.getElementById('hyj-notice-title').textContent = parsed.cleanTitle || '系統通知';
-    document.getElementById('hyj-notice-body').textContent = item.message || '';
+    document.getElementById('hyj-notice-title').innerHTML = renderDiscordInlineHtml(parsed.cleanTitle || '系統通知');
+    document.getElementById('hyj-notice-body').innerHTML = renderDiscordMarkdown(item.message || '');
     modal.style.display = 'flex';
   }
 
@@ -1612,7 +2003,7 @@
           <span id="hyj-notice-badge" class="hyj-badge-pill hyj-badge-ok">📢 系統通知</span>
         </div>
         <h3 id="hyj-notice-title" style="margin:0 0 10px;font-size:18px;color:#0f172a;">通知標題</h3>
-        <div id="hyj-notice-body" style="font-size:14px;color:#334155;line-height:1.7;white-space:pre-line;background:#f8fafc;padding:12px 14px;border-radius:10px;border:1px solid #e2e8f0;margin-bottom:16px;"></div>
+        <div id="hyj-notice-body" style="font-size:14px;color:#334155;line-height:1.7;white-space:normal;word-break:break-word;background:#f8fafc;padding:12px 14px;border-radius:10px;border:1px solid #e2e8f0;margin-bottom:16px;"></div>
         <button type="button" id="hyj-notice-confirm-btn" class="hyj-btn" style="width:100%;">✓ 我收到了 / 我了解了</button>
       </div>
     `;
@@ -2350,6 +2741,9 @@
     attachQuiz,
     syncNow,
     showToast,
+    renderDiscordMarkdown,
+    renderDiscordInlineHtml,
+    applyDiscordMarkdownToDoc,
     encodeCursor,
     decodeCursor,
     extractQuizIdFromUrl,

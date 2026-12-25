@@ -81,7 +81,7 @@
     .sug-card:last-child { margin-bottom: 0; }
     .sug-meta { font-size: 12px; color: #64748b; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .sug-badge { background: #fef3c7; color: #92400e; padding: 2px 8px; border-radius: 10px; font-weight: 600; font-size: 11px; }
-    .sug-text { font-size: 14px; color: #1e293b; white-space: pre-line; word-break: break-word; }
+    .sug-text { font-size: 14px; color: #1e293b; white-space: normal; word-break: break-word; line-height: 1.65; }
     .sug-config-box { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 14px; margin-top: 14px; font-size: 13px; }
     .key-pill { font-family: monospace; background: #e2e8f0; padding: 4px 8px; border-radius: 5px; font-size: 12px; user-select: all; }
 
@@ -422,6 +422,7 @@
         <div class="form-group">
           <label>4. 廣播內容（網頁版會彈窗提示；App 版會以手機訊息通知送出）</label>
           <textarea id="notice-msg-input" rows="3" placeholder="輸入要廣播的通知訊息內容..."></textarea>
+          <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__、----- 分隔線</div>
         </div>
         <button type="button" id="send-notice-btn" class="btn" onclick="submitAdminNotice()">📣 立即發送廣播通知</button>
       </div>
@@ -563,6 +564,7 @@
         <div class="form-group">
           <label>網站副標題（選填，支援直接按 Enter 換行）</label>
           <textarea id="cfg-subtitle" rows="3" placeholder="可按 Enter 換行輸入多行公告或警語..."></textarea>
+          <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__、----- 分隔線</div>
         </div>
       </div>
 
@@ -741,6 +743,7 @@
           </div>
           <div id="post-editor" class="rich-editor-area" contenteditable="true" data-placeholder="在此輸入筆記或文章內容，可點上方「🖼️ 插入圖片」一次多選照片，或直接按 Ctrl+V 貼上截圖..."></div>
         </div>
+        <div class="hyj-md-hint">✨ 同時支援直接輸入 Discord 語法：# / ## / ###（需加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__、----- 分隔線</div>
       </div>
 
       <details style="margin-bottom:16px; font-size:13px; color:#64748b;">
@@ -917,6 +920,7 @@
         <div id="ue-notice-custom-box" style="display:none; margin-top:8px;">
           <input type="text" id="ue-notice-title" placeholder="通知標題（例：暱稱重製 / 管理員權限異動）" style="margin-bottom:6px;" />
           <textarea id="ue-notice-msg" rows="2" placeholder="可選填通知內容（留白將自動帶入系統說明）"></textarea>
+          <div class="hyj-md-hint">✨ 支援 Discord 語法（# / ## / ### 需加空格、- 清單、**粗體**、*斜體*、__底線__、-----）</div>
         </div>
       </div>
 
@@ -1029,7 +1033,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=8"></script>
+  <script src="./hyj-sync.js?v=9"></script>
   <script>
     const CONFIG = {
       owner: 'ptuucd',
@@ -1361,8 +1365,14 @@
       return doc.body.innerHTML;
     }
 
-    function sanitizeAdminEditorHtml(raw) {
-      const doc = new DOMParser().parseFromString(String(raw || ''), 'text/html');
+    function sanitizeAdminEditorHtml(raw, renderMarkdown) {
+      const str = String(raw || '');
+      if (renderMarkdown && !/<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str)) {
+        return (window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown)
+          ? window.HYJ_SYNC.renderDiscordMarkdown(str)
+          : escapeHtml(str).replace(/\n/g, '<br>');
+      }
+      const doc = new DOMParser().parseFromString(str, 'text/html');
       doc.querySelectorAll('script, style, link, meta, template, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
@@ -1376,6 +1386,9 @@
           }
         });
       });
+      if (renderMarkdown && window.HYJ_SYNC && window.HYJ_SYNC.applyDiscordMarkdownToDoc) {
+        window.HYJ_SYNC.applyDiscordMarkdownToDoc(doc);
+      }
       return doc.body.innerHTML;
     }
 
@@ -2019,7 +2032,8 @@
         coverUrl = previewCoverObjUrl;
       }
 
-      const contentHtml = sanitizeAdminEditorHtml(getCleanEditorHtml() || '<span style="color:#94a3b8;">（尚未輸入內文）</span>');
+      const rawEditorHtml = getCleanEditorHtml();
+      const contentHtml = rawEditorHtml ? sanitizeAdminEditorHtml(rawEditorHtml, true) : '<span style="color:#94a3b8;">（尚未輸入內文）</span>';
       const statusLabel = status === 'draft' ? '📝 草稿（前台不會顯示）' : status === 'archived' ? '📦 封存（前台不會顯示）' : '✅ 已發布';
       const today = getLocalDateStr();
 
@@ -3285,8 +3299,8 @@
                 ${readSummaryHtml}
                 <span>${escapeHtml(formatDateTimeAdmin(n.createdAt))}</span>
               </div>
-              <div style="font-weight:700;margin-bottom:4px;">${escapeHtml(parsed.cleanTitle)}</div>
-              <div class="sug-text" style="font-size:13px;">${escapeHtml(n.message)}</div>
+              <div style="font-weight:700;margin-bottom:4px;">${window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordInlineHtml ? window.HYJ_SYNC.renderDiscordInlineHtml(parsed.cleanTitle) : escapeHtml(parsed.cleanTitle)}</div>
+              <div class="sug-text" style="font-size:13px;">${window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown ? window.HYJ_SYNC.renderDiscordMarkdown(n.message) : escapeHtml(n.message)}</div>
               ${detailBadgesHtml}
             </div>
             <div style="display:flex;gap:6px;flex-shrink:0;align-items:flex-start;">
@@ -3842,7 +3856,7 @@
                 <span class="sug-badge">${escapeHtml(item.tag)}</span>
                 <span>${escapeHtml(item.createdAt)}</span>
               </div>
-              <div class="sug-text">${escapeHtml(item.content)}</div>
+              <div class="sug-text">${window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown ? window.HYJ_SYNC.renderDiscordMarkdown(item.content) : escapeHtml(item.content)}</div>
             </div>
             <button type="button" class="btn btn-sm btn-danger" style="flex-shrink:0;" onclick="deleteSuggestion('${escapeJs(item.id)}')">刪除</button>
           </div>

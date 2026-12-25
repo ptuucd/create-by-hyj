@@ -24,7 +24,7 @@
     header { background: var(--header-bg); color: #fff; padding: 26px 20px; transition: background 0.25s; }
     .header-inner { max-width: 980px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
     header h1 { margin: 0; font-size: 24px; }
-    header p { margin: 6px 0 0; color: #cbd5e1; font-size: 14px; white-space: pre-line; line-height: 1.55; }
+    header p, #site-subtitle { margin: 6px 0 0; color: #cbd5e1; font-size: 14px; white-space: normal; line-height: 1.55; }
     .header-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     .header-btn { color: #e2e8f0; background: transparent; text-decoration: none; border: 1px solid rgba(255,255,255,0.22); padding: 8px 14px; border-radius: 8px; font-size: 14px; cursor: pointer; transition: 0.2s; font-family: inherit; display: inline-flex; align-items: center; gap: 6px; }
     .header-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.4); }
@@ -185,7 +185,7 @@
     <div class="header-inner">
       <div>
         <h1 id="site-title">我的網站</h1>
-        <p id="site-subtitle"></p>
+        <div id="site-subtitle"></div>
       </div>
       <div class="header-actions">
         <button type="button" id="user-auth-btn" class="header-btn header-btn-user" onclick="openUserAuthModal()">👤 登入同步錯題</button>
@@ -244,13 +244,14 @@
       <div class="form-group">
         <label>想說的話或建議內容</label>
         <textarea id="sug-content" rows="4" maxlength="1000" placeholder="請輸入你的建議或想法..."></textarea>
+        <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__、----- 分隔線</div>
       </div>
       <button type="button" id="sug-submit-btn" class="btn" style="width:100%;" onclick="submitSuggestion()">匿名送出</button>
       <div id="sug-status" class="sug-status"></div>
     </div>
   </div>
 
-  <script src="./hyj-sync.js?v=8"></script>
+  <script src="./hyj-sync.js?v=9"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -353,7 +354,9 @@
         document.title = siteData.siteTitle || '我的網站';
         document.getElementById('site-title').textContent = siteData.siteTitle || '我的網站';
         const subEl = document.getElementById('site-subtitle');
-        subEl.textContent = siteData.siteSubtitle || '';
+        subEl.innerHTML = (window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown)
+          ? window.HYJ_SYNC.renderDiscordMarkdown(siteData.siteSubtitle || '')
+          : escapeHtml(siteData.siteSubtitle || '').replace(/\n/g, '<br>');
         subEl.style.display = siteData.siteSubtitle ? 'block' : 'none';
 
         renderCategories();
@@ -501,7 +504,9 @@
       const str = String(raw || '');
       const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str);
       if (!hasHtmlTag) {
-        return escapeHtml(str).replace(/\n/g, '<br>');
+        return (window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown)
+          ? window.HYJ_SYNC.renderDiscordMarkdown(str)
+          : escapeHtml(str).replace(/\n/g, '<br>');
       }
       const doc = new DOMParser().parseFromString(str, 'text/html');
       doc.querySelectorAll('script, style, link, meta, template, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
@@ -534,6 +539,9 @@
           wrap.appendChild(tbl);
         }
       });
+      if (window.HYJ_SYNC && window.HYJ_SYNC.applyDiscordMarkdownToDoc) {
+        window.HYJ_SYNC.applyDiscordMarkdownToDoc(doc);
+      }
       return doc.body.innerHTML;
     }
 

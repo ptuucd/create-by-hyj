@@ -585,6 +585,7 @@
           <input type="file" id="comp-inline-img-input" accept="image/*" multiple style="display:none;" onchange="handleInlineImageFiles(this.files); this.value='';" />
           <div id="comp-editor" class="rich-editor" contenteditable="true" data-placeholder="寫點想記錄或分享的話（若只上傳影片或檔案也可以留空）..."></div>
         </div>
+        <div class="hyj-md-hint">✨ 支援 Discord 語法：# / ## / ###（需加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__、----- 分隔線</div>
       </div>
 
       <div class="form-group">
@@ -687,7 +688,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=8"></script>
+  <script src="./hyj-sync.js?v=9"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -999,11 +1000,14 @@
       });
     }
 
-    function formatRichHtml(raw) {
+    function formatRichHtml(raw, renderMarkdown) {
       const str = String(raw || '');
       if (!str.trim()) return '';
       const hasHtmlTag = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str);
       if (!hasHtmlTag) {
+        if (renderMarkdown && window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown) {
+          return window.HYJ_SYNC.renderDiscordMarkdown(str);
+        }
         return escapeHtml(str).replace(/\n/g, '<br>');
       }
       const doc = new DOMParser().parseFromString(str, 'text/html');
@@ -1031,6 +1035,9 @@
           if (dId && !isValidDriveId(dId)) el.removeAttribute('data-drive-id');
         }
       });
+      if (renderMarkdown && window.HYJ_SYNC && window.HYJ_SYNC.applyDiscordMarkdownToDoc) {
+        window.HYJ_SYNC.applyDiscordMarkdownToDoc(doc);
+      }
       return doc.body.innerHTML;
     }
 
@@ -1204,7 +1211,7 @@
               </div>
             </div>
             <h2 class="card-title" data-open-id="${escapeHtml(post.itemId)}">${escapeHtml(post.title)}</h2>
-            ${post.content ? `<div class="rich-content">${formatRichHtml(post.content)}</div>` : ''}
+            ${post.content ? `<div class="rich-content">${formatRichHtml(post.content, true)}</div>` : ''}
             ${buildAttachmentsHtml(post, false)}
             <div class="card-footer">
               <button type="button" class="btn btn-sm btn-outline" data-open-id="${escapeHtml(post.itemId)}">展開檢視全文與所有檔案 →</button>
@@ -1247,7 +1254,7 @@
           ${buildVisibilityBadgeHtml(post)}
           <span style="color:#64748b;">建立於 ${escapeHtml(formatDateTime(post.createdAt))}${post.updatedAt && post.updatedAt !== post.createdAt ? ` · 更新於 ${escapeHtml(formatDateTime(post.updatedAt))}` : ''}</span>
         </div>
-        ${post.content ? `<div class="rich-content">${formatRichHtml(post.content)}</div>` : ''}
+        ${post.content ? `<div class="rich-content">${formatRichHtml(post.content, true)}</div>` : ''}
         ${buildAttachmentsHtml(post, true)}
       `;
       wireMediaInteractions(bodyEl);
