@@ -361,12 +361,14 @@ public final class BroadcastNoticeManager {
                 : ("registered".equalsIgnoreCase(targetType) ? "會員系統通知"
                 : ("guest".equalsIgnoreCase(targetType) ? "訪客系統通知" : "HYJ 刷題通知"));
 
+        CharSequence renderedNotifTitle = DiscordMarkdown.renderNotification(displayTitle);
+        CharSequence renderedNotifBody = DiscordMarkdown.renderNotification(displayBody);
         builder.setSmallIcon(R.drawable.ic_stat_ee)
                 .setColor(Color.parseColor("#2563EB"))
-                .setContentTitle(displayTitle)
-                .setContentText(displayBody)
+                .setContentTitle(renderedNotifTitle)
+                .setContentText(renderedNotifBody)
                 .setSubText(subText)
-                .setStyle(new Notification.BigTextStyle().bigText(displayBody))
+                .setStyle(new Notification.BigTextStyle().bigText(renderedNotifBody))
                 .setAutoCancel(true)
                 .setContentIntent(contentPi)
                 .setCategory(Notification.CATEGORY_MESSAGE)
@@ -586,7 +588,7 @@ public final class BroadcastNoticeManager {
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.7.2");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.7.3");
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(bytes);

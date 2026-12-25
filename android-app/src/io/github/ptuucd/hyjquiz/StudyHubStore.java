@@ -255,6 +255,7 @@ public final class StudyHubStore {
         public String colorKey;
         public boolean pinned;
         public long updatedMs;
+        public String imageFile; // optional attached image stored inside filesDir/study_photos/
 
         JSONObject toJson() {
             JSONObject o = new JSONObject();
@@ -266,6 +267,7 @@ public final class StudyHubStore {
                 o.put("colorKey", colorKey != null ? colorKey : "amber");
                 o.put("pinned", pinned);
                 o.put("updatedMs", updatedMs);
+                o.put("imageFile", imageFile != null ? imageFile : "");
             } catch (Throwable ignored) {
             }
             return o;
@@ -280,6 +282,8 @@ public final class StudyHubStore {
             n.colorKey = o.optString("colorKey", "amber");
             n.pinned = o.optBoolean("pinned", false);
             n.updatedMs = o.optLong("updatedMs", 0L);
+            String img = o.optString("imageFile", "");
+            n.imageFile = (img == null || img.isEmpty()) ? null : img;
             return n;
         }
     }
@@ -334,6 +338,18 @@ public final class StudyHubStore {
             dir.mkdirs();
         }
         return dir;
+    }
+
+    /** Deletes an image previously stored in the study photo folder (used by sticky note attachments). */
+    public static void deleteStoredImage(Context ctx, String fileName) {
+        try {
+            File f = resolvePhotoFile(ctx, fileName);
+            if (f != null && f.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public static File resolvePhotoFile(Context ctx, String fileName) {
@@ -647,7 +663,11 @@ public final class StudyHubStore {
         List<StickyNoteItem> list = loadNotes(ctx);
         JSONArray arr = new JSONArray();
         for (StickyNoteItem n : list) {
-            if (n.id != id) arr.put(n.toJson());
+            if (n.id != id) {
+                arr.put(n.toJson());
+            } else {
+                deleteStoredImage(ctx, n.imageFile);
+            }
         }
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_NOTES, arr.toString()).apply();

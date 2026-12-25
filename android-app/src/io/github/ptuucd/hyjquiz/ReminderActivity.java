@@ -519,7 +519,7 @@ public class ReminderActivity extends Activity {
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView titleTv = new TextView(this);
-        titleTv.setText(ReminderManager.formatNotificationTitle(item));
+        titleTv.setText(DiscordMarkdown.render(ReminderManager.formatNotificationTitle(item)));
         titleTv.setTextColor(item.enabled
                 ? Color.parseColor(darkMode ? "#F1F5F9" : "#0F172A")
                 : Color.parseColor(darkMode ? "#64748B" : "#94A3B8"));
@@ -575,7 +575,7 @@ public class ReminderActivity extends Activity {
 
         // Row 3: Soft Tinted Message Preview Box
         TextView msgPreview = new TextView(this);
-        msgPreview.setText(ReminderManager.formatNotificationBody(item));
+        msgPreview.setText(DiscordMarkdown.render(ReminderManager.formatNotificationBody(item)));
         msgPreview.setTextColor(Color.parseColor(darkMode ? "#CBD5E1" : "#334155"));
         msgPreview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         msgPreview.setLineSpacing(dp(2), 1.0f);
@@ -1197,8 +1197,18 @@ public class ReminderActivity extends Activity {
 
         LinearLayout.LayoutParams miLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        miLp.bottomMargin = dp(18);
+        miLp.bottomMargin = dp(6);
         form.addView(messageInput, miLp);
+
+        TextView mdHint = new TextView(this);
+        mdHint.setText("✨ " + DiscordMarkdown.EDITOR_HINT);
+        mdHint.setTextColor(Color.parseColor(darkMode ? "#94A3B8" : "#64748B"));
+        mdHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        mdHint.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams mdLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mdLp.bottomMargin = dp(16);
+        form.addView(mdHint, mdLp);
 
         // ===== 4. Repeat Interval Until Completed =====
         form.addView(createSectionLabel("未按「✓ 已完成」時，每隔幾分鐘再提醒（0 = 不重複）"));

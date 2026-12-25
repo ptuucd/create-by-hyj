@@ -76,6 +76,12 @@ public class StudyHubActivity extends Activity {
     public static final int TAB_PHOTOS = 5;
 
     private static final int REQ_PICK_PHOTO = 4001;
+    private static final int REQ_PICK_NOTE_IMAGE = 4002;
+
+    private interface NoteImagePickCallback {
+        void onImagePicked(Uri uri);
+    }
+    private NoteImagePickCallback pendingNoteImageCallback;
     private static final String PREFS_UI = "hyj_app_ui_prefs";
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
@@ -257,6 +263,7 @@ public class StudyHubActivity extends Activity {
             thumbExecutor.shutdownNow();
             thumbExecutor = null;
         }
+        pendingNoteImageCallback = null;
         if (thumbCache != null) {
             thumbCache.evictAll();
         }
@@ -270,6 +277,11 @@ public class StudyHubActivity extends Activity {
             Uri uri = data.getData();
             if (uri != null) {
                 showImportPhotoSheet(uri);
+            }
+        } else if (requestCode == REQ_PICK_NOTE_IMAGE && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getData();
+            if (uri != null && pendingNoteImageCallback != null) {
+                pendingNoteImageCallback.onImagePicked(uri);
             }
         }
     }
@@ -1986,7 +1998,7 @@ public class StudyHubActivity extends Activity {
             infoCol.setOrientation(LinearLayout.VERTICAL);
 
             TextView titleTv = new TextView(this);
-            titleTv.setText(item.title);
+            titleTv.setText(DiscordMarkdown.render(item.title));
             titleTv.setTextColor(textPrimary());
             titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
             titleTv.setTypeface(Typeface.DEFAULT_BOLD);
@@ -2003,7 +2015,7 @@ public class StudyHubActivity extends Activity {
 
             if (item.motto != null && !item.motto.trim().isEmpty()) {
                 TextView mottoTv = new TextView(this);
-                mottoTv.setText("💬 " + item.motto.trim());
+                mottoTv.setText(DiscordMarkdown.renderWithPrefix("💬 ", item.motto.trim()));
                 mottoTv.setTextColor(Color.parseColor(accentHex));
                 mottoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 mottoTv.setTypeface(Typeface.DEFAULT_BOLD);
@@ -2354,7 +2366,7 @@ public class StudyHubActivity extends Activity {
             textCol.setOrientation(LinearLayout.VERTICAL);
 
             TextView taskTv = new TextView(this);
-            taskTv.setText(item.task);
+            taskTv.setText(DiscordMarkdown.render(item.task));
             taskTv.setTextColor(item.done ? textSecondary() : textPrimary());
             taskTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
             taskTv.setTypeface(item.done ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
@@ -2576,7 +2588,7 @@ public class StudyHubActivity extends Activity {
 
             if (s.scope != null && !s.scope.trim().isEmpty()) {
                 TextView scopeTv = new TextView(this);
-                scopeTv.setText("📖 範圍：" + s.scope.trim());
+                scopeTv.setText(DiscordMarkdown.renderWithPrefix("📖 範圍：", s.scope.trim()));
                 scopeTv.setTextColor(textSecondary());
                 scopeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
                 card.addView(scopeTv, createMarginLp(0, dp(2), 0, dp(4)));
@@ -2777,7 +2789,7 @@ public class StudyHubActivity extends Activity {
 
             if (slot.roomOrNote != null && !slot.roomOrNote.trim().isEmpty()) {
                 TextView roomTv = new TextView(this);
-                roomTv.setText("📍 " + slot.roomOrNote.trim());
+                roomTv.setText(DiscordMarkdown.renderWithPrefix("📍 ", slot.roomOrNote.trim()));
                 roomTv.setTextColor(textSecondary());
                 roomTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 col.addView(roomTv);
@@ -2914,8 +2926,10 @@ public class StudyHubActivity extends Activity {
         List<StudyHubStore.StickyNoteItem> filtered = new ArrayList<>();
         for (StudyHubStore.StickyNoteItem n : all) {
             if (q.isEmpty()
-                    || (n.title != null && n.title.toLowerCase(Locale.ROOT).contains(q))
-                    || (n.content != null && n.content.toLowerCase(Locale.ROOT).contains(q))
+                    || (n.title != null && (n.title.toLowerCase(Locale.ROOT).contains(q)
+                        || DiscordMarkdown.strip(n.title).toLowerCase(Locale.ROOT).contains(q)))
+                    || (n.content != null && (n.content.toLowerCase(Locale.ROOT).contains(q)
+                        || DiscordMarkdown.strip(n.content).toLowerCase(Locale.ROOT).contains(q)))
                     || (n.subject != null && n.subject.toLowerCase(Locale.ROOT).contains(q))) {
                 filtered.add(n);
             }
@@ -2925,7 +2939,7 @@ public class StudyHubActivity extends Activity {
             notesListHolder.addView(createEmptyStateCard(
                     "🗒️",
                     all.isEmpty() ? "還沒有任何考前重點便利貼" : "找不到符合「" + noteSearchQuery + "」的便利貼",
-                    all.isEmpty() ? "把容易忘的公式、腳位表、考前重點記在這裡，支援 5 色分類、置頂與關鍵字瞬搜！" : "換個關鍵字試試，或按右下角新增一張新的便利貼。",
+                    all.isEmpty() ? "把容易忘的公式、腳位表、考前重點記在這裡，支援上傳圖片、Discord 語法、5 色分類、置頂與瞬搜！" : "換個關鍵字試試，或按右下角新增一張新的便利貼。",
                     "＋ 新增重點便利貼",
                     v -> showNoteEditor(null)
             ));
@@ -2946,7 +2960,7 @@ public class StudyHubActivity extends Activity {
             cBg.setCornerRadius(dp(16));
             cBg.setStroke(dp(1), Color.parseColor(strokeHex));
             card.setBackground(cBg);
-            card.setOnClickListener(v -> showNoteEditor(note));
+            card.setOnClickListener(v -> showNoteDetailSheet(note));
 
             LinearLayout headRow = new LinearLayout(this);
             headRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2976,21 +2990,63 @@ public class StudyHubActivity extends Activity {
 
             if (note.title != null && !note.title.trim().isEmpty()) {
                 TextView titleTv = new TextView(this);
-                titleTv.setText(note.title.trim());
+                titleTv.setText(DiscordMarkdown.render(note.title.trim()));
                 titleTv.setTextColor(textPrimary());
                 titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
                 titleTv.setTypeface(Typeface.DEFAULT_BOLD);
                 card.addView(titleTv, createMarginLp(0, dp(8), 0, dp(3)));
             }
 
-            TextView contentTv = new TextView(this);
-            contentTv.setText(note.content);
-            contentTv.setTextColor(textPrimary());
-            contentTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            contentTv.setMaxLines(6);
-            contentTv.setEllipsize(TextUtils.TruncateAt.END);
-            contentTv.setLineSpacing(dp(3), 1f);
-            card.addView(contentTv, createMarginLp(0, dp(2), 0, dp(10)));
+            if (note.content != null && !note.content.trim().isEmpty()) {
+                TextView contentTv = new TextView(this);
+                contentTv.setText(DiscordMarkdown.render(note.content));
+                contentTv.setTextColor(textPrimary());
+                contentTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                contentTv.setMaxLines(8);
+                contentTv.setEllipsize(TextUtils.TruncateAt.END);
+                contentTv.setLineSpacing(dp(3), 1f);
+                card.addView(contentTv, createMarginLp(0, dp(3), 0, dp(8)));
+            }
+
+            File noteImgFile = StudyHubStore.resolvePhotoFile(this, note.imageFile);
+            if (noteImgFile != null && noteImgFile.exists()) {
+                FrameLayout imgBox = new FrameLayout(this);
+                GradientDrawable ibBg = new GradientDrawable();
+                ibBg.setColor(Color.parseColor(darkMode ? "#0F172A" : "#E2E8F0"));
+                ibBg.setCornerRadius(dp(12));
+                imgBox.setBackground(ibBg);
+                imgBox.setClipToOutline(true);
+
+                ImageView imgView = new ImageView(this);
+                imgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                bindThumbnailAsync(imgView, note.imageFile);
+                imgBox.addView(imgView, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                TextView zoomTag = new TextView(this);
+                zoomTag.setText("🔍 點擊放大");
+                zoomTag.setTextColor(Color.WHITE);
+                zoomTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                zoomTag.setTypeface(Typeface.DEFAULT_BOLD);
+                zoomTag.setPadding(dp(8), dp(3), dp(8), dp(3));
+                GradientDrawable ztBg = new GradientDrawable();
+                ztBg.setColor(Color.argb(175, 15, 23, 42));
+                ztBg.setCornerRadius(dp(999));
+                zoomTag.setBackground(ztBg);
+                FrameLayout.LayoutParams ztLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM | Gravity.END);
+                ztLp.rightMargin = dp(8);
+                ztLp.bottomMargin = dp(8);
+                imgBox.addView(zoomTag, ztLp);
+
+                imgBox.setOnClickListener(v -> showNoteImageZoomViewer(note));
+                LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(156));
+                imgLp.topMargin = dp(4);
+                imgLp.bottomMargin = dp(10);
+                card.addView(imgBox, imgLp);
+            }
 
             LinearLayout footRow = new LinearLayout(this);
             footRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -3011,8 +3067,11 @@ public class StudyHubActivity extends Activity {
             Button delBtn = createSmallChipButton("🗑️", true);
             delBtn.setOnClickListener(v -> showConfirmDeleteSheet(
                     "刪除便利貼",
-                    "確定要刪除這張重點便利貼嗎？",
+                    "確定要刪除這張重點便利貼嗎？" + (note.imageFile != null && !note.imageFile.isEmpty() ? "（附圖也會一併移除）" : ""),
                     () -> {
+                        if (thumbCache != null && note.imageFile != null) {
+                            thumbCache.remove(note.imageFile);
+                        }
                         StudyHubStore.deleteNote(this, note.id);
                         populateNotesList();
                     }));
@@ -3026,6 +3085,258 @@ public class StudyHubActivity extends Activity {
         }
     }
 
+    private void bindThumbnailAsync(ImageView view, String fileName) {
+        if (view == null || fileName == null || fileName.isEmpty()) return;
+        view.setTag(fileName);
+        Bitmap cached = thumbCache != null ? thumbCache.get(fileName) : null;
+        if (cached != null && !cached.isRecycled()) {
+            view.setImageBitmap(cached);
+        } else if (thumbExecutor != null && !thumbExecutor.isShutdown()) {
+            final Context appCtx = getApplicationContext();
+            try {
+                thumbExecutor.execute(() -> {
+                    Bitmap decoded = loadThumbnailOffThread(appCtx, fileName);
+                    if (decoded != null) {
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()
+                                    && fileName.equals(view.getTag())
+                                    && !decoded.isRecycled()) {
+                                view.setImageBitmap(decoded);
+                            }
+                        });
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void launchNoteImagePicker() {
+        try {
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+            pick.setType("image/*");
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(Intent.createChooser(pick, "選擇便利貼附圖"), REQ_PICK_NOTE_IMAGE);
+        } catch (Throwable t) {
+            Toast.makeText(this, "無法開啟相簿選擇器", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showNoteDetailSheet(StudyHubStore.StickyNoteItem note) {
+        if (isFinishing() || isDestroyed() || note == null) return;
+        Dialog sheet = createBottomSheetDialog();
+        LinearLayout root = createSheetRoot();
+
+        String[] theme = StudyHubStore.resolveNoteColorTheme(note.colorKey);
+        String accentHex = darkMode ? theme[7] : theme[4];
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView subjPill = new TextView(this);
+        subjPill.setText((note.pinned ? "📌 " : "🗒️ ") + note.subject);
+        subjPill.setTextColor(Color.parseColor(accentHex));
+        subjPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        subjPill.setTypeface(Typeface.DEFAULT_BOLD);
+        subjPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable spBg = new GradientDrawable();
+        spBg.setColor(Color.parseColor(darkMode ? "#1E293B" : "#F1F5F9"));
+        spBg.setCornerRadius(dp(999));
+        subjPill.setBackground(spBg);
+        topRow.addView(subjPill);
+        topRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        Button editTopBtn = createSmallChipButton("✏️ 編輯", false);
+        editTopBtn.setOnClickListener(v -> {
+            sheet.dismiss();
+            showNoteEditor(note);
+        });
+        topRow.addView(editTopBtn);
+        root.addView(topRow, createMarginLp(0, 0, 0, dp(10)));
+
+        if (note.title != null && !note.title.trim().isEmpty()) {
+            TextView titleTv = new TextView(this);
+            titleTv.setText(DiscordMarkdown.render(note.title.trim()));
+            titleTv.setTextColor(textPrimary());
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+            titleTv.setTextIsSelectable(true);
+            root.addView(titleTv, createMarginLp(0, 0, 0, dp(8)));
+        }
+
+        if (note.content != null && !note.content.trim().isEmpty()) {
+            TextView contentTv = new TextView(this);
+            contentTv.setText(DiscordMarkdown.render(note.content));
+            contentTv.setTextColor(textPrimary());
+            contentTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            contentTv.setLineSpacing(dp(4), 1f);
+            contentTv.setTextIsSelectable(true);
+            root.addView(contentTv, createMarginLp(0, 0, 0, dp(12)));
+        }
+
+        File imgFile = StudyHubStore.resolvePhotoFile(this, note.imageFile);
+        if (imgFile != null && imgFile.exists()) {
+            FrameLayout imgBox = new FrameLayout(this);
+            GradientDrawable ibBg = new GradientDrawable();
+            ibBg.setColor(Color.parseColor(darkMode ? "#0F172A" : "#E2E8F0"));
+            ibBg.setCornerRadius(dp(14));
+            imgBox.setBackground(ibBg);
+            imgBox.setClipToOutline(true);
+
+            ImageView imgView = new ImageView(this);
+            imgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            bindThumbnailAsync(imgView, note.imageFile);
+            imgBox.addView(imgView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            TextView zoomTag = new TextView(this);
+            zoomTag.setText("🔍 全螢幕檢視");
+            zoomTag.setTextColor(Color.WHITE);
+            zoomTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            zoomTag.setTypeface(Typeface.DEFAULT_BOLD);
+            zoomTag.setPadding(dp(10), dp(4), dp(10), dp(4));
+            GradientDrawable ztBg = new GradientDrawable();
+            ztBg.setColor(Color.argb(180, 15, 23, 42));
+            ztBg.setCornerRadius(dp(999));
+            zoomTag.setBackground(ztBg);
+            FrameLayout.LayoutParams ztLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.END);
+            ztLp.rightMargin = dp(10);
+            ztLp.bottomMargin = dp(10);
+            imgBox.addView(zoomTag, ztLp);
+
+            imgBox.setOnClickListener(v -> showNoteImageZoomViewer(note));
+            LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(210));
+            imgLp.bottomMargin = dp(14);
+            root.addView(imgBox, imgLp);
+        }
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button copyBtn = createSmallChipButton("📋 複製原文", false);
+        copyBtn.setOnClickListener(v -> copyTextToClipboard(
+                (note.title != null && !note.title.isEmpty() ? note.title + "\n" : "") + note.content));
+        btnRow.addView(copyBtn);
+        btnRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        Button closeBtn = createSmallChipButton("關閉", false);
+        closeBtn.setOnClickListener(v -> sheet.dismiss());
+        btnRow.addView(closeBtn);
+        root.addView(btnRow);
+
+        finishBottomSheet(sheet, root);
+    }
+
+    private void showNoteImageZoomViewer(StudyHubStore.StickyNoteItem note) {
+        if (isFinishing() || isDestroyed() || note == null || note.imageFile == null) return;
+        Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(Color.parseColor("#050814"));
+
+        ZoomableImageView zoomView = new ZoomableImageView(this);
+        frame.addView(zoomView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        TextView errorTv = new TextView(this);
+        errorTv.setText("⚠️ 找不到圖片檔案或檔案已損毀");
+        errorTv.setTextColor(Color.parseColor("#94A3B8"));
+        errorTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        errorTv.setGravity(Gravity.CENTER);
+        errorTv.setVisibility(View.GONE);
+        frame.addView(errorTv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        File file = StudyHubStore.resolvePhotoFile(this, note.imageFile);
+        if (file != null && file.exists()) {
+            new Thread(() -> {
+                Bitmap full = decodeDownsampledFromFile(file, 1600);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || !dlg.isShowing()) {
+                        if (full != null && !full.isRecycled()) full.recycle();
+                        return;
+                    }
+                    if (full != null) {
+                        zoomView.setImageBitmap(full);
+                    } else {
+                        errorTv.setVisibility(View.VISIBLE);
+                    }
+                });
+            }).start();
+        } else {
+            errorTv.setVisibility(View.VISIBLE);
+        }
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(Color.argb(185, 11, 19, 43));
+        topBar.setPadding(dp(14), dp(44), dp(14), dp(12));
+
+        Button closeBtn = createFrostedButton("✕ 關閉");
+        closeBtn.setOnClickListener(v -> dlg.dismiss());
+        topBar.addView(closeBtn);
+
+        TextView subjTv = new TextView(this);
+        subjTv.setText("🗒️ " + note.subject);
+        subjTv.setTextColor(Color.parseColor("#FEF08A"));
+        subjTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        subjTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sLp.leftMargin = dp(12);
+        topBar.addView(subjTv, sLp);
+
+        Button editBtn = createFrostedButton("✏️ 編輯");
+        editBtn.setOnClickListener(v -> {
+            dlg.dismiss();
+            showNoteEditor(note);
+        });
+        topBar.addView(editBtn);
+
+        frame.addView(topBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+        LinearLayout botBar = new LinearLayout(this);
+        botBar.setOrientation(LinearLayout.VERTICAL);
+        botBar.setBackgroundColor(Color.argb(195, 11, 19, 43));
+        botBar.setPadding(dp(18), dp(12), dp(18), dp(32));
+
+        if (note.title != null && !note.title.trim().isEmpty()) {
+            TextView titleTv = new TextView(this);
+            titleTv.setText(DiscordMarkdown.render(note.title.trim()));
+            titleTv.setTextColor(Color.WHITE);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+            botBar.addView(titleTv);
+        }
+        if (note.content != null && !note.content.trim().isEmpty()) {
+            TextView memoTv = new TextView(this);
+            memoTv.setText(DiscordMarkdown.render(note.content.trim()));
+            memoTv.setTextColor(Color.parseColor("#CBD5E1"));
+            memoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            memoTv.setMaxLines(4);
+            memoTv.setEllipsize(TextUtils.TruncateAt.END);
+            botBar.addView(memoTv, createMarginLp(0, dp(3), 0, 0));
+        }
+
+        TextView hintTv = new TextView(this);
+        hintTv.setText("🔍 支援雙指縮放、拖曳平移，雙擊圖片可快速放大／還原");
+        hintTv.setTextColor(Color.parseColor("#93C5FD"));
+        hintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        botBar.addView(hintTv, createMarginLp(0, dp(6), 0, 0));
+
+        frame.addView(botBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        dlg.setContentView(frame);
+        dlg.setOnDismissListener(d -> zoomView.setImageBitmap(null));
+        trackDialog(dlg);
+        dlg.show();
+    }
+
     private void showNoteEditor(StudyHubStore.StickyNoteItem existing) {
         Dialog sheet = createBottomSheetDialog();
         LinearLayout root = createSheetRoot();
@@ -3033,6 +3344,14 @@ public class StudyHubActivity extends Activity {
 
         final String[] pickedSubject = {existing != null ? existing.subject : StudyHubStore.SUBJECT_PRESETS[0]};
         final String[] pickedColor = {existing != null ? existing.colorKey : "amber"};
+
+        File existingImg = (existing != null && existing.imageFile != null)
+                ? StudyHubStore.resolvePhotoFile(this, existing.imageFile) : null;
+        final String existingImageFile = (existingImg != null && existingImg.exists()) ? existing.imageFile : null;
+        final Uri[] pendingUri = {null};
+        final boolean[] removeExisting = {false};
+        final Bitmap[] transientPreviewBmp = {null};
+        final boolean[] saving = {false};
 
         root.addView(createFieldLabel("科目標籤"));
         root.addView(createSubjectSelectorScroll(pickedSubject, null), createMarginLp(0, dp(4), 0, dp(10)));
@@ -3045,27 +3364,179 @@ public class StudyHubActivity extends Activity {
         EditText contentEt = createStyledInput("輸入公式、口訣或容易搞混的重點...", existing != null ? existing.content : "");
         contentEt.setSingleLine(false);
         contentEt.setMinLines(4);
-        contentEt.setMaxLines(8);
+        contentEt.setMaxLines(10);
         contentEt.setGravity(Gravity.TOP | Gravity.START);
         contentEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        root.addView(contentEt, createMarginLp(0, dp(4), 0, dp(10)));
+        root.addView(contentEt, createMarginLp(0, dp(4), 0, dp(4)));
+
+        TextView mdHint = new TextView(this);
+        mdHint.setText("✨ " + DiscordMarkdown.EDITOR_HINT);
+        mdHint.setTextColor(textSecondary());
+        mdHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        mdHint.setLineSpacing(dp(2), 1f);
+        root.addView(mdHint, createMarginLp(0, 0, 0, dp(10)));
+
+        root.addView(createFieldLabel("附加圖片（選填）"));
+
+        ImageView imgPreview = new ImageView(this);
+        imgPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable pvBg = new GradientDrawable();
+        pvBg.setColor(Color.parseColor(darkMode ? "#1E293B" : "#E2E8F0"));
+        pvBg.setCornerRadius(dp(12));
+        imgPreview.setBackground(pvBg);
+        imgPreview.setClipToOutline(true);
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(148));
+        pvLp.topMargin = dp(6);
+        pvLp.bottomMargin = dp(6);
+        root.addView(imgPreview, pvLp);
+
+        LinearLayout imgBtnRow = new LinearLayout(this);
+        imgBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        imgBtnRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button pickImgBtn = createSmallChipButton(existingImageFile != null ? "🖼️ 更換圖片" : "🖼️ 上傳圖片", false);
+        Button removeImgBtn = createSmallChipButton("🗑️ 移除圖片", true);
+        LinearLayout.LayoutParams rmLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rmLp.leftMargin = dp(8);
+        imgBtnRow.addView(pickImgBtn);
+        imgBtnRow.addView(removeImgBtn, rmLp);
+        root.addView(imgBtnRow, createMarginLp(0, dp(2), 0, dp(12)));
+
+        if (existingImageFile != null) {
+            imgPreview.setVisibility(View.VISIBLE);
+            removeImgBtn.setVisibility(View.VISIBLE);
+            bindThumbnailAsync(imgPreview, existingImageFile);
+        } else {
+            imgPreview.setVisibility(View.GONE);
+            removeImgBtn.setVisibility(View.GONE);
+        }
+
+        final NoteImagePickCallback myPickCallback = uri -> {
+            if (isFinishing() || isDestroyed() || !sheet.isShowing()) return;
+            pendingUri[0] = uri;
+            removeExisting[0] = false;
+            imgPreview.setTag(null);
+            imgPreview.setVisibility(View.VISIBLE);
+            removeImgBtn.setVisibility(View.VISIBLE);
+            pickImgBtn.setText("🖼️ 更換圖片");
+            new Thread(() -> {
+                Bitmap bmp = decodeDownsampledFromUri(uri, 480);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || !sheet.isShowing() || pendingUri[0] != uri) {
+                        if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+                        return;
+                    }
+                    if (bmp != null) {
+                        Bitmap oldBmp = transientPreviewBmp[0];
+                        transientPreviewBmp[0] = bmp;
+                        imgPreview.setImageBitmap(bmp);
+                        if (oldBmp != null && !oldBmp.isRecycled()) oldBmp.recycle();
+                    } else {
+                        Toast.makeText(this, "無法預覽所選圖片，請重新選擇", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }).start();
+        };
+
+        pickImgBtn.setOnClickListener(v -> {
+            pendingNoteImageCallback = myPickCallback;
+            launchNoteImagePicker();
+        });
+
+        removeImgBtn.setOnClickListener(v -> {
+            pendingUri[0] = null;
+            removeExisting[0] = true;
+            imgPreview.setTag(null);
+            imgPreview.setImageBitmap(null);
+            if (transientPreviewBmp[0] != null && !transientPreviewBmp[0].isRecycled()) {
+                transientPreviewBmp[0].recycle();
+                transientPreviewBmp[0] = null;
+            }
+            imgPreview.setVisibility(View.GONE);
+            removeImgBtn.setVisibility(View.GONE);
+            pickImgBtn.setText("🖼️ 上傳圖片");
+        });
+
+        sheet.setOnDismissListener(d -> {
+            if (pendingNoteImageCallback == myPickCallback) {
+                pendingNoteImageCallback = null;
+            }
+            imgPreview.setImageBitmap(null);
+            if (transientPreviewBmp[0] != null && !transientPreviewBmp[0].isRecycled()) {
+                transientPreviewBmp[0].recycle();
+                transientPreviewBmp[0] = null;
+            }
+        });
 
         root.addView(createFieldLabel("便利貼底色"));
         root.addView(createColorPickerRow(pickedColor), createMarginLp(0, dp(6), 0, dp(14)));
 
         root.addView(createSheetButtonRow(sheet, "儲存便利貼", () -> {
+            if (saving[0]) return;
             String body = contentEt.getText().toString().trim();
             String title = titleEt.getText().toString().trim();
-            if (body.isEmpty() && title.isEmpty()) {
-                Toast.makeText(this, "請輸入標題或重點內容", Toast.LENGTH_SHORT).show();
+            boolean willHaveImage = (pendingUri[0] != null) || (existingImageFile != null && !removeExisting[0]);
+            if (body.isEmpty() && title.isEmpty() && !willHaveImage) {
+                Toast.makeText(this, "請輸入標題、重點內容或附加圖片", Toast.LENGTH_SHORT).show();
                 return;
             }
+
+            if (pendingUri[0] != null) {
+                saving[0] = true;
+                final Uri uriToSave = pendingUri[0];
+                final Context appCtx = getApplicationContext();
+                Toast.makeText(this, "🖼️ 正在壓縮並儲存附圖...", Toast.LENGTH_SHORT).show();
+                new Thread(() -> {
+                    String savedFile = saveDownsampledPhotoToVault(appCtx, uriToSave, "note_");
+                    if (savedFile != null) {
+                        StudyHubStore.StickyNoteItem item = existing != null ? existing : new StudyHubStore.StickyNoteItem();
+                        item.subject = pickedSubject[0];
+                        item.title = title;
+                        item.content = body;
+                        item.colorKey = pickedColor[0];
+                        item.imageFile = savedFile;
+                        StudyHubStore.saveNote(appCtx, item);
+                        if (existingImageFile != null && !existingImageFile.equals(savedFile)) {
+                            StudyHubStore.deleteStoredImage(appCtx, existingImageFile);
+                        }
+                        if (existing == null) {
+                            GamificationManager.recordNoteCreated(appCtx);
+                        }
+                    }
+                    runOnUiThread(() -> {
+                        saving[0] = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        if (savedFile == null) {
+                            Toast.makeText(this, "讀取圖片失敗，請重新選擇圖片", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (thumbCache != null && existingImageFile != null && !existingImageFile.equals(savedFile)) {
+                            thumbCache.remove(existingImageFile);
+                        }
+                        if (sheet.isShowing()) sheet.dismiss();
+                        renderActiveTab();
+                    });
+                }).start();
+                return;
+            }
+
             StudyHubStore.StickyNoteItem item = existing != null ? existing : new StudyHubStore.StickyNoteItem();
             item.subject = pickedSubject[0];
             item.title = title;
             item.content = body;
             item.colorKey = pickedColor[0];
+            if (removeExisting[0]) {
+                item.imageFile = null;
+            } else {
+                item.imageFile = existingImageFile;
+            }
             StudyHubStore.saveNote(this, item);
+            if (removeExisting[0] && existingImageFile != null) {
+                if (thumbCache != null) thumbCache.remove(existingImageFile);
+                StudyHubStore.deleteStoredImage(this, existingImageFile);
+            }
             if (existing == null) {
                 GamificationManager.recordNoteCreated(this);
             }
@@ -3204,7 +3675,7 @@ public class StudyHubActivity extends Activity {
         meta.addView(subjTv);
 
         TextView titleTv = new TextView(this);
-        titleTv.setText(item.title);
+        titleTv.setText(DiscordMarkdown.render(item.title));
         titleTv.setTextColor(textPrimary());
         titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
@@ -3214,7 +3685,7 @@ public class StudyHubActivity extends Activity {
 
         if (item.memo != null && !item.memo.trim().isEmpty()) {
             TextView memoTv = new TextView(this);
-            memoTv.setText(item.memo.trim());
+            memoTv.setText(DiscordMarkdown.render(item.memo.trim()));
             memoTv.setTextColor(textSecondary());
             memoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             memoTv.setMaxLines(1);
@@ -3276,8 +3747,13 @@ public class StudyHubActivity extends Activity {
         EditText titleEt = createStyledInput("例如：卡諾圖化簡黑板筆記", "");
         root.addView(titleEt, createMarginLp(0, dp(4), 0, dp(10)));
 
-        root.addView(createFieldLabel("備註（選填）"));
-        EditText memoEt = createStyledInput("例如：這題必考！注意輸出反相", "");
+        root.addView(createFieldLabel("備註（選填，支援 Discord 語法）"));
+        EditText memoEt = createStyledInput("例如：這題必考！**注意輸出反相**", "");
+        memoEt.setSingleLine(false);
+        memoEt.setMinLines(2);
+        memoEt.setMaxLines(5);
+        memoEt.setGravity(Gravity.TOP | Gravity.START);
+        memoEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         root.addView(memoEt, createMarginLp(0, dp(4), 0, dp(14)));
 
         final boolean[] saving = {false};
@@ -3433,7 +3909,7 @@ public class StudyHubActivity extends Activity {
         botBar.setPadding(dp(18), dp(12), dp(18), dp(32));
 
         TextView titleTv = new TextView(this);
-        titleTv.setText(item.title);
+        titleTv.setText(DiscordMarkdown.render(item.title));
         titleTv.setTextColor(Color.WHITE);
         titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
@@ -3441,7 +3917,7 @@ public class StudyHubActivity extends Activity {
 
         if (item.memo != null && !item.memo.trim().isEmpty()) {
             TextView memoTv = new TextView(this);
-            memoTv.setText(item.memo.trim());
+            memoTv.setText(DiscordMarkdown.render(item.memo.trim()));
             memoTv.setTextColor(Color.parseColor("#CBD5E1"));
             memoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             botBar.addView(memoTv, createMarginLp(0, dp(3), 0, 0));
@@ -3475,8 +3951,13 @@ public class StudyHubActivity extends Activity {
         EditText titleEt = createStyledInput("輸入標題", item.title);
         root.addView(titleEt, createMarginLp(0, dp(4), 0, dp(10)));
 
-        root.addView(createFieldLabel("備註"));
+        root.addView(createFieldLabel("備註（支援 Discord 語法）"));
         EditText memoEt = createStyledInput("輸入備註", item.memo);
+        memoEt.setSingleLine(false);
+        memoEt.setMinLines(2);
+        memoEt.setMaxLines(5);
+        memoEt.setGravity(Gravity.TOP | Gravity.START);
+        memoEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         root.addView(memoEt, createMarginLp(0, dp(4), 0, dp(14)));
 
         root.addView(createSheetButtonRow(sheet, "更新資訊", () -> {
@@ -3506,6 +3987,10 @@ public class StudyHubActivity extends Activity {
     }
 
     private String saveDownsampledPhotoToVault(Context appCtx, Uri uri) {
+        return saveDownsampledPhotoToVault(appCtx, uri, "photo_");
+    }
+
+    private String saveDownsampledPhotoToVault(Context appCtx, Uri uri, String prefix) {
         Bitmap bmp = null;
         FileOutputStream fos = null;
         File outFile = null;
@@ -3513,7 +3998,8 @@ public class StudyHubActivity extends Activity {
         try {
             bmp = decodeDownsampledFromUri(uri, 1600);
             if (bmp == null) return null;
-            String fileName = "photo_" + System.currentTimeMillis() + ".jpg";
+            String safePrefix = (prefix != null && !prefix.isEmpty()) ? prefix : "photo_";
+            String fileName = safePrefix + System.currentTimeMillis() + "_" + ((int) (Math.random() * 10000)) + ".jpg";
             outFile = new File(StudyHubStore.getPhotosDir(appCtx), fileName);
             fos = new FileOutputStream(outFile);
             ok = bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos);

@@ -34,12 +34,12 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"💎", "#DBEAFE", "桌面動態電寶 Retina 全彩高畫質大升級",
-                    "重構桌面小工具影像傳輸架構，從壓縮低畫質全面升級為 12 幀無損全彩 Retina 高畫質（像素量提升 12 倍、漸層零色塊），同時保持 8fps 絲滑順暢與超低傳輸負擔！"},
-            {"📐", "#DCFCE7", "自適應桌面比例＋圓角玻璃裁切優化",
-                    "依據手機螢幕密度與小工具實際長寬自動對齊算繪比例，披風、翅膀與 6 款秘密基地家具完整呈現不裁切，圓角邊框更銳利服貼！"},
-            {"⚡", "#FEF3C7", "智慧快取零重複算繪＋穩定性強化",
-                    "外觀未變動時自動沿用高畫質影格快取，更新倒數與連刷天數零延遲；同步優化省電靜態模式畫質與檔案清理機制。"}
+            {"🖼️", "#DBEAFE", "重點便利貼支援上傳圖片與全螢幕縮放",
+                    "新增與編輯考前重點便利貼時可直接從相簿附加圖片（自動壓縮節省空間），卡片與全文預覽可直接點開雙指縮放檢視，更換或刪除便利貼也會同步清理舊圖檔！"},
+            {"✨", "#DCFCE7", "全站與 App 支援 Discord 風格排版語法",
+                    "便利貼、倒數牌、讀書清單、考程表、課表、圖庫備註、自訂提醒與公告通知全面支援 # / ## / ### 標題（井字號後加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__ 與 ----- 分隔線！"},
+            {"📖", "#FEF3C7", "便利貼全文閱讀卡片＋智慧搜尋升級",
+                    "點開便利貼即可舒適瀏覽完整排版內容與附圖，原字儲存、編輯無損，搜尋同時比對排版前後文字，找公式口訣更順手。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -77,7 +77,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 30L;
+        return 31L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

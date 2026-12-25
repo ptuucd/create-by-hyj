@@ -282,9 +282,9 @@ public final class CountdownAlertManager {
 
         builder.setSmallIcon(R.drawable.ic_stat_ee)
                 .setColor(accentColor)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setContentTitle(DiscordMarkdown.renderNotification(title))
+                .setContentText(DiscordMarkdown.renderNotification(body))
+                .setStyle(new Notification.BigTextStyle().bigText(DiscordMarkdown.renderNotification(body)))
                 .setSubText("段考倒數自動提醒")
                 .setContentIntent(contentPi)
                 .setAutoCancel(true)

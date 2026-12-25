@@ -418,11 +418,12 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
             if (nearest != null) {
                 int remain = nearest.daysRemainingFrom(Calendar.getInstance());
                 if (remain > 0) {
-                    views.setTextViewText(R.id.widget_countdown_main, nearest.title);
+                    views.setTextViewText(R.id.widget_countdown_main, DiscordMarkdown.renderNotification(nearest.title));
+                    String cleanMotto = nearest.motto != null ? DiscordMarkdown.strip(nearest.motto).replace('\n', ' ').trim() : "";
                     views.setTextViewText(R.id.widget_countdown_sub,
                             "📅 " + nearest.formatDate()
-                                    + (nearest.motto != null && !nearest.motto.isEmpty()
-                                    ? (" · " + nearest.motto) : " · 穩定刷題衝高分！"));
+                                    + (!cleanMotto.isEmpty()
+                                    ? (" · " + cleanMotto) : " · 穩定刷題衝高分！"));
                     views.setTextViewText(R.id.widget_days_num, String.valueOf(remain));
                     views.setTextViewText(R.id.widget_days_unit, "天");
                     int numColor = isLightSkin
@@ -434,7 +435,7 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
                     views.setTextColor(R.id.widget_days_num, numColor);
                     views.setTextColor(R.id.widget_days_unit, unitColor);
                 } else if (remain == 0) {
-                    views.setTextViewText(R.id.widget_countdown_main, "🔥 " + nearest.title);
+                    views.setTextViewText(R.id.widget_countdown_main, "🔥 " + DiscordMarkdown.strip(nearest.title));
                     views.setTextViewText(R.id.widget_countdown_sub, "今天上戰場！保持平常心穩拿高分 ⚡");
                     views.setTextViewText(R.id.widget_days_num, "0");
                     views.setTextViewText(R.id.widget_days_unit, "今天!");
@@ -442,7 +443,7 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
                     views.setTextColor(R.id.widget_days_unit, Color.parseColor(isLightSkin ? "#BE123C" : "#FDA4AF"));
                 } else {
                     views.setTextViewText(R.id.widget_countdown_main, "設定下一次段考");
-                    views.setTextViewText(R.id.widget_countdown_sub, "上次「" + nearest.title + "」已結束！");
+                    views.setTextViewText(R.id.widget_countdown_sub, "上次「" + DiscordMarkdown.strip(nearest.title) + "」已結束！");
                     views.setTextViewText(R.id.widget_days_num, "--");
                     views.setTextViewText(R.id.widget_days_unit, "天");
                     int muted = Color.parseColor(isLightSkin ? "#64748B" : "#94A3B8");

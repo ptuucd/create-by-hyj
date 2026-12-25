@@ -830,11 +830,13 @@ public final class ReminderManager {
             builder.setDefaults(Notification.DEFAULT_ALL);
         }
 
+        CharSequence renderedTitle = DiscordMarkdown.renderNotification(displayTitle);
+        CharSequence renderedBody = DiscordMarkdown.renderNotification(bodyText);
         builder.setSmallIcon(R.drawable.ic_stat_ee)
                 .setColor(Color.parseColor("#2563EB"))
-                .setContentTitle(displayTitle)
-                .setContentText(bodyText)
-                .setStyle(new Notification.BigTextStyle().bigText(bodyText))
+                .setContentTitle(renderedTitle)
+                .setContentText(renderedBody)
+                .setStyle(new Notification.BigTextStyle().bigText(renderedBody))
                 .setContentIntent(contentPi)
                 .setAutoCancel(isTest)
                 .setOnlyAlertOnce(false)

@@ -1417,8 +1417,11 @@ public class MainActivity extends Activity {
         root.addView(titleEt, tLp);
 
         final EditText memoEt = new EditText(this);
-        memoEt.setHint("重點備註（選填，例：這題要記得換二補數）");
-        memoEt.setSingleLine(true);
+        memoEt.setHint("重點備註（選填，支援 Discord 語法，例：**注意二補數**）");
+        memoEt.setSingleLine(false);
+        memoEt.setMinLines(2);
+        memoEt.setMaxLines(4);
+        memoEt.setGravity(Gravity.TOP | Gravity.START);
         memoEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         memoEt.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
         memoEt.setHintTextColor(Color.parseColor(dark ? "#64748B" : "#94A3B8"));
@@ -3567,7 +3570,7 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             TextView title = new TextView(this);
-            title.setText(titleText != null && !titleText.trim().isEmpty() ? titleText.trim() : "系統廣播通知");
+            title.setText(DiscordMarkdown.render(titleText != null && !titleText.trim().isEmpty() ? titleText.trim() : "系統廣播通知"));
             title.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
             title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -3589,7 +3592,7 @@ public class MainActivity extends Activity {
 
             TextView bodyTv = new TextView(this);
             bodyTv.setText(messageText != null && !messageText.trim().isEmpty()
-                    ? messageText.trim()
+                    ? DiscordMarkdown.render(messageText.trim())
                     : "（此則廣播無額外文字內容）");
             bodyTv.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#334155"));
             bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
