@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Obsidian Matte Black & Warm Gold Diagonal Base -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="135"
+                android:startColor="#09090B"
+                android:centerColor="#171410"
+                android:endColor="#241B08"
+                android:type="linear" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+    <!-- Soft Liquid-Gold Top Specular Sheen -->
+    <item
+        android:left="1dp"
+        android:top="1dp"
+        android:right="1dp"
+        android:bottom="44dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#29FDE047"
+                android:endColor="#00FFFFFF"
+                android:type="linear" />
+            <corners
+                android:topLeftRadius="23dp"
+                android:topRightRadius="23dp"
+                android:bottomLeftRadius="6dp"
+                android:bottomRightRadius="6dp" />
+        </shape>
+    </item>
+    <!-- Prestigious Liquid-Gold Esports Rim -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="24dp" />
+            <stroke
+                android:width="1.5dp"
+                android:color="#B3FACC15" />
+        </shape>
+    </item>
+</layer-list>

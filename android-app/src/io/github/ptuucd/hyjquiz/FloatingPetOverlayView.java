@@ -168,11 +168,13 @@ public class FloatingPetOverlayView extends FrameLayout {
 
     public void onQuizAnswered(boolean correct) {
         EEPetManager.QuizRewardResult res = EEPetManager.rewardQuizAnswer(getContext(), correct);
+        FunArcadeManager.BossAttackResult bossHit =
+                FunArcadeManager.onQuizAnswerForArcade(getContext(), correct, res.comboCount);
         refreshFromStore(darkMode);
         petView.setComboAuraTier(res.comboTier);
         updateComboBadge(res.comboCount, true);
 
-        if (res.leveledUp) {
+        if (res.leveledUp || (bossHit != null && bossHit.defeated)) {
             SoundFxManager.playLevelUp(getContext());
         } else if (correct) {
             SoundFxManager.playQuizCorrect(getContext(), res.comboCount);
@@ -180,15 +182,23 @@ public class FloatingPetOverlayView extends FrameLayout {
             SoundFxManager.playQuizWrong(getContext());
         }
 
-        if (correct && res.comboTier >= 1) {
+        if (correct && (res.comboTier >= 1 || (bossHit != null && bossHit.defeated))) {
             petView.triggerReaction(EEPetView.REACTION_COMBO);
         } else {
             petView.triggerReaction(correct ? EEPetView.REACTION_CORRECT : EEPetView.REACTION_WRONG);
         }
 
+        String bubbleMsg = res.message;
         long dur = (res.leveledUp || (res.newlyUnlockedBadgeLabel != null && !res.newlyUnlockedBadgeLabel.isEmpty()))
                 ? 4400L : (res.comboTier >= 1 ? 3500L : 2900L);
-        showSpeechBubble(res.message, dur);
+        if (bossHit != null && bossHit.defeated) {
+            bubbleMsg = bossHit.summaryText;
+            dur = 4600L;
+        } else if (bossHit != null && bossHit.critical) {
+            bubbleMsg = res.message + " · 💥魔王暴擊 -" + bossHit.damage;
+            dur = Math.max(dur, 3600L);
+        }
+        showSpeechBubble(bubbleMsg, dur);
     }
 
     private void updateComboBadge(int combo, boolean animatePop) {

@@ -29,6 +29,7 @@ public final class ApkFileProvider extends ContentProvider {
     private static final String SHARE_DIR_NAME = "share_cards";
     private static final String SHARE_CARD_FILE_NAME = "HYJ-Study-Card.png";
     private static final String SCRATCHPAD_FILE_NAME = "HYJ-Scratchpad-Note.png";
+    private static final String FORTUNE_SLIP_FILE_NAME = "HYJ-Fortune-Slip.png";
     private static final String PNG_MIME = "image/png";
 
     private static final String BACKUP_DIR_NAME = "backups";
@@ -83,6 +84,23 @@ public final class ApkFileProvider extends ContentProvider {
                 .scheme("content")
                 .authority(AUTHORITY)
                 .appendPath(SCRATCHPAD_FILE_NAME)
+                .build();
+    }
+
+    public static File getFortuneSlipFile(Context context) {
+        File dir = new File(context.getCacheDir(), SHARE_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return new File(dir, FORTUNE_SLIP_FILE_NAME);
+    }
+
+    public static Uri getFortuneSlipUri(Context context) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath(FORTUNE_SLIP_FILE_NAME)
                 .build();
     }
 
@@ -196,6 +214,9 @@ public final class ApkFileProvider extends ContentProvider {
         } else if (SCRATCHPAD_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
             file = getScratchpadShareFile(ctx);
+        } else if (FORTUNE_SLIP_FILE_NAME.equals(singleSeg)) {
+            dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
+            file = getFortuneSlipFile(ctx);
         } else if (BACKUP_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), BACKUP_DIR_NAME);
             file = getBackupShareFile(ctx);
@@ -227,7 +248,9 @@ public final class ApkFileProvider extends ContentProvider {
     @Override
     public String getType(Uri uri) {
         String seg = extractSinglePathSegment(uri);
-        if (SHARE_CARD_FILE_NAME.equals(seg) || SCRATCHPAD_FILE_NAME.equals(seg)) {
+        if (SHARE_CARD_FILE_NAME.equals(seg)
+                || SCRATCHPAD_FILE_NAME.equals(seg)
+                || FORTUNE_SLIP_FILE_NAME.equals(seg)) {
             return PNG_MIME;
         }
         if (BACKUP_FILE_NAME.equals(seg)) {

@@ -74,6 +74,7 @@ public final class BackupRestoreManager {
     static final String[] BACKUP_PREF_FILES = {
             "hyj_ee_pet_prefs",
             "hyj_gamification_prefs",
+            "hyj_fun_arcade_prefs",
             "hyj_study_stats_prefs",
             "hyj_study_hub_prefs",
             "hyj_reminders_prefs",
@@ -331,7 +332,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.6.5");
+        root.put("appVersion", appVersion != null ? appVersion : "1.7.0");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);

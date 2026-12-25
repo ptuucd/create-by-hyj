@@ -706,6 +706,7 @@ public final class GamificationManager {
                     .apply();
 
             EEPetManager.rewardStudyMilestone(ctx, target.expReward, 12);
+            FunArcadeManager.addCoins(ctx, 15);
             evaluateAndUnlockAchievements(ctx);
             return true;
         }
@@ -722,6 +723,7 @@ public final class GamificationManager {
                     .putInt(KEY_GACHA_TICKETS, tickets + 1)
                     .apply();
             EEPetManager.rewardStudyMilestone(ctx, 30, 20);
+            FunArcadeManager.addCoins(ctx, 40);
             evaluateAndUnlockAchievements(ctx);
             return true;
         }

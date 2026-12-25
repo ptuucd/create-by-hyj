@@ -29,6 +29,8 @@ public class EEPetView extends View {
     public static final int REACTION_CORRECT = 1;
     public static final int REACTION_WRONG = 2;
     public static final int REACTION_COMBO = 3;
+    public static final int REACTION_EAT = 4;
+    public static final int REACTION_DIZZY = 5;
 
     public interface OnPetTapListener {
         void onPetTapped();
@@ -152,6 +154,8 @@ public class EEPetView extends View {
     private int eyeStyle = 0;
     private int headGear = 1; // 1=none, 2..6=level, 7..12=blind-box
     private int backGear = 1; // 1=none, 2..6=level, 7..12=blind-box
+    private int roomDecorMask = 0;
+    private boolean forceBlinkEyes = false;
     private boolean darkMode = false;
     private boolean compactMode = false;
     private boolean widgetShowcaseMode = false;
@@ -227,13 +231,22 @@ public class EEPetView extends View {
 
     /**
      * Renders a rich full-scenic-stage offscreen Bitmap specifically framed for the Android
-     * Home Screen Widget's right showcase card (keeps pet prominent above the bottom nameplate
-     * and matches the 16dp frame corner radius while staying well below the 1MB Binder IPC cap).
+     * Home Screen Widget's right showcase card.
      */
     public static Bitmap renderWidgetShowcaseSnapshot(Context ctx, EEPetManager.PetState state,
                                                       int widthPx, int heightPx) {
-        int safeW = Math.max(120, Math.min(512, widthPx));
-        int safeH = Math.max(120, Math.min(512, heightPx));
+        return renderWidgetShowcaseFrame(ctx, state, widthPx, heightPx, 0.85f, false);
+    }
+
+    /**
+     * Renders a single animation frame (phase in [0, 2*PI], optional natural eye blink)
+     * for the Live Animated Android Home Screen Widget ViewFlipper loop.
+     */
+    public static Bitmap renderWidgetShowcaseFrame(Context ctx, EEPetManager.PetState state,
+                                                   int widthPx, int heightPx,
+                                                   float animPhase, boolean blinkEyes) {
+        int safeW = Math.max(100, Math.min(512, widthPx));
+        int safeH = Math.max(100, Math.min(512, heightPx));
         Bitmap bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
         EEPetView view = new EEPetView(ctx);
@@ -241,7 +254,8 @@ public class EEPetView extends View {
         view.stageBorderPaint.setStrokeWidth(view.dpf(1f));
         view.compactMode = false;
         view.widgetShowcaseMode = true;
-        view.phase = 0.85f;
+        view.phase = animPhase;
+        view.forceBlinkEyes = blinkEyes;
         view.updateState(state, true);
         view.measure(
                 MeasureSpec.makeMeasureSpec(safeW, MeasureSpec.EXACTLY),
@@ -250,6 +264,11 @@ public class EEPetView extends View {
         view.updateShaders(safeW, safeH);
         view.draw(canvas);
         return bmp;
+    }
+
+    public void setRoomDecorMask(int mask) {
+        this.roomDecorMask = mask;
+        invalidate();
     }
 
     public void setCompactMode(boolean compact) {
@@ -300,6 +319,7 @@ public class EEPetView extends View {
         this.backdropLevel = Math.max(1, Math.min(EEPetManager.MAX_BACKDROP_ID, stageBackdropLevel));
         this.headGear = Math.max(1, Math.min(EEPetManager.HEAD_STYLE_NAMES.length - 1, resolvedHeadGear));
         this.backGear = Math.max(1, Math.min(EEPetManager.BACK_STYLE_NAMES.length - 1, resolvedBackGear));
+        this.roomDecorMask = FunArcadeManager.getEquippedDecorMask(getContext());
         this.darkMode = dark;
         updateShaders(getWidth(), getHeight());
         invalidate();
@@ -359,7 +379,8 @@ public class EEPetView extends View {
         idleAnim.addUpdateListener(a -> {
             phase = (Float) a.getAnimatedValue();
             if (tapBounce > 0.005f) {
-                tapBounce *= 0.88f;
+                float decay = (activeReaction == REACTION_DIZZY || activeReaction == REACTION_EAT) ? 0.968f : 0.88f;
+                tapBounce *= decay;
             } else {
                 tapBounce = 0f;
                 activeReaction = REACTION_NORMAL;
@@ -593,11 +614,14 @@ public class EEPetView extends View {
         float cy = widgetShowcaseMode ? h * 0.44f : (compactMode ? h * 0.53f : h * 0.56f);
         float unit = Math.min(w, h);
 
-        // 0. Full Panoramic Scenic Stage Backdrop (clipped to rounded corners, stage mode only)
+        // 0. Full Panoramic Scenic Stage Backdrop + Secret Room Back Decor (stage mode only)
         if (!compactMode) {
             canvas.save();
             canvas.clipPath(stageClipPath);
             drawScenicBackdrop(canvas, w, h, cx, cy, th);
+            if (roomDecorMask != 0) {
+                drawRoomDecorBack(canvas, w, h, cx, cy, unit, th);
+            }
         }
 
         // Stroke widths scaled cleanly for both 235dp stage and 68dp floating companion
@@ -610,17 +634,22 @@ public class EEPetView extends View {
 
         // Idle gentle float + tap/reaction transform
         float bob = (float) Math.sin(phase) * (unit * 0.022f);
-        float shakeX = (activeReaction == REACTION_WRONG && tapBounce > 0.05f)
-                ? (float) Math.sin(tapBounce * Math.PI * 5f) * (unit * 0.042f) * tapBounce
-                : 0f;
+        float shakeX = 0f;
+        if (activeReaction == REACTION_WRONG && tapBounce > 0.05f) {
+            shakeX = (float) Math.sin(tapBounce * Math.PI * 5f) * (unit * 0.042f) * tapBounce;
+        } else if (activeReaction == REACTION_DIZZY && tapBounce > 0.05f) {
+            shakeX = (float) Math.sin(phase * 5.5f) * (unit * 0.055f) * tapBounce;
+        }
+        float dizzyRotDeg = (activeReaction == REACTION_DIZZY && tapBounce > 0.04f)
+                ? (float) Math.sin(phase * 5.2f) * 14f * tapBounce : 0f;
         float bounceScaleX = 1f + (float) Math.sin(tapBounce * Math.PI * 2.5f)
-                * (activeReaction == REACTION_COMBO ? 0.16f : 0.12f) * tapBounce;
+                * (activeReaction == REACTION_COMBO ? 0.16f : (activeReaction == REACTION_EAT ? 0.14f : 0.12f)) * tapBounce;
         float bounceScaleY = 1f - (float) Math.sin(tapBounce * Math.PI * 2.5f)
-                * (activeReaction == REACTION_COMBO ? 0.13f : 0.10f) * tapBounce;
-        float bounceLift = (activeReaction == REACTION_WRONG)
-                ? -tapBounce * (unit * 0.018f)
+                * (activeReaction == REACTION_COMBO ? 0.13f : (activeReaction == REACTION_EAT ? 0.12f : 0.10f)) * tapBounce;
+        float bounceLift = (activeReaction == REACTION_WRONG || activeReaction == REACTION_DIZZY)
+                ? -tapBounce * (unit * 0.016f)
                 : -tapBounce * (unit * (activeReaction == REACTION_COMBO ? 0.095f
-                        : (activeReaction == REACTION_CORRECT ? 0.07f : 0.048f)));
+                        : (activeReaction == REACTION_CORRECT || activeReaction == REACTION_EAT ? 0.072f : 0.048f)));
 
         // 1. Soft Luminous Aura directly behind pet
         canvas.drawCircle(cx, cy + bob * 0.4f, unit * 0.42f, auraPaint);
@@ -657,6 +686,9 @@ public class EEPetView extends View {
         // 3. Pet Character Foreground Group
         canvas.save();
         canvas.translate(shakeX, bob + bounceLift);
+        if (dizzyRotDeg != 0f) {
+            canvas.rotate(dizzyRotDeg, cx, cy);
+        }
         canvas.scale(bounceScaleX, bounceScaleY, cx, cy);
 
         float bw = (compactMode || widgetShowcaseMode) ? unit * 0.40f : unit * 0.35f;
@@ -757,38 +789,78 @@ public class EEPetView extends View {
 
         canvas.restore();
 
-        // 4. Tap / Quiz Reaction Spark Burst (with expanding golden shockwave on REACTION_COMBO!)
+        // 3h. Secret Room Foreground Side Decor (Oscilloscope Bench & Cyber Xmas Tree, stage mode)
+        if (!compactMode && roomDecorMask != 0) {
+            drawRoomDecorFront(canvas, w, h, unit);
+        }
+
+        // 4. Tap / Quiz / Eat / Dizzy Reaction Effects
         if (tapBounce > 0.04f) {
             float burst = 1f - tapBounce;
-            if (activeReaction == REACTION_COMBO) {
-                float shockR = unit * (0.20f + 0.28f * burst);
-                haloPaint.setColor(Color.argb((int) (220 * tapBounce), 250, 204, 21));
-                haloPaint.setStrokeWidth(Math.max(dpf(2f), unit * 0.025f * tapBounce));
-                canvas.drawCircle(cx, cy, shockR, haloPaint);
-                haloPaint.setColor(Color.argb((int) (180 * tapBounce), 56, 189, 248));
-                haloPaint.setStrokeWidth(Math.max(dpf(1.2f), unit * 0.015f * tapBounce));
-                canvas.drawCircle(cx, cy, shockR * 0.78f, haloPaint);
-                haloPaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
+            if (activeReaction == REACTION_DIZZY) {
+                // Orbiting golden dizzy stars above pet's head!
+                float orbitRx = unit * 0.25f;
+                float orbitRy = unit * 0.065f;
+                float orbitCy = cy - unit * 0.30f;
+                int starAlpha = (int) (245 * Math.min(1f, tapBounce * 1.5f));
+                for (int i = 0; i < 4; i++) {
+                    double ang = phase * 3.8 + i * (Math.PI * 0.5);
+                    float sx = cx + (float) Math.cos(ang) * orbitRx;
+                    float sy = orbitCy + (float) Math.sin(ang) * orbitRy;
+                    float sr = unit * (i % 2 == 0 ? 0.032f : 0.024f);
+                    orbPaint.setColor(i % 2 == 0
+                            ? Color.argb(starAlpha, 250, 204, 21)
+                            : Color.argb(starAlpha, 56, 189, 248));
+                    drawFourPointStar(canvas, sx, sy, sr, orbPaint);
+                }
+            } else if (activeReaction == REACTION_EAT) {
+                // Rising cheerful pink/gold energy hearts & sugar sparkles!
+                int eatAlpha = (int) (245 * Math.min(1f, tapBounce * 1.4f));
+                float[] offsetsX = {-0.26f, -0.11f, 0.13f, 0.27f, 0.0f};
+                for (int i = 0; i < offsetsX.length; i++) {
+                    float px = cx + unit * offsetsX[i] + (float) Math.sin(phase * 3f + i) * unit * 0.025f;
+                    float py = cy - unit * (0.06f + 0.36f * burst + (i % 3) * 0.055f);
+                    float rPt = unit * (i % 2 == 0 ? 0.030f : 0.022f);
+                    orbPaint.setColor(i % 2 == 0
+                            ? Color.argb(eatAlpha, 244, 114, 182)
+                            : Color.argb(eatAlpha, 250, 204, 21));
+                    if (i % 2 == 0) {
+                        drawMiniHeart(canvas, px, py, rPt, orbPaint);
+                    } else {
+                        drawFourPointStar(canvas, px, py, rPt, orbPaint);
+                    }
+                }
+            } else {
+                if (activeReaction == REACTION_COMBO) {
+                    float shockR = unit * (0.20f + 0.28f * burst);
+                    haloPaint.setColor(Color.argb((int) (220 * tapBounce), 250, 204, 21));
+                    haloPaint.setStrokeWidth(Math.max(dpf(2f), unit * 0.025f * tapBounce));
+                    canvas.drawCircle(cx, cy, shockR, haloPaint);
+                    haloPaint.setColor(Color.argb((int) (180 * tapBounce), 56, 189, 248));
+                    haloPaint.setStrokeWidth(Math.max(dpf(1.2f), unit * 0.015f * tapBounce));
+                    canvas.drawCircle(cx, cy, shockR * 0.78f, haloPaint);
+                    haloPaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
+                }
+                int burstColor1 = activeReaction == REACTION_COMBO ? 0xFFFACC15
+                        : (activeReaction == REACTION_CORRECT ? 0xFF4ADE80
+                        : (activeReaction == REACTION_WRONG ? 0xFF38BDF8 : th[2]));
+                int burstColor2 = activeReaction == REACTION_COMBO ? 0xFF38BDF8
+                        : (activeReaction == REACTION_CORRECT ? 0xFFFACC15 : th[0]);
+                sparkPaint.setStrokeWidth(Math.max(dpf(1.2f), unit * 0.011f));
+                for (int i = 0; i < SPARK_ANGLES.length; i++) {
+                    float a = SPARK_ANGLES[i];
+                    float dist = unit * (0.24f + (activeReaction == REACTION_COMBO ? 0.24f : 0.19f) * burst);
+                    float len = unit * (activeReaction == REACTION_COMBO ? 0.072f : 0.048f) * tapBounce;
+                    float x1 = cx + (float) Math.cos(a) * dist;
+                    float y1 = cy + (float) Math.sin(a) * dist;
+                    float x0 = x1 - (float) Math.cos(a) * len;
+                    float y0 = y1 - (float) Math.sin(a) * len;
+                    sparkPaint.setColor(i % 2 == 0 ? burstColor1 : burstColor2);
+                    sparkPaint.setAlpha((int) (255 * tapBounce));
+                    canvas.drawLine(x0, y0, x1, y1, sparkPaint);
+                }
+                sparkPaint.setAlpha(255);
             }
-            int burstColor1 = activeReaction == REACTION_COMBO ? 0xFFFACC15
-                    : (activeReaction == REACTION_CORRECT ? 0xFF4ADE80
-                    : (activeReaction == REACTION_WRONG ? 0xFF38BDF8 : th[2]));
-            int burstColor2 = activeReaction == REACTION_COMBO ? 0xFF38BDF8
-                    : (activeReaction == REACTION_CORRECT ? 0xFFFACC15 : th[0]);
-            sparkPaint.setStrokeWidth(Math.max(dpf(1.2f), unit * 0.011f));
-            for (int i = 0; i < SPARK_ANGLES.length; i++) {
-                float a = SPARK_ANGLES[i];
-                float dist = unit * (0.24f + (activeReaction == REACTION_COMBO ? 0.24f : 0.19f) * burst);
-                float len = unit * (activeReaction == REACTION_COMBO ? 0.072f : 0.048f) * tapBounce;
-                float x1 = cx + (float) Math.cos(a) * dist;
-                float y1 = cy + (float) Math.sin(a) * dist;
-                float x0 = x1 - (float) Math.cos(a) * len;
-                float y0 = y1 - (float) Math.sin(a) * len;
-                sparkPaint.setColor(i % 2 == 0 ? burstColor1 : burstColor2);
-                sparkPaint.setAlpha((int) (255 * tapBounce));
-                canvas.drawLine(x0, y0, x1, y1, sparkPaint);
-            }
-            sparkPaint.setAlpha(255);
         }
 
         // 6. Close panoramic stage clip & draw clean rounded border frame
@@ -2715,7 +2787,47 @@ public class EEPetView extends View {
         float eyeY = top + bh * 0.39f;
         float eyeOffsetX = bw * 0.185f;
         float eyeR = bw * 0.058f;
-        boolean blinking = (phase > 5.95f);
+        boolean blinking = forceBlinkEyes || (phase > 5.95f);
+
+        // Dizzy spiral eyes override ALL eye styles when user shakes phone!
+        if (activeReaction == REACTION_DIZZY && tapBounce > 0.12f) {
+            facePaint.setColor(faceColor);
+            facePaint.setStyle(Paint.Style.STROKE);
+            drawSpiralEye(canvas, cx - eyeOffsetX, eyeY, eyeR * 1.45f, phase * 4f);
+            drawSpiralEye(canvas, cx + eyeOffsetX, eyeY, eyeR * 1.45f, -phase * 4f);
+            canvas.drawCircle(cx - eyeOffsetX * 1.45f, eyeY + eyeR * 1.50f, eyeR * 0.85f, cheekPaint);
+            canvas.drawCircle(cx + eyeOffsetX * 1.45f, eyeY + eyeR * 1.50f, eyeR * 0.85f, cheekPaint);
+            // Wavy dizzy mouth (~)
+            float mouthY = eyeY + eyeR * 1.65f;
+            happyEyePath.reset();
+            happyEyePath.moveTo(cx - eyeR * 1.1f, mouthY);
+            happyEyePath.quadTo(cx - eyeR * 0.55f, mouthY - eyeR * 0.55f, cx, mouthY);
+            happyEyePath.quadTo(cx + eyeR * 0.55f, mouthY + eyeR * 0.55f, cx + eyeR * 1.1f, mouthY);
+            canvas.drawPath(happyEyePath, facePaint);
+            return;
+        }
+
+        // Cheerful eating expression override when fed a snack!
+        if (activeReaction == REACTION_EAT && tapBounce > 0.14f) {
+            facePaint.setColor(faceColor);
+            facePaint.setStyle(Paint.Style.STROKE);
+            drawHappyEye(canvas, cx - eyeOffsetX, eyeY, eyeR * 1.4f);
+            drawHappyEye(canvas, cx + eyeOffsetX, eyeY, eyeR * 1.4f);
+            canvas.drawCircle(cx - eyeOffsetX * 1.45f, eyeY + eyeR * 1.45f, eyeR * 1.05f, cheekPaint);
+            canvas.drawCircle(cx + eyeOffsetX * 1.45f, eyeY + eyeR * 1.45f, eyeR * 1.05f, cheekPaint);
+            // Open munching mouth (alternates open/closed with phase!)
+            float mouthY = eyeY + eyeR * 1.50f;
+            boolean munchOpen = Math.sin(phase * 10f) > 0;
+            if (munchOpen) {
+                orbPaint.setColor(0xFFFB7185);
+                canvas.drawOval(cx - eyeR * 0.9f, mouthY - eyeR * 0.35f,
+                        cx + eyeR * 0.9f, mouthY + eyeR * 1.05f, orbPaint);
+            } else {
+                smileRect.set(cx - eyeR * 1.05f, mouthY - eyeR * 0.45f, cx + eyeR * 1.05f, mouthY + eyeR * 1.05f);
+                canvas.drawArc(smileRect, 15f, 150f, false, facePaint);
+            }
+            return;
+        }
 
         if (eyeStyle == 1) {
             visorRect.set(cx - bw * 0.34f, eyeY - bh * 0.08f, cx + bw * 0.34f, eyeY + bh * 0.075f);
@@ -2747,9 +2859,10 @@ public class EEPetView extends View {
             canvas.drawLine(cx - bw * 0.04f, eyeY - lensH * 0.15f, cx + bw * 0.04f, eyeY - lensH * 0.15f, bodyBorderPaint);
 
             sparkPaint.setStrokeWidth(Math.max(dpf(1.2f), bw * 0.032f));
-            sparkPaint.setColor(Color.argb(180, 255, 255, 255));
-            canvas.drawLine(cx - lensW * 0.72f, eyeY - lensH * 0.30f, cx - lensW * 0.42f, eyeY + lensH * 0.28f, sparkPaint);
-            canvas.drawLine(cx + lensW * 0.32f, eyeY - lensH * 0.30f, cx + lensW * 0.62f, eyeY + lensH * 0.28f, sparkPaint);
+            sparkPaint.setColor(Color.argb(blinking ? 255 : 180, 255, 255, 255));
+            float glShift = blinking ? lensW * 0.12f : 0f;
+            canvas.drawLine(cx - lensW * 0.72f + glShift, eyeY - lensH * 0.30f, cx - lensW * 0.42f + glShift, eyeY + lensH * 0.28f, sparkPaint);
+            canvas.drawLine(cx + lensW * 0.32f + glShift, eyeY - lensH * 0.30f, cx + lensW * 0.62f + glShift, eyeY + lensH * 0.28f, sparkPaint);
 
             facePaint.setColor(faceColor);
             facePaint.setStyle(Paint.Style.STROKE);
@@ -2836,6 +2949,248 @@ public class EEPetView extends View {
         happyEyePath.moveTo(ex - r, ey + r * 0.2f);
         happyEyePath.quadTo(ex, ey - r * 0.9f, ex + r, ey + r * 0.2f);
         canvas.drawPath(happyEyePath, facePaint);
+    }
+
+    private void drawSpiralEye(Canvas canvas, float ex, float ey, float maxR, float spinOffset) {
+        happyEyePath.reset();
+        int steps = 18;
+        for (int i = 0; i <= steps; i++) {
+            float frac = i / (float) steps;
+            double ang = spinOffset + frac * Math.PI * 3.4;
+            float rr = maxR * frac;
+            float px = ex + (float) Math.cos(ang) * rr;
+            float py = ey + (float) Math.sin(ang) * rr;
+            if (i == 0) happyEyePath.moveTo(px, py);
+            else happyEyePath.lineTo(px, py);
+        }
+        canvas.drawPath(happyEyePath, facePaint);
+    }
+
+    private void drawFourPointStar(Canvas c, float cx, float cy, float r, Paint p) {
+        detailPath.reset();
+        detailPath.moveTo(cx, cy - r);
+        detailPath.lineTo(cx + r * 0.28f, cy - r * 0.28f);
+        detailPath.lineTo(cx + r, cy);
+        detailPath.lineTo(cx + r * 0.28f, cy + r * 0.28f);
+        detailPath.lineTo(cx, cy + r);
+        detailPath.lineTo(cx - r * 0.28f, cy + r * 0.28f);
+        detailPath.lineTo(cx - r, cy);
+        detailPath.lineTo(cx - r * 0.28f, cy - r * 0.28f);
+        detailPath.close();
+        c.drawPath(detailPath, p);
+    }
+
+    private void drawMiniHeart(Canvas c, float cx, float cy, float r, Paint p) {
+        detailPath.reset();
+        detailPath.moveTo(cx, cy + r * 0.85f);
+        detailPath.cubicTo(cx - r * 1.35f, cy + r * 0.05f, cx - r * 1.15f, cy - r * 0.95f, cx, cy - r * 0.28f);
+        detailPath.cubicTo(cx + r * 1.15f, cy - r * 0.95f, cx + r * 1.35f, cy + r * 0.05f, cx, cy + r * 0.85f);
+        detailPath.close();
+        c.drawPath(detailPath, p);
+    }
+
+    // ==================== 6 Secret Room Decor Canvas Renderers ====================
+
+    private void drawRoomDecorBack(Canvas c, int w, int h, float cx, float cy, float unit, int[] th) {
+        // 1. Cyber RGB Gaming Chair directly behind pet
+        if ((roomDecorMask & FunArcadeManager.DECOR_GAMING_CHAIR) != 0) {
+            float cw = unit * (widgetShowcaseMode ? 0.44f : 0.48f);
+            float ch = unit * (widgetShowcaseMode ? 0.56f : 0.62f);
+            float cl = cx - cw * 0.5f;
+            float ct = cy - ch * 0.52f;
+            float cr = cx + cw * 0.5f;
+            float cb = cy + ch * 0.48f;
+            visorRect.set(cl, ct, cr, cb);
+            bgDetailPaint.setColor(0xCC0F172A);
+            c.drawRoundRect(visorRect, unit * 0.08f, unit * 0.08f, bgDetailPaint);
+            // RGB breathing side edge rails
+            float rgbT = 0.5f + 0.5f * (float) Math.sin(phase * 1.8f);
+            int rgbColor = rgbT > 0.5f ? 0xFF38BDF8 : 0xFFD946EF;
+            bgStrokePaint.setColor(Color.argb(190, Color.red(rgbColor), Color.green(rgbColor), Color.blue(rgbColor)));
+            bgStrokePaint.setStrokeWidth(Math.max(dpf(1.8f), unit * 0.015f));
+            c.drawRoundRect(visorRect, unit * 0.08f, unit * 0.08f, bgStrokePaint);
+            // Headrest cushion pill
+            visorRect.set(cx - cw * 0.28f, ct + ch * 0.07f, cx + cw * 0.28f, ct + ch * 0.20f);
+            bgDetailPaint.setColor(0xEE1E293B);
+            c.drawRoundRect(visorRect, unit * 0.03f, unit * 0.03f, bgDetailPaint);
+        }
+
+        // Skip wall/corner props inside narrow widget box where top chips occupy corners
+        if (widgetShowcaseMode) return;
+
+        // 2. Upper-left Golden Trophy Shelf
+        if ((roomDecorMask & FunArcadeManager.DECOR_TROPHY_SHELF) != 0) {
+            float sl = w * 0.05f;
+            float sr = w * 0.26f;
+            float sy = h * 0.28f;
+            visorRect.set(sl, sy, sr, sy + dpf(4.5f));
+            bgDetailPaint.setColor(0xCC334155);
+            c.drawRoundRect(visorRect, dpf(2f), dpf(2f), bgDetailPaint);
+            // Golden cup
+            float tx = sl + (sr - sl) * 0.36f;
+            float ty = sy - dpf(14f);
+            orbPaint.setColor(0xFFFACC15);
+            visorRect.set(tx - dpf(7f), ty, tx + dpf(7f), ty + dpf(10f));
+            c.drawRoundRect(visorRect, dpf(3f), dpf(5f), orbPaint);
+            c.drawRect(tx - dpf(1.8f), ty + dpf(9.5f), tx + dpf(1.8f), sy, orbPaint);
+            c.drawRect(tx - dpf(5.5f), sy - dpf(2.2f), tx + dpf(5.5f), sy, orbPaint);
+            // Silver star medal next to cup
+            float mx = sl + (sr - sl) * 0.74f;
+            orbPaint.setColor(0xFF93C5FD);
+            drawFourPointStar(c, mx, sy - dpf(7.5f), dpf(6.5f), orbPaint);
+        }
+
+        // 3. Upper-right Glowing EE Neon Sign
+        if ((roomDecorMask & FunArcadeManager.DECOR_NEON_SIGN) != 0) {
+            float nl = w * 0.73f;
+            float nr = w * 0.94f;
+            float nt = h * 0.14f;
+            float nb = h * 0.28f;
+            float pulse = 0.72f + 0.28f * (float) Math.sin(phase * 2.5f);
+            visorRect.set(nl, nt, nr, nb);
+            bgDetailPaint.setColor(0xBB090D20);
+            c.drawRoundRect(visorRect, dpf(8f), dpf(8f), bgDetailPaint);
+            bgStrokePaint.setColor(Color.argb((int) (235 * pulse), 56, 189, 248));
+            bgStrokePaint.setStrokeWidth(dpf(1.8f));
+            c.drawRoundRect(visorRect, dpf(8f), dpf(8f), bgStrokePaint);
+            // Glowing yellow mini bolt + twin neon bars ("EE")
+            float midX = (nl + nr) * 0.5f;
+            float midY = (nt + nb) * 0.5f;
+            float bs = (nb - nt) * 0.32f;
+            boltPath.reset();
+            boltPath.moveTo(midX - bs * 1.4f, midY - bs * 0.9f);
+            boltPath.lineTo(midX - bs * 2.1f, midY + bs * 0.1f);
+            boltPath.lineTo(midX - bs * 1.6f, midY + bs * 0.1f);
+            boltPath.lineTo(midX - bs * 1.8f, midY + bs * 0.95f);
+            boltPath.lineTo(midX - bs * 1.0f, midY - bs * 0.1f);
+            boltPath.lineTo(midX - bs * 1.5f, midY - bs * 0.1f);
+            boltPath.close();
+            orbPaint.setColor(Color.argb((int) (250 * pulse), 250, 204, 21));
+            c.drawPath(boltPath, orbPaint);
+            // Stylized neon "EE" lines
+            bgStrokePaint.setColor(Color.argb((int) (245 * pulse), 244, 114, 182));
+            bgStrokePaint.setStrokeWidth(dpf(1.6f));
+            for (int eIdx = 0; eIdx < 2; eIdx++) {
+                float ex = midX + bs * (0.1f + eIdx * 1.35f);
+                c.drawLine(ex, midY - bs * 0.65f, ex, midY + bs * 0.65f, bgStrokePaint);
+                c.drawLine(ex, midY - bs * 0.65f, ex + bs * 0.85f, midY - bs * 0.65f, bgStrokePaint);
+                c.drawLine(ex, midY, ex + bs * 0.7f, midY, bgStrokePaint);
+                c.drawLine(ex, midY + bs * 0.65f, ex + bs * 0.85f, midY + bs * 0.65f, bgStrokePaint);
+            }
+        }
+
+        // 4. Left-Back Floating Superconducting Plasma Crystal Pillar
+        if ((roomDecorMask & FunArcadeManager.DECOR_ENERGY_CRYSTAL) != 0) {
+            float kx = w * 0.17f;
+            float ky = h * 0.51f + (float) Math.sin(phase * 1.6f) * dpf(4.5f);
+            float kw = dpf(11f);
+            float kh = dpf(24f);
+            scenePath.reset();
+            scenePath.moveTo(kx, ky - kh * 0.55f);
+            scenePath.lineTo(kx + kw * 0.55f, ky - kh * 0.15f);
+            scenePath.lineTo(kx + kw * 0.45f, ky + kh * 0.35f);
+            scenePath.lineTo(kx, ky + kh * 0.58f);
+            scenePath.lineTo(kx - kw * 0.45f, ky + kh * 0.35f);
+            scenePath.lineTo(kx - kw * 0.55f, ky - kh * 0.15f);
+            scenePath.close();
+            orbPaint.setColor(0xBB38BDF8);
+            c.drawPath(scenePath, orbPaint);
+            bgStrokePaint.setColor(0xEEBAE6FD);
+            bgStrokePaint.setStrokeWidth(dpf(1.2f));
+            c.drawPath(scenePath, bgStrokePaint);
+            // Tiny glowing core glint
+            orbPaint.setColor(0xFFFDE047);
+            c.drawCircle(kx, ky, dpf(2.4f), orbPaint);
+        }
+    }
+
+    private void drawRoomDecorFront(Canvas c, int w, int h, float unit) {
+        if (widgetShowcaseMode) return;
+
+        // 5. Left Foreground Digital Oscilloscope Lab Bench (LIVE animated emerald sine wave!)
+        if ((roomDecorMask & FunArcadeManager.DECOR_OSCILLOSCOPE) != 0) {
+            float ol = w * 0.045f;
+            float or = w * 0.245f;
+            float ot = h * 0.70f;
+            float ob = h * 0.90f;
+            visorRect.set(ol, ot, or, ob);
+            bgDetailPaint.setColor(0xE81E293B);
+            c.drawRoundRect(visorRect, dpf(7f), dpf(7f), bgDetailPaint);
+            bgStrokePaint.setColor(0x9994A3B8);
+            bgStrokePaint.setStrokeWidth(dpf(1.2f));
+            c.drawRoundRect(visorRect, dpf(7f), dpf(7f), bgStrokePaint);
+
+            // Phosphor CRT screen
+            float sl = ol + dpf(4f);
+            float sr = or - dpf(14f);
+            float st = ot + dpf(4.5f);
+            float sb = ob - dpf(4.5f);
+            visorRect.set(sl, st, sr, sb);
+            bgDetailPaint.setColor(0xFF042F2E);
+            c.drawRoundRect(visorRect, dpf(4f), dpf(4f), bgDetailPaint);
+
+            // Live scrolling sine wave!
+            scenePath.reset();
+            int pts = 16;
+            float midY = (st + sb) * 0.5f;
+            float amp = (sb - st) * 0.34f;
+            for (int i = 0; i <= pts; i++) {
+                float f = i / (float) pts;
+                float px = sl + 2f + f * Math.max(4f, (sr - sl - 4f));
+                float py = midY + (float) Math.sin(f * Math.PI * 2.5 + phase * 2.2) * amp;
+                if (i == 0) scenePath.moveTo(px, py);
+                else scenePath.lineTo(px, py);
+            }
+            bgStrokePaint.setColor(0xFF34D399);
+            bgStrokePaint.setStrokeWidth(dpf(1.6f));
+            c.drawPath(scenePath, bgStrokePaint);
+
+            // 2 tiny rotary knobs on right panel
+            float kx = or - dpf(7f);
+            orbPaint.setColor(0xFF38BDF8);
+            c.drawCircle(kx, ot + (ob - ot) * 0.34f, dpf(2.6f), orbPaint);
+            orbPaint.setColor(0xFFFACC15);
+            c.drawCircle(kx, ot + (ob - ot) * 0.68f, dpf(2.6f), orbPaint);
+        }
+
+        // 6. Right Foreground Cyber Christmas Tree with twinkling LEDs & gold star
+        if ((roomDecorMask & FunArcadeManager.DECOR_XMAS_TREE) != 0) {
+            float tx = w * 0.86f;
+            float baseY = h * 0.90f;
+            float treeH = h * 0.30f;
+            float treeW = w * 0.14f;
+            // Trunk
+            bgDetailPaint.setColor(0xFF78350F);
+            c.drawRect(tx - dpf(3.5f), baseY - dpf(8f), tx + dpf(3.5f), baseY, bgDetailPaint);
+            // 3 pine tiers
+            for (int tier = 0; tier < 3; tier++) {
+                float tierBot = baseY - dpf(7f) - tier * (treeH * 0.25f);
+                float tierTop = tierBot - treeH * 0.40f;
+                float halfW = treeW * (0.56f - tier * 0.12f);
+                scenePath.reset();
+                scenePath.moveTo(tx, tierTop);
+                scenePath.lineTo(tx + halfW, tierBot);
+                scenePath.lineTo(tx - halfW, tierBot);
+                scenePath.close();
+                bgDetailPaint.setColor(tier == 0 ? 0xFF047857 : (tier == 1 ? 0xFF059669 : 0xFF10B981));
+                c.drawPath(scenePath, bgDetailPaint);
+            }
+            // Top glowing star
+            float starY = baseY - dpf(7f) - treeH * 0.90f;
+            orbPaint.setColor(0xFFFDE047);
+            drawFourPointStar(c, tx, starY, dpf(5.5f), orbPaint);
+            // Twinkling LED ornaments
+            int[] ledColors = {0xFFEF4444, 0xFF38BDF8, 0xFFFACC15, 0xFFF472B6};
+            float[][] leds = {
+                    {-0.26f, 0.20f}, {0.24f, 0.25f}, {-0.14f, 0.48f}, {0.18f, 0.56f}
+            };
+            for (int i = 0; i < leds.length; i++) {
+                float blink = 0.55f + 0.45f * (float) Math.sin(phase * 3.0f + i * 1.6f);
+                int col = ledColors[i];
+                orbPaint.setColor(Color.argb((int) (255 * blink), Color.red(col), Color.green(col), Color.blue(col)));
+                c.drawCircle(tx + treeW * leds[i][0], baseY - dpf(7f) - treeH * leds[i][1], dpf(2.2f), orbPaint);
+            }
+        }
     }
 
     private float dpf(float value) {

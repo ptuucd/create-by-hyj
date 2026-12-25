@@ -66,18 +66,18 @@
             android:id="@+id/widget_countdown_card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="7dp"
+            android:layout_marginTop="6dp"
             android:background="@drawable/widget_inner_glass"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingLeft="9dp"
-            android:paddingTop="8dp"
+            android:paddingTop="7dp"
             android:paddingRight="10dp"
-            android:paddingBottom="8dp">
+            android:paddingBottom="7dp">
 
             <ImageView
                 android:layout_width="3.5dp"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
                 android:contentDescription="@null"
                 android:src="@drawable/widget_accent_bar" />
 
@@ -97,7 +97,7 @@
                     android:maxLines="1"
                     android:text="點此新增段考倒數"
                     android:textColor="#FFFFFF"
-                    android:textSize="14sp"
+                    android:textSize="13.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -109,7 +109,7 @@
                     android:maxLines="1"
                     android:text="設定日期隨時掌握衝刺進度"
                     android:textColor="#93C5FD"
-                    android:textSize="10.5sp" />
+                    android:textSize="10sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -126,7 +126,7 @@
                     android:includeFontPadding="false"
                     android:text="--"
                     android:textColor="#FACC15"
-                    android:textSize="26sp"
+                    android:textSize="25sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -137,16 +137,30 @@
                     android:paddingBottom="2dp"
                     android:text="天"
                     android:textColor="#FDE68A"
-                    android:textSize="11sp"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
+
+        <!-- Row 2.5: Optional Today's Exam Fortune Slip Quote Ticker -->
+        <TextView
+            android:id="@+id/widget_fortune_line"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="🏮 今日考運靈籤：點我抽一籤"
+            android:textColor="#FDE68A"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <!-- Row 3: Streak Stats + 7-Day Visual Check-In Heatmap Dots -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="7dp"
+            android:layout_marginTop="5dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -159,7 +173,7 @@
                 android:maxLines="1"
                 android:text="🔥 連刷 0 天 · 0分"
                 android:textColor="#E2E8F0"
-                android:textSize="10.5sp"
+                android:textSize="10sp"
                 android:textStyle="bold" />
 
             <!-- Mini 7-Day Study Heatmap Strip -->
@@ -183,7 +197,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="7dp"
+            android:layout_marginTop="5dp"
             android:orientation="horizontal">
 
             <TextView
@@ -235,22 +249,74 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Right Full-Height Scenic EE Pet Stage Showcase Card -->
+    <!-- Right Full-Height Scenic EE Pet Stage Showcase Card (6-frame live ViewFlipper + static fallback) -->
     <FrameLayout
         android:id="@+id/widget_pet_box"
         android:layout_width="112dp"
         android:layout_height="match_parent"
         android:background="@drawable/widget_pet_frame">
 
+        <ViewFlipper
+            android:id="@+id/widget_pet_flipper"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_margin="1dp"
+            android:autoStart="true"
+            android:flipInterval="340">
+
+            <ImageView
+                android:id="@+id/widget_pet_frame_0"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/app_name"
+                android:scaleType="fitXY" />
+
+            <ImageView
+                android:id="@+id/widget_pet_frame_1"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY" />
+
+            <ImageView
+                android:id="@+id/widget_pet_frame_2"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY" />
+
+            <ImageView
+                android:id="@+id/widget_pet_frame_3"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY" />
+
+            <ImageView
+                android:id="@+id/widget_pet_frame_4"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY" />
+
+            <ImageView
+                android:id="@+id/widget_pet_frame_5"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY" />
+        </ViewFlipper>
+
         <ImageView
-            android:id="@+id/widget_pet_avatar"
+            android:id="@+id/widget_pet_static"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:layout_margin="1dp"
             android:contentDescription="@string/app_name"
-            android:scaleType="fitXY" />
+            android:scaleType="fitXY"
+            android:visibility="gone" />
 
-        <!-- Top-Right Battery Chip -->
+        <!-- Top-Right Battery Chip (always dark frosted glass for high legibility on every scenic stage) -->
         <TextView
             android:id="@+id/widget_pet_battery"
             android:layout_width="wrap_content"
@@ -258,7 +324,7 @@
             android:layout_gravity="top|end"
             android:layout_marginTop="5dp"
             android:layout_marginRight="5dp"
-            android:background="@drawable/widget_chip_glass"
+            android:background="@drawable/widget_pet_chip_dark"
             android:maxLines="1"
             android:paddingLeft="5dp"
             android:paddingTop="1dp"

@@ -128,6 +128,7 @@ public class MainActivity extends Activity {
     private boolean awaitingSettingsReturnForNotif = false;
     private int pendingWidgetHubTab = -1;
     private boolean pendingWidgetBlindBox = false;
+    private boolean pendingWidgetFortuneWheel = false;
 
     // Pending broadcasts opened from status-bar tap or fallback when OS notifications are off
     private final List<String[]> pendingBroadcastQueue = new ArrayList<>();
@@ -235,17 +236,35 @@ public class MainActivity extends Activity {
         if (tab >= 0) {
             pendingWidgetHubTab = tab;
             pendingWidgetBlindBox = false;
+            pendingWidgetFortuneWheel = false;
             intent.removeExtra(HYJHomeWidgetProvider.EXTRA_OPEN_HUB_TAB);
         }
         if (intent.getBooleanExtra(HYJHomeWidgetProvider.EXTRA_OPEN_BLIND_BOX, false)) {
             pendingWidgetBlindBox = true;
+            pendingWidgetFortuneWheel = false;
             pendingWidgetHubTab = -1;
             intent.removeExtra(HYJHomeWidgetProvider.EXTRA_OPEN_BLIND_BOX);
+        }
+        if (intent.getBooleanExtra(HYJHomeWidgetProvider.EXTRA_OPEN_FORTUNE_WHEEL, false)) {
+            pendingWidgetFortuneWheel = true;
+            pendingWidgetBlindBox = false;
+            pendingWidgetHubTab = -1;
+            intent.removeExtra(HYJHomeWidgetProvider.EXTRA_OPEN_FORTUNE_WHEEL);
         }
     }
 
     private void flushPendingWidgetDeepLink() {
         if (isFinishing() || isDestroyed()) return;
+        if (pendingWidgetFortuneWheel) {
+            pendingWidgetFortuneWheel = false;
+            FunArcadeSheets.showFortuneAndWheelSheet(
+                    this, darkModeEnabled, FunArcadeSheets.TAB_FORTUNE, () -> {
+                        if (floatingPetOverlay != null) {
+                            floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                        }
+                    });
+            return;
+        }
         if (pendingWidgetBlindBox) {
             pendingWidgetBlindBox = false;
             GamificationSheets.showBlindBoxSheet(this, darkModeEnabled, () -> {
@@ -594,6 +613,27 @@ public class MainActivity extends Activity {
                                     }
                                 });
                     });
+            addQuickToolItem(root, "🏮 每日考運靈籤＆幸運轉盤",
+                    "搖一搖抽今日電神靈籤、轉盤抽 4 款限定桌面皮膚！",
+                    dark, v -> {
+                        sheet.dismiss();
+                        FunArcadeSheets.showFortuneAndWheelSheet(
+                                this, darkModeEnabled, FunArcadeSheets.TAB_FORTUNE, () -> {
+                                    if (floatingPetOverlay != null) {
+                                        floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                                    }
+                                });
+                    });
+            addQuickToolItem(root, "⚔️ 每週考前魔王討伐戰",
+                    "查看本週魔王剩餘血量、施放每日必殺技賺電能幣與盲盒券",
+                    dark, v -> {
+                        sheet.dismiss();
+                        FunArcadeSheets.showBossRaidSheet(this, darkModeEnabled, () -> {
+                            if (floatingPetOverlay != null) {
+                                floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                            }
+                        });
+                    });
             addQuickToolItem(root, "🙈 隱藏寫題陪伴寵物",
                     "需要時可隨時從「工具」或「EE 寵物」分頁重新開啟",
                     dark, v -> {
@@ -935,6 +975,47 @@ public class MainActivity extends Activity {
                     dark, v -> {
                         sheet.dismiss();
                         StudyCardGenerator.showShareCardSheet(this, darkModeEnabled);
+                    });
+
+            // 3e. v1.7.0 Daily Exam Fortune Slip & Lucky Spin Wheel (unlocks 4 exclusive Desktop Widget skins!)
+            int unlockedWidgetSkins = FunArcadeManager.getUnlockedWidgetSkinIds(this).size();
+            boolean wheelReady = FunArcadeManager.canSpinWheelToday(this);
+            addQuickToolItem(root, "🏮 每日考運靈籤＆幸運簽到轉盤",
+                    (wheelReady ? "✨ 今日免費轉盤可抽！" : "今日已轉過")
+                            + " · 桌面皮膚 " + unlockedWidgetSkins + "/" + FunArcadeManager.WIDGET_SKINS.length
+                            + " 款 · 搖手機抽考運籤並分享圖卡",
+                    dark, v -> {
+                        sheet.dismiss();
+                        FunArcadeSheets.showFortuneAndWheelSheet(
+                                this, darkModeEnabled, FunArcadeSheets.TAB_FORTUNE, () -> {
+                                    if (floatingPetOverlay != null) {
+                                        floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                                    }
+                                });
+                    });
+
+            // 3f. v1.7.0 Weekly EE Boss Raid Arena
+            FunArcadeManager.BossState bossNow = FunArcadeManager.getBossState(this);
+            addQuickToolItem(root, "⚔️ 每週考前魔王討伐戰（" + bossNow.boss.emoji + " Lv." + bossNow.tier + "）",
+                    bossNow.boss.name + " · 剩餘 HP " + bossNow.currentHp + "/" + bossNow.maxHp
+                            + (bossNow.dailyUltAvailable ? " · ⚡ 必殺技就緒！" : ""),
+                    dark, v -> {
+                        sheet.dismiss();
+                        FunArcadeSheets.showBossRaidSheet(this, darkModeEnabled, () -> {
+                            if (floatingPetOverlay != null) {
+                                floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                            }
+                        });
+                    });
+
+            // 3g. v1.7.0 Live Animated Home Screen Widget Pet & 5 Unlockable Skins
+            FunArcadeManager.WidgetSkinDef curSkin =
+                    FunArcadeManager.findWidgetSkin(FunArcadeManager.getSelectedWidgetSkin(this));
+            addQuickToolItem(root, "🎨 桌面動態電寶＆小工具皮膚（" + curSkin.emoji + " " + curSkin.name + "）",
+                    "開關桌面會動的 6 幀動態電寶、切換 5 款桌面皮膚與靈籤金句",
+                    dark, v -> {
+                        sheet.dismiss();
+                        FunArcadeSheets.showWidgetCustomizerSheet(this, darkModeEnabled, null);
                     });
 
             // Toggle 1: Dark Eye-Care Mode
@@ -1419,13 +1500,18 @@ public class MainActivity extends Activity {
                 StudyHubStore.savePhoto(this, item);
 
                 EEPetManager.rewardStudyMilestone(this, 6, 4);
+                FunArcadeManager.addCoins(this, 6);
+                FunArcadeManager.BossAttackResult bossHit = FunArcadeManager.dealMilestoneBossDamage(this, 15);
                 List<GamificationManager.BadgeDef> badges = GamificationManager.recordMistakeCaptured(this);
                 HYJHomeWidgetProvider.requestUpdate(this);
                 if (floatingPetOverlay != null) {
                     floatingPetOverlay.refreshFromStore(darkModeEnabled);
                 }
                 sheet.dismiss();
-                if (!badges.isEmpty()) {
+                if (bossHit != null && bossHit.defeated) {
+                    SoundFxManager.playLevelUp(this);
+                    Toast.makeText(this, "📸 已存進錯題圖庫！" + bossHit.summaryText, Toast.LENGTH_LONG).show();
+                } else if (!badges.isEmpty()) {
                     GamificationManager.BadgeDef b = badges.get(0);
                     Toast.makeText(this, "📸 已存入「📷 圖庫」並解鎖成就「" + b.icon + " " + b.name + "」！",
                             Toast.LENGTH_LONG).show();

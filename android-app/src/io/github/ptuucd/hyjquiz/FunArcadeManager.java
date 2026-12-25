@@ -1,0 +1,1136 @@
+package io.github.ptuucd.hyjquiz;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+import java.util.Set;
+
+/**
+ * Unified v1.7.0 Fun Arcade & Progression Engine (synchronized on EEPetManager.STATE_LOCK):
+ * 1. ⚡ Energy Coins economy (earned via quizzes, quests, boss kills, wheel, daily fortune)
+ * 2. 🏮 Daily EE Exam Fortune Slip (16 fortunes across 4 tiers + short widget motto)
+ * 3. 🎡 Daily Lucky Spin Wheel (8 slices, unlocks 4 rare Home Screen Widget skins!)
+ * 4. 🍬 Pet Snack Shop & Feeding (5 virtual treats with anti-spam daily EXP cap & boss crit buff)
+ * 5. ⚔️ Weekly EE Boss Raid (6 rotating bosses, quiz/checklist/ultimate damage + crit + tier scaling)
+ * 6. 🏠 EE Pet Secret Room Decor (6 toggleable interactive Canvas furniture pieces)
+ * 7. 🎨 Home Screen Widget 5 Skins + Live Animated Pet toggle + Fortune ticker toggle
+ */
+public final class FunArcadeManager {
+
+    static final String PREFS_NAME = "hyj_fun_arcade_prefs";
+
+    private static final String KEY_WELCOME_COINS_V170 = "welcome_coins_v170";
+    private static final String KEY_COINS = "energy_coins";
+    private static final String KEY_QUIZ_COIN_DATE = "quiz_coin_date";
+    private static final String KEY_QUIZ_COIN_EARNED = "quiz_coin_earned";
+
+    private static final String KEY_FORTUNE_DATE = "fortune_date";
+    private static final String KEY_FORTUNE_INDEX = "fortune_index";
+    private static final String KEY_FORTUNE_TOTAL_DRAWS = "fortune_total_draws";
+
+    private static final String KEY_WHEEL_DATE = "wheel_spin_date";
+    private static final String KEY_WHEEL_TOTAL_SPINS = "wheel_total_spins";
+
+    private static final String KEY_SNACK_EXP_DATE = "snack_exp_date";
+    private static final String KEY_SNACK_EXP_USED = "snack_exp_used";
+    private static final String KEY_FREE_CANDY_COUNT = "free_candy_count";
+    private static final String KEY_BOSS_CRIT_BUFF = "boss_crit_buff_ready";
+
+    private static final String KEY_BOSS_WEEK = "boss_week_key";
+    private static final String KEY_BOSS_TIER = "boss_tier";
+    private static final String KEY_BOSS_HP = "boss_hp";
+    private static final String KEY_BOSS_TOTAL_KILLS = "boss_total_kills";
+    private static final String KEY_BOSS_ULT_DATE = "boss_ult_date";
+    private static final String KEY_BOSS_ULT_USED = "boss_ult_used";
+    private static final String KEY_BOSS_PAID_STRIKE_DATE = "boss_paid_strike_date";
+    private static final String KEY_BOSS_PAID_STRIKE_COUNT = "boss_paid_strike_count";
+
+    private static final String KEY_OWNED_DECOR_MASK = "owned_decor_mask";
+    private static final String KEY_EQUIPPED_DECOR_MASK = "equipped_decor_mask";
+
+    private static final String KEY_UNLOCKED_WIDGET_SKINS = "unlocked_widget_skins_json";
+    private static final String KEY_SELECTED_WIDGET_SKIN = "selected_widget_skin";
+    private static final String KEY_WIDGET_ANIM_ENABLED = "widget_anim_enabled";
+    private static final String KEY_WIDGET_SHOW_FORTUNE = "widget_show_fortune";
+
+    public static final int MAX_DAILY_QUIZ_COINS = 120;
+    public static final int MAX_DAILY_SNACK_EXP = 150;
+    public static final int MAX_DAILY_PAID_BOSS_STRIKES = 3;
+    public static final int PAID_BOSS_STRIKE_COST = 20;
+
+    // 6 Room Decor bit flags (can all be equipped together cleanly in non-overlapping stage zones!)
+    public static final int DECOR_OSCILLOSCOPE = 1;       // bit 0: Left lab oscilloscope bench
+    public static final int DECOR_NEON_SIGN = 1 << 1;     // bit 1: Upper-right glowing EE neon sign
+    public static final int DECOR_TROPHY_SHELF = 1 << 2;  // bit 2: Upper-left golden trophy shelf
+    public static final int DECOR_XMAS_TREE = 1 << 3;     // bit 3: Right glowing cyber Christmas tree
+    public static final int DECOR_ENERGY_CRYSTAL = 1 << 4;// bit 4: Left-back floating plasma crystal
+    public static final int DECOR_GAMING_CHAIR = 1 << 5;  // bit 5: Center-back RGB cyber throne chair
+
+    // 5 Home Screen Widget Skins (0 = default free; 1..4 = unlocked from Daily Lucky Spin Wheel!)
+    public static final int WIDGET_SKIN_CYBER = 0;
+    public static final int WIDGET_SKIN_DAYLIGHT = 1;
+    public static final int WIDGET_SKIN_XMAS = 2;
+    public static final int WIDGET_SKIN_SAKURA = 3;
+    public static final int WIDGET_SKIN_GOLD = 4;
+
+    private static final Random RANDOM = new Random();
+
+    // ==================== Data Models ====================
+
+    public static final class FortuneDef {
+        public final int id;
+        public final String tierBadge;
+        public final String accentHex;
+        public final String headline;
+        public final String poem;
+        public final String luckyAdvice;
+        public final String widgetQuote;
+
+        FortuneDef(int id, String tierBadge, String accentHex, String headline,
+                   String poem, String luckyAdvice, String widgetQuote) {
+            this.id = id;
+            this.tierBadge = tierBadge;
+            this.accentHex = accentHex;
+            this.headline = headline;
+            this.poem = poem;
+            this.luckyAdvice = luckyAdvice;
+            this.widgetQuote = widgetQuote;
+        }
+    }
+
+    public static final class FortuneDrawResult {
+        public final FortuneDef fortune;
+        public final boolean newlyDrawnToday;
+        public final int bonusCoins;
+        public final int bonusExp;
+
+        FortuneDrawResult(FortuneDef fortune, boolean newlyDrawnToday, int bonusCoins, int bonusExp) {
+            this.fortune = fortune;
+            this.newlyDrawnToday = newlyDrawnToday;
+            this.bonusCoins = bonusCoins;
+            this.bonusExp = bonusExp;
+        }
+    }
+
+    public static final class WheelSlice {
+        public final int index;
+        public final String shortLabel;
+        public final String fullTitle;
+        public final String colorHex;
+        public final int weight;
+
+        WheelSlice(int index, String shortLabel, String fullTitle, String colorHex, int weight) {
+            this.index = index;
+            this.shortLabel = shortLabel;
+            this.fullTitle = fullTitle;
+            this.colorHex = colorHex;
+            this.weight = weight;
+        }
+    }
+
+    public static final class WheelSpinResult {
+        public final boolean success;
+        public final int sliceIndex;
+        public final WheelSlice slice;
+        public final String headline;
+        public final String detail;
+        public final int unlockedWidgetSkinId; // -1 if none
+        public final int coinsDelta;
+        public final int expDelta;
+        public final int ticketsDelta;
+
+        WheelSpinResult(boolean success, int sliceIndex, WheelSlice slice,
+                        String headline, String detail, int unlockedWidgetSkinId,
+                        int coinsDelta, int expDelta, int ticketsDelta) {
+            this.success = success;
+            this.sliceIndex = sliceIndex;
+            this.slice = slice;
+            this.headline = headline;
+            this.detail = detail;
+            this.unlockedWidgetSkinId = unlockedWidgetSkinId;
+            this.coinsDelta = coinsDelta;
+            this.expDelta = expDelta;
+            this.ticketsDelta = ticketsDelta;
+        }
+    }
+
+    public static final class SnackDef {
+        public final int id;
+        public final String emoji;
+        public final String name;
+        public final String desc;
+        public final int coinCost;
+        public final int expGain;
+        public final int chargeGain;
+        public final boolean grantsBossCrit;
+        public final String petQuote;
+
+        SnackDef(int id, String emoji, String name, String desc, int coinCost,
+                 int expGain, int chargeGain, boolean grantsBossCrit, String petQuote) {
+            this.id = id;
+            this.emoji = emoji;
+            this.name = name;
+            this.desc = desc;
+            this.coinCost = coinCost;
+            this.expGain = expGain;
+            this.chargeGain = chargeGain;
+            this.grantsBossCrit = grantsBossCrit;
+            this.petQuote = petQuote;
+        }
+    }
+
+    public static final class FeedResult {
+        public final boolean success;
+        public final String message;
+        public final int expAwarded;
+        public final boolean leveledUp;
+        public final boolean usedFreeItem;
+        public final int remainingCoins;
+
+        FeedResult(boolean success, String message, int expAwarded, boolean leveledUp,
+                   boolean usedFreeItem, int remainingCoins) {
+            this.success = success;
+            this.message = message;
+            this.expAwarded = expAwarded;
+            this.leveledUp = leveledUp;
+            this.usedFreeItem = usedFreeItem;
+            this.remainingCoins = remainingCoins;
+        }
+    }
+
+    public static final class BossDef {
+        public final int id;
+        public final String emoji;
+        public final String name;
+        public final String subtitle;
+        public final String accentHex;
+        public final int baseHp;
+
+        BossDef(int id, String emoji, String name, String subtitle, String accentHex, int baseHp) {
+            this.id = id;
+            this.emoji = emoji;
+            this.name = name;
+            this.subtitle = subtitle;
+            this.accentHex = accentHex;
+            this.baseHp = baseHp;
+        }
+    }
+
+    public static final class BossState {
+        public final BossDef boss;
+        public final int tier;
+        public final int currentHp;
+        public final int maxHp;
+        public final int totalKills;
+        public final boolean dailyUltAvailable;
+        public final int remainingPaidStrikes;
+        public final boolean critBuffReady;
+
+        BossState(BossDef boss, int tier, int currentHp, int maxHp, int totalKills,
+                  boolean dailyUltAvailable, int remainingPaidStrikes, boolean critBuffReady) {
+            this.boss = boss;
+            this.tier = tier;
+            this.currentHp = currentHp;
+            this.maxHp = maxHp;
+            this.totalKills = totalKills;
+            this.dailyUltAvailable = dailyUltAvailable;
+            this.remainingPaidStrikes = remainingPaidStrikes;
+            this.critBuffReady = critBuffReady;
+        }
+    }
+
+    public static final class BossAttackResult {
+        public final int damage;
+        public final boolean critical;
+        public final boolean defeated;
+        public final int rewardCoins;
+        public final int rewardExp;
+        public final int rewardTickets;
+        public final BossState afterState;
+        public final String summaryText;
+
+        BossAttackResult(int damage, boolean critical, boolean defeated,
+                         int rewardCoins, int rewardExp, int rewardTickets,
+                         BossState afterState, String summaryText) {
+            this.damage = damage;
+            this.critical = critical;
+            this.defeated = defeated;
+            this.rewardCoins = rewardCoins;
+            this.rewardExp = rewardExp;
+            this.rewardTickets = rewardTickets;
+            this.afterState = afterState;
+            this.summaryText = summaryText;
+        }
+    }
+
+    public static final class RoomDecorDef {
+        public final int bitFlag;
+        public final String emoji;
+        public final String name;
+        public final String zoneLabel;
+        public final String desc;
+        public final int coinCost;
+
+        RoomDecorDef(int bitFlag, String emoji, String name, String zoneLabel, String desc, int coinCost) {
+            this.bitFlag = bitFlag;
+            this.emoji = emoji;
+            this.name = name;
+            this.zoneLabel = zoneLabel;
+            this.desc = desc;
+            this.coinCost = coinCost;
+        }
+    }
+
+    public static final class WidgetSkinDef {
+        public final int id;
+        public final String emoji;
+        public final String name;
+        public final String rarityLabel;
+        public final String previewHex;
+        public final String desc;
+        public final boolean wheelExclusive;
+
+        WidgetSkinDef(int id, String emoji, String name, String rarityLabel,
+                      String previewHex, String desc, boolean wheelExclusive) {
+            this.id = id;
+            this.emoji = emoji;
+            this.name = name;
+            this.rarityLabel = rarityLabel;
+            this.previewHex = previewHex;
+            this.desc = desc;
+            this.wheelExclusive = wheelExclusive;
+        }
+    }
+
+    // ==================== Static Catalogs ====================
+
+    public static final FortuneDef[] FORTUNES = {
+            new FortuneDef(0, "⚡ 上上大吉", "#F59E0B", "電路全通・手寫全對",
+                    "高壓靈感直流腦海，計算題行雲流水零粗心，考卷寫完還有餘裕檢查兩遍！",
+                    "宜：直接挑戰一回合刷題衝連勝", "上上大吉・電路全通零粗心"),
+            new FortuneDef(1, "⚡ 上上大吉", "#F59E0B", "卡諾圖一眼秒化簡",
+                    "所有相鄰項自動在你眼前發光，化簡一步到位，連陷阱選項都被你輕鬆看穿。",
+                    "宜：把易錯觀念收進錯題圖庫", "上上大吉・卡諾圖一眼秒解"),
+            new FortuneDef(2, "⚡ 上上大吉", "#F59E0B", "考神附體・猜題全中",
+                    "昨晚瞄過一眼的冷門重點居然堂堂正正出現在考卷上，嘴角忍不住微微上揚。",
+                    "宜：多翻 3 則考前便利貼", "上上大吉・複習重點精準命中"),
+            new FortuneDef(3, "⚡ 上上大吉", "#F59E0B", "滿格電能・學霸降臨",
+                    "今日專注力拉滿 100%，效率直接翻倍，別人算十分鐘的題目你三分鐘收工。",
+                    "宜：一口氣清空今日複習清單", "上上大吉・今日專注力 100%"),
+            new FortuneDef(4, "✨ 大吉", "#10B981", "戴維寧等效一擊即中",
+                    "複雜電路在你手裡瞬間簡化，拆題思路清晰無比，今天刷題手感特別順！",
+                    "宜：拉出草稿板畫個完整算式", "大吉・複雜難題一擊即破"),
+            new FortuneDef(5, "✨ 大吉", "#10B981", "正負號守護神保佑",
+                    "平常最容易漏掉的負號與單位換算，今天通通逃不過你的火眼金睛！",
+                    "宜：穩紮穩打完成 5 題連勝", "大吉・單位正負號零失誤"),
+            new FortuneDef(6, "✨ 大吉", "#10B981", "神隊友筆記助攻",
+                    "考前跟同學互相切磋一題，意外補齊自己漏掉的關鍵盲點，雙雙拿高分！",
+                    "宜：分享一張手寫算式跟同學討論", "大吉・切磋討論補齊盲點"),
+            new FortuneDef(7, "✨ 大吉", "#10B981", "歐姆定律閃電速通",
+                    "公式記憶超牢固，看到題目關鍵字就能反射性聯想到正確解法。",
+                    "宜：趁手感正好去討伐每週魔王", "大吉・手感火熱速通魔王"),
+            new FortuneDef(8, "🍀 中吉", "#38BDF8", "出門前想起帶計算機",
+                    "差一點就要忘記的重要物品會在關鍵時刻被你想起來，化險為夷穩拿分數。",
+                    "宜：檢查段考倒數與考程表", "中吉・細心檢查穩拿高分"),
+            new FortuneDef(9, "🍀 中吉", "#38BDF8", "錯題本救你一命",
+                    "之前收進圖庫的那幾題魔王題，今天再看一遍竟然豁然開朗，實力默默升級！",
+                    "宜：打開圖庫複習 2 張舊錯題", "中吉・複習錯題實力暴增"),
+            new FortuneDef(10, "🍀 中吉", "#38BDF8", "穩紮穩打・超常發揮",
+                    "不必追求花俏捷徑，照著自己的節奏把基本題全吃下來就贏過一大半人。",
+                    "宜：完成 3 項每日任務領抽獎券", "中吉・穩紮穩打超常發揮"),
+            new FortuneDef(11, "🍀 中吉", "#38BDF8", "臨陣磨槍・又亮又光",
+                    "就算時間緊迫也別慌張，現在開始刷 10 題就是給明天考場上的自己送大禮！",
+                    "宜：設定一個晚間自訂刷題提醒", "中吉・現在刷 10 題明天感謝自己"),
+            new FortuneDef(12, "🔥 衝刺吉", "#A855F7", "多刷 10 題少錯 3 題",
+                    "電寶感應到考卷暗藏陷阱，今天多刷幾題熟悉題型就能完美閃避雷區！",
+                    "宜：用螢光筆標出題幹關鍵條件", "衝刺吉・多刷 10 題避開陷阱"),
+            new FortuneDef(13, "🔥 衝刺吉", "#A855F7", "放下分心・歐趴 +80%",
+                    "專心刷完一輪再滑手機，會發現其實沒想像中難，進度條飛快往前衝！",
+                    "宜：餵電寶一顆歐趴糖一起拚", "衝刺吉・專心衝刺歐趴 +80%"),
+            new FortuneDef(14, "🔥 衝刺吉", "#A855F7", "小心陷阱・驗算滿分",
+                    "看似送分題裡藏著小機關，多花 5 秒驗算一次就能把滿分穩穩鎖進口袋。",
+                    "宜：每做完一題先確認題目問的是什麼", "衝刺吉・多驗算 5 秒穩拿滿分"),
+            new FortuneDef(15, "🔥 衝刺吉", "#A855F7", "電寶提醒：睡飽更快",
+                    "腦袋過熱容易算錯數字！今天提早完成今日目標，充飽睡眠電力明天狀態爆棚。",
+                    "宜：完成今日打卡就安心休息", "衝刺吉・充飽電力效率加倍")
+    };
+
+    public static final WheelSlice[] WHEEL_SLICES = {
+            new WheelSlice(0, "🎨 桌面皮膚", "限定桌面小工具皮膚（轉盤專屬）", "#F59E0B", 15),
+            new WheelSlice(1, "⚡ 25 幣", "電能幣 +25", "#2563EB", 20),
+            new WheelSlice(2, "🔥 +25 EXP", "EE 寵物經驗 +25", "#EA580C", 16),
+            new WheelSlice(3, "🎁 盲盒券", "閃電盲盒抽獎券 ×1", "#7C3AED", 10),
+            new WheelSlice(4, "🍬 歐趴糖", "免費考前歐趴糖 ×1", "#EC4899", 13),
+            new WheelSlice(5, "⚡ 50 幣", "電能幣 +50", "#0284C7", 10),
+            new WheelSlice(6, "🔋 滿電衝刺", "寵物電量 100% 滿載＋15 EXP", "#059669", 10),
+            new WheelSlice(7, "👑 超級大獎", "盲盒券 ×1 ＋ 電能幣 +60", "#DC2626", 6)
+    };
+
+    public static final SnackDef[] SNACKS = {
+            new SnackDef(0, "🍬", "考前歐趴糖", "+15 EXP・電量 +15%", 15, 15, 15, false,
+                    "嚼嚼嚼…歐趴之力充滿全身！🍬⚡"),
+            new SnackDef(1, "☕", "深夜冰美式", "+22 EXP・電量 +25%", 25, 22, 25, false,
+                    "苦中帶電！大腦瞬間超頻 200% ☕⚡"),
+            new SnackDef(2, "🧋", "刷題珍奶半糖", "+32 EXP・電量 +30%", 35, 32, 30, false,
+                    "珍珠好 Q！再陪你刷 20 題完全沒問題 🧋✨"),
+            new SnackDef(3, "🔋", "超導高壓電池", "+48 EXP・電量 +50% 滿載", 50, 48, 50, false,
+                    "高壓超導注入！全身電弧全開⚡🔋"),
+            new SnackDef(4, "🎂", "滿分慶功蛋糕", "+75 EXP・滿電＋魔王必暴擊 Buff", 80, 75, 50, true,
+                    "太豪華了！下次打魔王保證觸發超級暴擊！🎂💥")
+    };
+
+    public static final BossDef[] WEEKLY_BOSSES = {
+            new BossDef(0, "👾", "卡諾圖迷宮巨像", "擅長隱藏相鄰項的邏輯魔像", "#38BDF8", 200),
+            new BossDef(1, "🐉", "交流暫態雷龍", "掌控相位角與共振頻率的電龍", "#A855F7", 240),
+            new BossDef(2, "🐍", "克希荷夫九頭蛇", "每條迴路都藏著正負號陷阱", "#10B981", 220),
+            new BossDef(3, "🤖", "戴維寧黑盒機甲", "唯有算出等效電阻才能擊穿裝甲", "#F43F5E", 260),
+            new BossDef(4, "👁️", "運算放大虛短路之眼", "以高增益凝視著每一張考卷", "#F59E0B", 250),
+            new BossDef(5, "💀", "段考終極大魔王", "集結全科難題的考前最終試煉", "#EC4899", 280)
+    };
+
+    public static final RoomDecorDef[] ROOM_DECORS = {
+            new RoomDecorDef(DECOR_OSCILLOSCOPE, "📟", "數位示波器工作台", "左側實驗桌",
+                    "在寵物舞台左側擺放發光示波器，即時跳動綠色正弦波！", 40),
+            new RoomDecorDef(DECOR_NEON_SIGN, "💡", "EE 霓虹閃電招牌", "右上舞台牆",
+                    "掛上專屬賽博霓虹「EE」發光招牌，會跟著節奏閃爍呼吸。", 55),
+            new RoomDecorDef(DECOR_XMAS_TREE, "🎄", "霓虹聖誕小樹", "右側前景",
+                    "擺上閃爍彩燈與頂部金星的聖誕小樹，陪你溫馨刷題。", 65),
+            new RoomDecorDef(DECOR_TROPHY_SHELF, "🏆", "學霸金盃展示架", "左上榮譽架",
+                    "掛上閃亮金盃與星芒獎牌架，展示你的學霸戰績！", 70),
+            new RoomDecorDef(DECOR_ENERGY_CRYSTAL, "💎", "超導能量水晶柱", "左側能量塔",
+                    "懸浮發光的藍紫超導水晶柱，持續散發星塵電弧。", 90),
+            new RoomDecorDef(DECOR_GAMING_CHAIR, "🪑", "賽博 RGB 電競椅", "寵物後方王座",
+                    "在電寶身後放上 RGB 流光電競椅，整個實驗室氣場全開！", 110)
+    };
+
+    public static final WidgetSkinDef[] WIDGET_SKINS = {
+            new WidgetSkinDef(WIDGET_SKIN_CYBER, "🌌", "深空賽博", "預設", "#1E293B",
+                    "經典深空靛藍毛玻璃風格，耐看百搭。", false),
+            new WidgetSkinDef(WIDGET_SKIN_DAYLIGHT, "☀️", "晨曦純白", "R 轉盤限定", "#F8FAFC",
+                    "清爽霜白玻璃質感搭配高對比電藍字色。", true),
+            new WidgetSkinDef(WIDGET_SKIN_XMAS, "❄️", "聖誕極地", "SR 轉盤限定", "#064E3B",
+                    "松林極地翡翠綠＋冰晶雪夜微光邊框。", true),
+            new WidgetSkinDef(WIDGET_SKIN_SAKURA, "🌸", "櫻花極光", "SR 轉盤限定", "#4C1D95",
+                    "夢幻紫粉極光漸層玻璃，溫柔又吸睛。", true),
+            new WidgetSkinDef(WIDGET_SKIN_GOLD, "👑", "黑金電競", "SSR 轉盤限定", "#18181B",
+                    "曜石黑底＋流金尊爵光框，學霸專屬霸氣配色！", true)
+    };
+
+    private FunArcadeManager() {
+    }
+
+    // ==================== Initialization & Energy Coins ====================
+
+    public static void ensureInitialized(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            if (!prefs.getBoolean(KEY_WELCOME_COINS_V170, false)) {
+                int cur = prefs.getInt(KEY_COINS, 0);
+                prefs.edit()
+                        .putBoolean(KEY_WELCOME_COINS_V170, true)
+                        .putInt(KEY_COINS, cur + 40)
+                        .apply();
+            }
+        }
+    }
+
+    public static int getCoins(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return 0;
+            ensureInitialized(ctx);
+            return Math.max(0, ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_COINS, 0));
+        }
+    }
+
+    public static int addCoins(Context ctx, int delta) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null || delta <= 0) return getCoins(ctx);
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int next = Math.min(999_999, Math.max(0, prefs.getInt(KEY_COINS, 0)) + delta);
+            prefs.edit().putInt(KEY_COINS, next).apply();
+            return next;
+        }
+    }
+
+    public static boolean spendCoins(Context ctx, int cost) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null || cost < 0) return false;
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int cur = Math.max(0, prefs.getInt(KEY_COINS, 0));
+            if (cur < cost) return false;
+            prefs.edit().putInt(KEY_COINS, cur - cost).apply();
+            return true;
+        }
+    }
+
+    public static int getFreeCandyCount(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return 0;
+            return Math.max(0, ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getInt(KEY_FREE_CANDY_COUNT, 0));
+        }
+    }
+
+    /**
+     * Called on every quiz answer: awards capped daily Energy Coins & deals damage to the Weekly Boss!
+     */
+    public static BossAttackResult onQuizAnswerForArcade(Context ctx, boolean correct, int comboCount) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return null;
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String today = todayDateKey();
+            int earnedToday = today.equals(prefs.getString(KEY_QUIZ_COIN_DATE, ""))
+                    ? prefs.getInt(KEY_QUIZ_COIN_EARNED, 0) : 0;
+
+            int desiredCoins = correct ? (comboCount >= 5 ? 7 : (comboCount >= 3 ? 5 : 3)) : 1;
+            if (earnedToday < MAX_DAILY_QUIZ_COINS) {
+                int granted = Math.min(desiredCoins, MAX_DAILY_QUIZ_COINS - earnedToday);
+                int nextCoins = Math.min(999_999, Math.max(0, prefs.getInt(KEY_COINS, 0)) + granted);
+                prefs.edit()
+                        .putInt(KEY_COINS, nextCoins)
+                        .putString(KEY_QUIZ_COIN_DATE, today)
+                        .putInt(KEY_QUIZ_COIN_EARNED, earnedToday + granted)
+                        .apply();
+            }
+
+            int baseDmg = computeQuizBossDamage(correct, comboCount);
+            boolean allowCrit = correct && comboCount >= 3;
+            return dealBossDamageInternal(ctx, prefs, baseDmg, allowCrit, false);
+        }
+    }
+
+    static int computeQuizBossDamage(boolean correct, int comboCount) {
+        if (!correct) return 4;
+        return 12 + Math.min(18, Math.max(0, comboCount - 1) * 3);
+    }
+
+    // ==================== 1. Daily EE Exam Fortune Slip ====================
+
+    public static FortuneDef getTodayFortuneOrNull(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return null;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            if (!todayDateKey().equals(prefs.getString(KEY_FORTUNE_DATE, ""))) return null;
+            int idx = prefs.getInt(KEY_FORTUNE_INDEX, -1);
+            if (idx < 0 || idx >= FORTUNES.length) return null;
+            return FORTUNES[idx];
+        }
+    }
+
+    public static String getTodayFortuneWidgetQuote(Context ctx) {
+        FortuneDef f = getTodayFortuneOrNull(ctx);
+        return f != null ? f.widgetQuote : "";
+    }
+
+    public static FortuneDrawResult drawOrGetTodayFortune(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String today = todayDateKey();
+            if (today.equals(prefs.getString(KEY_FORTUNE_DATE, ""))) {
+                int idx = prefs.getInt(KEY_FORTUNE_INDEX, 0);
+                if (idx < 0 || idx >= FORTUNES.length) idx = 0;
+                return new FortuneDrawResult(FORTUNES[idx], false, 0, 0);
+            }
+            int idx = RANDOM.nextInt(FORTUNES.length);
+            int total = prefs.getInt(KEY_FORTUNE_TOTAL_DRAWS, 0) + 1;
+            int bonusCoins = 10;
+            int bonusExp = 8;
+            int nextCoins = Math.min(999_999, Math.max(0, prefs.getInt(KEY_COINS, 0)) + bonusCoins);
+            prefs.edit()
+                    .putString(KEY_FORTUNE_DATE, today)
+                    .putInt(KEY_FORTUNE_INDEX, idx)
+                    .putInt(KEY_FORTUNE_TOTAL_DRAWS, total)
+                    .putInt(KEY_COINS, nextCoins)
+                    .apply();
+            EEPetManager.rewardStudyMilestone(ctx, bonusExp, 8);
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+            return new FortuneDrawResult(FORTUNES[idx], true, bonusCoins, bonusExp);
+        }
+    }
+
+    // ==================== 2. Daily Lucky Spin Wheel ====================
+
+    public static boolean canSpinWheelToday(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return false;
+            if (EEPetManager.isAdminSession(ctx)) return true;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            return !todayDateKey().equals(prefs.getString(KEY_WHEEL_DATE, ""));
+        }
+    }
+
+    static int pickWeightedSliceIndex(Random rng) {
+        int totalWeight = 0;
+        for (WheelSlice s : WHEEL_SLICES) totalWeight += s.weight;
+        int roll = rng.nextInt(Math.max(1, totalWeight));
+        int acc = 0;
+        for (int i = 0; i < WHEEL_SLICES.length; i++) {
+            acc += WHEEL_SLICES[i].weight;
+            if (roll < acc) return i;
+        }
+        return 0;
+    }
+
+    /**
+     * Atomically rolls & grants today's Lucky Spin Wheel prize (1 free spin/day; unlimited for verified admin).
+     */
+    public static WheelSpinResult spinLuckyWheel(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            boolean adminUnlimited = EEPetManager.isAdminSession(ctx);
+            String today = todayDateKey();
+            if (!adminUnlimited && today.equals(prefs.getString(KEY_WHEEL_DATE, ""))) {
+                return new WheelSpinResult(false, 0, WHEEL_SLICES[0],
+                        "今日免費轉盤已抽過囉！", "明天 00:00 重置，記得再來轉限定桌面皮膚 ⚡",
+                        -1, 0, 0, 0);
+            }
+
+            int sliceIdx = pickWeightedSliceIndex(RANDOM);
+            WheelSlice slice = WHEEL_SLICES[sliceIdx];
+
+            int unlockedSkin = -1;
+            int coinsDelta = 0;
+            int expDelta = 0;
+            int ticketsDelta = 0;
+            int freeCandyDelta = 0;
+            int chargeGain = 0;
+            String headline;
+            String detail;
+
+            switch (sliceIdx) {
+                case 0: {
+                    // Exclusive Widget Skin!
+                    Set<Integer> ownedSkins = getUnlockedWidgetSkinIdsInternal(prefs);
+                    List<WidgetSkinDef> locked = new ArrayList<>();
+                    for (WidgetSkinDef sk : WIDGET_SKINS) {
+                        if (sk.wheelExclusive && !ownedSkins.contains(sk.id)) {
+                            locked.add(sk);
+                        }
+                    }
+                    if (!locked.isEmpty()) {
+                        WidgetSkinDef won = locked.get(RANDOM.nextInt(locked.size()));
+                        ownedSkins.add(won.id);
+                        saveUnlockedWidgetSkinIdsInternal(prefs, ownedSkins);
+                        unlockedSkin = won.id;
+                        expDelta = 20;
+                        headline = "🎉 抽中限定桌面皮膚：" + won.emoji + " " + won.name + "！";
+                        detail = "【" + won.rarityLabel + "】" + won.desc + "（額外贈送 +20 EXP）";
+                    } else {
+                        coinsDelta = 80;
+                        expDelta = 35;
+                        headline = "🌟 全皮膚已集滿！自動轉換豪華回饋";
+                        detail = "獲得 +80 ⚡ 電能幣 ＋ 35 EXP！";
+                    }
+                    break;
+                }
+                case 1:
+                    coinsDelta = 25;
+                    headline = "⚡ 獲得 +25 電能幣！";
+                    detail = "可到寵物補給小舖買點心或存起來裝潢秘密基地！";
+                    break;
+                case 2:
+                    expDelta = 25;
+                    chargeGain = 15;
+                    headline = "🔥 電寶經驗暴衝 +25 EXP！";
+                    detail = "同時幫電寶補充 +15% 電力，離下次進化更近一步！";
+                    break;
+                case 3:
+                    ticketsDelta = 1;
+                    headline = "🎁 恭喜獲得閃電盲盒抽獎券 ×1！";
+                    detail = "立刻去閃電盲盒抽 20 款限定配件與背景吧！";
+                    break;
+                case 4:
+                    freeCandyDelta = 1;
+                    headline = "🍬 獲得免費「考前歐趴糖」×1！";
+                    detail = "已存入寵物補給小舖，可以免費餵給電寶吃喔！";
+                    break;
+                case 5:
+                    coinsDelta = 50;
+                    headline = "⚡ 幸運大發財！+50 電能幣！";
+                    detail = "電能幣荷包大進帳，快幫電寶挑一件新家具吧！";
+                    break;
+                case 6:
+                    expDelta = 15;
+                    chargeGain = 60;
+                    headline = "🔋 電力 100% 滿載超充！";
+                    detail = "電寶瞬間滿電活蹦亂跳，額外獲得 +15 EXP！";
+                    break;
+                default:
+                    ticketsDelta = 1;
+                    coinsDelta = 60;
+                    expDelta = 20;
+                    headline = "👑 超級大獎！盲盒券 ×1 ＋ 60 電能幣！";
+                    detail = "歐皇降臨！再加碼 +20 EXP，今天考試運勢擋不住！";
+                    break;
+            }
+
+            SharedPreferences.Editor ed = prefs.edit()
+                    .putInt(KEY_WHEEL_TOTAL_SPINS, prefs.getInt(KEY_WHEEL_TOTAL_SPINS, 0) + 1);
+            if (!adminUnlimited) {
+                ed.putString(KEY_WHEEL_DATE, today);
+            }
+            if (coinsDelta > 0) {
+                ed.putInt(KEY_COINS, Math.min(999_999, Math.max(0, prefs.getInt(KEY_COINS, 0)) + coinsDelta));
+            }
+            if (freeCandyDelta > 0) {
+                ed.putInt(KEY_FREE_CANDY_COUNT, prefs.getInt(KEY_FREE_CANDY_COUNT, 0) + freeCandyDelta);
+            }
+            ed.apply();
+
+            if (expDelta > 0 || chargeGain > 0) {
+                EEPetManager.rewardStudyMilestone(ctx, expDelta, chargeGain);
+            }
+            if (ticketsDelta > 0) {
+                GamificationManager.grantGachaTickets(ctx, ticketsDelta);
+            }
+            GamificationManager.evaluateAndUnlockAchievements(ctx);
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+
+            return new WheelSpinResult(true, sliceIdx, slice, headline, detail,
+                    unlockedSkin, coinsDelta, expDelta, ticketsDelta);
+        }
+    }
+
+    // ==================== 3. Pet Snack Shop & Feeding ====================
+
+    public static int getRemainingDailySnackExp(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return MAX_DAILY_SNACK_EXP;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int used = todayDateKey().equals(prefs.getString(KEY_SNACK_EXP_DATE, ""))
+                    ? prefs.getInt(KEY_SNACK_EXP_USED, 0) : 0;
+            return Math.max(0, MAX_DAILY_SNACK_EXP - used);
+        }
+    }
+
+    public static FeedResult buyAndFeedSnack(Context ctx, int snackId) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            if (ctx == null || snackId < 0 || snackId >= SNACKS.length) {
+                return new FeedResult(false, "找不到這項點心", 0, false, false, getCoins(ctx));
+            }
+            SnackDef snack = SNACKS[snackId];
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int freeCandies = prefs.getInt(KEY_FREE_CANDY_COUNT, 0);
+            boolean useFree = (snackId == 0 && freeCandies > 0);
+            int coins = Math.max(0, prefs.getInt(KEY_COINS, 0));
+
+            if (!useFree && coins < snack.coinCost) {
+                return new FeedResult(false,
+                        "電能幣不足（還差 " + (snack.coinCost - coins) + " 幣），刷題、轉盤或打魔王都能賺幣喔！",
+                        0, false, false, coins);
+            }
+
+            int prevLevel = EEPetManager.getState(ctx).level;
+            String today = todayDateKey();
+            int usedSnackExp = today.equals(prefs.getString(KEY_SNACK_EXP_DATE, ""))
+                    ? prefs.getInt(KEY_SNACK_EXP_USED, 0) : 0;
+            int expAward = Math.min(snack.expGain, Math.max(0, MAX_DAILY_SNACK_EXP - usedSnackExp));
+
+            SharedPreferences.Editor ed = prefs.edit();
+            if (useFree) {
+                ed.putInt(KEY_FREE_CANDY_COUNT, Math.max(0, freeCandies - 1));
+            } else {
+                coins -= snack.coinCost;
+                ed.putInt(KEY_COINS, coins);
+            }
+            ed.putString(KEY_SNACK_EXP_DATE, today)
+              .putInt(KEY_SNACK_EXP_USED, usedSnackExp + expAward);
+            if (snack.grantsBossCrit) {
+                ed.putBoolean(KEY_BOSS_CRIT_BUFF, true);
+            }
+            ed.apply();
+
+            EEPetManager.rewardStudyMilestone(ctx, expAward, snack.chargeGain);
+            int afterLevel = EEPetManager.getState(ctx).level;
+            boolean leveledUp = afterLevel > prevLevel;
+            if (leveledUp) {
+                GamificationManager.evaluateAndUnlockAchievements(ctx);
+            }
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+
+            String msg;
+            if (leveledUp) {
+                msg = "🎉 吃下" + snack.name + "進化到 Lv." + afterLevel + "！" + snack.petQuote;
+            } else if (expAward > 0) {
+                msg = snack.petQuote + " (+" + expAward + " EXP" + (snack.grantsBossCrit ? "・必暴擊 Buff!" : "") + ")";
+            } else {
+                msg = snack.petQuote + "（今日餵食經驗已滿，電量補充 +" + snack.chargeGain + "% ⚡）";
+            }
+            return new FeedResult(true, msg, expAward, leveledUp, useFree, coins);
+        }
+    }
+
+    // ==================== 4. Weekly EE Boss Raid ====================
+
+    static int computeBossMaxHp(BossDef boss, int tier) {
+        int safeTier = Math.max(1, tier);
+        return boss.baseHp + (safeTier - 1) * 90;
+    }
+
+    private static BossDef resolveWeeklyBoss(String weekKey) {
+        int hash = weekKey.hashCode() & 0x7fffffff;
+        return WEEKLY_BOSSES[hash % WEEKLY_BOSSES.length];
+    }
+
+    private static void ensureCurrentWeekBoss(SharedPreferences prefs) {
+        String weekKey = currentWeekKey();
+        if (!weekKey.equals(prefs.getString(KEY_BOSS_WEEK, ""))) {
+            BossDef boss = resolveWeeklyBoss(weekKey);
+            int maxHp = computeBossMaxHp(boss, 1);
+            prefs.edit()
+                    .putString(KEY_BOSS_WEEK, weekKey)
+                    .putInt(KEY_BOSS_TIER, 1)
+                    .putInt(KEY_BOSS_HP, maxHp)
+                    .apply();
+        }
+    }
+
+    public static BossState getBossState(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            ensureCurrentWeekBoss(prefs);
+            String weekKey = prefs.getString(KEY_BOSS_WEEK, currentWeekKey());
+            BossDef boss = resolveWeeklyBoss(weekKey);
+            int tier = Math.max(1, prefs.getInt(KEY_BOSS_TIER, 1));
+            int maxHp = computeBossMaxHp(boss, tier);
+            int hp = Math.max(1, Math.min(maxHp, prefs.getInt(KEY_BOSS_HP, maxHp)));
+            String today = todayDateKey();
+            boolean ultAvail = !today.equals(prefs.getString(KEY_BOSS_ULT_DATE, ""))
+                    || !prefs.getBoolean(KEY_BOSS_ULT_USED, false);
+            int paidUsed = today.equals(prefs.getString(KEY_BOSS_PAID_STRIKE_DATE, ""))
+                    ? prefs.getInt(KEY_BOSS_PAID_STRIKE_COUNT, 0) : 0;
+            int remPaid = Math.max(0, MAX_DAILY_PAID_BOSS_STRIKES - paidUsed);
+            boolean critBuff = prefs.getBoolean(KEY_BOSS_CRIT_BUFF, false);
+            return new BossState(boss, tier, hp, maxHp, prefs.getInt(KEY_BOSS_TOTAL_KILLS, 0),
+                    ultAvail, remPaid, critBuff);
+        }
+    }
+
+    public static BossAttackResult dealMilestoneBossDamage(Context ctx, int baseDamage) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null || baseDamage <= 0) return null;
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            return dealBossDamageInternal(ctx, prefs, baseDamage, false, false);
+        }
+    }
+
+    public static BossAttackResult triggerDailyBossUltimate(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String today = todayDateKey();
+            boolean used = today.equals(prefs.getString(KEY_BOSS_ULT_DATE, ""))
+                    && prefs.getBoolean(KEY_BOSS_ULT_USED, false);
+            if (used) return null;
+            prefs.edit()
+                    .putString(KEY_BOSS_ULT_DATE, today)
+                    .putBoolean(KEY_BOSS_ULT_USED, true)
+                    .apply();
+            return dealBossDamageInternal(ctx, prefs, 32, true, false);
+        }
+    }
+
+    public static BossAttackResult triggerPaidBossOverdrive(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String today = todayDateKey();
+            int paidUsed = today.equals(prefs.getString(KEY_BOSS_PAID_STRIKE_DATE, ""))
+                    ? prefs.getInt(KEY_BOSS_PAID_STRIKE_COUNT, 0) : 0;
+            if (paidUsed >= MAX_DAILY_PAID_BOSS_STRIKES) return null;
+            int coins = Math.max(0, prefs.getInt(KEY_COINS, 0));
+            if (coins < PAID_BOSS_STRIKE_COST) return null;
+            prefs.edit()
+                    .putInt(KEY_COINS, coins - PAID_BOSS_STRIKE_COST)
+                    .putString(KEY_BOSS_PAID_STRIKE_DATE, today)
+                    .putInt(KEY_BOSS_PAID_STRIKE_COUNT, paidUsed + 1)
+                    .apply();
+            return dealBossDamageInternal(ctx, prefs, 42, true, true);
+        }
+    }
+
+    private static BossAttackResult dealBossDamageInternal(Context ctx, SharedPreferences prefs,
+                                                           int baseDamage, boolean allowCrit,
+                                                           boolean forceHighCritChance) {
+        ensureCurrentWeekBoss(prefs);
+        String weekKey = prefs.getString(KEY_BOSS_WEEK, currentWeekKey());
+        BossDef boss = resolveWeeklyBoss(weekKey);
+        int tier = Math.max(1, prefs.getInt(KEY_BOSS_TIER, 1));
+        int maxHp = computeBossMaxHp(boss, tier);
+        int hp = Math.max(1, Math.min(maxHp, prefs.getInt(KEY_BOSS_HP, maxHp)));
+
+        boolean critBuff = prefs.getBoolean(KEY_BOSS_CRIT_BUFF, false);
+        boolean isCrit = critBuff || (allowCrit && RANDOM.nextInt(100) < (forceHighCritChance ? 55 : 35));
+        int finalDmg = Math.max(1, isCrit ? Math.round(baseDamage * 1.85f) : baseDamage);
+
+        int nextHp = hp - finalDmg;
+        boolean defeated = nextHp <= 0;
+        int rewardCoins = 0;
+        int rewardExp = 0;
+        int rewardTickets = 0;
+
+        SharedPreferences.Editor ed = prefs.edit();
+        if (critBuff) {
+            ed.putBoolean(KEY_BOSS_CRIT_BUFF, false);
+        }
+
+        if (defeated) {
+            int nextTier = tier + 1;
+            int nextMaxHp = computeBossMaxHp(boss, nextTier);
+            int kills = prefs.getInt(KEY_BOSS_TOTAL_KILLS, 0) + 1;
+            rewardCoins = 100 + Math.min(80, (tier - 1) * 20);
+            rewardExp = 55 + Math.min(45, (tier - 1) * 15);
+            rewardTickets = 1;
+            int nextCoins = Math.min(999_999, Math.max(0, prefs.getInt(KEY_COINS, 0)) + rewardCoins);
+
+            ed.putInt(KEY_BOSS_TIER, nextTier)
+              .putInt(KEY_BOSS_HP, nextMaxHp)
+              .putInt(KEY_BOSS_TOTAL_KILLS, kills)
+              .putInt(KEY_COINS, nextCoins)
+              .apply();
+
+            EEPetManager.rewardStudyMilestone(ctx, rewardExp, 35);
+            GamificationManager.grantGachaTickets(ctx, rewardTickets);
+            GamificationManager.evaluateAndUnlockAchievements(ctx);
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        } else {
+            ed.putInt(KEY_BOSS_HP, nextHp).apply();
+        }
+
+        BossState after = getBossState(ctx);
+        String summary;
+        if (defeated) {
+            summary = "💥 討伐成功！擊倒 Lv." + tier + "「" + boss.name + "」！獲得 +"
+                    + rewardCoins + " 幣・+1 盲盒券・+" + rewardExp + " EXP！";
+        } else if (isCrit) {
+            summary = "💥 超級暴擊！對「" + boss.name + "」造成 -" + finalDmg + " HP！";
+        } else {
+            summary = "⚡ 雷擊命中「" + boss.name + "」-" + finalDmg + " HP（剩 " + after.currentHp + "/" + after.maxHp + "）";
+        }
+        return new BossAttackResult(finalDmg, isCrit, defeated,
+                rewardCoins, rewardExp, rewardTickets, after, summary);
+    }
+
+    // ==================== 5. Secret Room Decor ====================
+
+    public static int getOwnedDecorMask(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return 0;
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_OWNED_DECOR_MASK, 0);
+        }
+    }
+
+    public static int getEquippedDecorMask(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return 0;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0);
+            int equipped = prefs.getInt(KEY_EQUIPPED_DECOR_MASK, 0);
+            return equipped & owned;
+        }
+    }
+
+    public static boolean isDecorOwned(Context ctx, int bitFlag) {
+        return (getOwnedDecorMask(ctx) & bitFlag) != 0;
+    }
+
+    public static boolean isDecorEquipped(Context ctx, int bitFlag) {
+        return (getEquippedDecorMask(ctx) & bitFlag) != 0;
+    }
+
+    public static int getOwnedDecorCount(Context ctx) {
+        return Integer.bitCount(getOwnedDecorMask(ctx));
+    }
+
+    public static boolean buyRoomDecor(Context ctx, int bitFlag) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            RoomDecorDef target = findDecorByBit(bitFlag);
+            if (ctx == null || target == null) return false;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0);
+            if ((owned & bitFlag) != 0) return true;
+            int coins = Math.max(0, prefs.getInt(KEY_COINS, 0));
+            if (coins < target.coinCost) return false;
+
+            int nextOwned = owned | bitFlag;
+            int nextEquipped = prefs.getInt(KEY_EQUIPPED_DECOR_MASK, 0) | bitFlag;
+            prefs.edit()
+                    .putInt(KEY_COINS, coins - target.coinCost)
+                    .putInt(KEY_OWNED_DECOR_MASK, nextOwned)
+                    .putInt(KEY_EQUIPPED_DECOR_MASK, nextEquipped)
+                    .apply();
+            EEPetManager.rewardStudyMilestone(ctx, 12, 10);
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+            return true;
+        }
+    }
+
+    public static boolean toggleRoomDecor(Context ctx, int bitFlag) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return false;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0);
+            if ((owned & bitFlag) == 0) return false;
+            int cur = prefs.getInt(KEY_EQUIPPED_DECOR_MASK, 0) & owned;
+            int next = (cur & bitFlag) != 0 ? (cur & ~bitFlag) : (cur | bitFlag);
+            prefs.edit().putInt(KEY_EQUIPPED_DECOR_MASK, next).apply();
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+            return (next & bitFlag) != 0;
+        }
+    }
+
+    public static RoomDecorDef findDecorByBit(int bitFlag) {
+        for (RoomDecorDef d : ROOM_DECORS) {
+            if (d.bitFlag == bitFlag) return d;
+        }
+        return null;
+    }
+
+    // ==================== 6. Widget Skins & Live Pet Preferences ====================
+
+    public static Set<Integer> getUnlockedWidgetSkinIds(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return Collections.singleton(WIDGET_SKIN_CYBER);
+            return getUnlockedWidgetSkinIdsInternal(ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
+        }
+    }
+
+    private static Set<Integer> getUnlockedWidgetSkinIdsInternal(SharedPreferences prefs) {
+        Set<Integer> out = new HashSet<>();
+        out.add(WIDGET_SKIN_CYBER); // default always unlocked
+        try {
+            JSONArray arr = new JSONArray(prefs.getString(KEY_UNLOCKED_WIDGET_SKINS, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                int id = arr.optInt(i, -1);
+                if (id >= 0 && id < WIDGET_SKINS.length) out.add(id);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static void saveUnlockedWidgetSkinIdsInternal(SharedPreferences prefs, Set<Integer> ids) {
+        JSONArray arr = new JSONArray();
+        for (Integer id : ids) {
+            if (id != null && id >= 0 && id < WIDGET_SKINS.length) arr.put(id);
+        }
+        prefs.edit().putString(KEY_UNLOCKED_WIDGET_SKINS, arr.toString()).apply();
+    }
+
+    public static boolean isWidgetSkinUnlocked(Context ctx, int skinId) {
+        if (skinId == WIDGET_SKIN_CYBER) return true;
+        return getUnlockedWidgetSkinIds(ctx).contains(skinId);
+    }
+
+    public static int getSelectedWidgetSkin(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return WIDGET_SKIN_CYBER;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int sel = prefs.getInt(KEY_SELECTED_WIDGET_SKIN, WIDGET_SKIN_CYBER);
+            if (!getUnlockedWidgetSkinIdsInternal(prefs).contains(sel)) {
+                return WIDGET_SKIN_CYBER;
+            }
+            return sel;
+        }
+    }
+
+    public static boolean setSelectedWidgetSkin(Context ctx, int skinId) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null || skinId < 0 || skinId >= WIDGET_SKINS.length) return false;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            if (!getUnlockedWidgetSkinIdsInternal(prefs).contains(skinId)) return false;
+            prefs.edit().putInt(KEY_SELECTED_WIDGET_SKIN, skinId).apply();
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+            return true;
+        }
+    }
+
+    public static boolean isWidgetAnimEnabled(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_WIDGET_ANIM_ENABLED, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    public static void setWidgetAnimEnabled(Context ctx, boolean enabled) {
+        if (ctx == null) return;
+        try {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_WIDGET_ANIM_ENABLED, enabled)
+                    .apply();
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static boolean isWidgetFortuneEnabled(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_WIDGET_SHOW_FORTUNE, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    public static void setWidgetFortuneEnabled(Context ctx, boolean enabled) {
+        if (ctx == null) return;
+        try {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_WIDGET_SHOW_FORTUNE, enabled)
+                    .apply();
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static WidgetSkinDef findWidgetSkin(int skinId) {
+        if (skinId < 0 || skinId >= WIDGET_SKINS.length) return WIDGET_SKINS[0];
+        return WIDGET_SKINS[skinId];
+    }
+
+    // ==================== Date Helpers ====================
+
+    private static String todayDateKey() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().getTime());
+    }
+
+    private static String currentWeekKey() {
+        Calendar cal = Calendar.getInstance();
+        cal.setFirstDayOfWeek(Calendar.MONDAY);
+        int year = cal.get(Calendar.YEAR);
+        int week = cal.get(Calendar.WEEK_OF_YEAR);
+        // Handle Dec/Jan ISO-like year rollover cleanly
+        if (cal.get(Calendar.MONTH) == Calendar.DECEMBER && week == 1) {
+            year++;
+        } else if (cal.get(Calendar.MONTH) == Calendar.JANUARY && week >= 52) {
+            year--;
+        }
+        return String.format(Locale.US, "%04d-W%02d", year, week);
+    }
+}
