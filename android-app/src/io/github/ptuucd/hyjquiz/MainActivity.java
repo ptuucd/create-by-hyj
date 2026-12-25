@@ -106,6 +106,7 @@ public class MainActivity extends Activity {
     private boolean notificationGuideShownThisSession = false;
     private boolean awaitingSettingsReturnForNotif = false;
     private int pendingWidgetHubTab = -1;
+    private boolean pendingWidgetBlindBox = false;
 
     // Pending broadcasts opened from status-bar tap or fallback when OS notifications are off
     private final List<String[]> pendingBroadcastQueue = new ArrayList<>();
@@ -212,12 +213,28 @@ public class MainActivity extends Activity {
         int tab = intent.getIntExtra(HYJHomeWidgetProvider.EXTRA_OPEN_HUB_TAB, -1);
         if (tab >= 0) {
             pendingWidgetHubTab = tab;
+            pendingWidgetBlindBox = false;
             intent.removeExtra(HYJHomeWidgetProvider.EXTRA_OPEN_HUB_TAB);
+        }
+        if (intent.getBooleanExtra(HYJHomeWidgetProvider.EXTRA_OPEN_BLIND_BOX, false)) {
+            pendingWidgetBlindBox = true;
+            pendingWidgetHubTab = -1;
+            intent.removeExtra(HYJHomeWidgetProvider.EXTRA_OPEN_BLIND_BOX);
         }
     }
 
     private void flushPendingWidgetDeepLink() {
-        if (pendingWidgetHubTab >= 0 && !isFinishing() && !isDestroyed()) {
+        if (isFinishing() || isDestroyed()) return;
+        if (pendingWidgetBlindBox) {
+            pendingWidgetBlindBox = false;
+            GamificationSheets.showBlindBoxSheet(this, darkModeEnabled, () -> {
+                if (floatingPetOverlay != null) {
+                    floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                }
+            });
+            return;
+        }
+        if (pendingWidgetHubTab >= 0) {
             int tab = pendingWidgetHubTab;
             pendingWidgetHubTab = -1;
             openStudyHub(tab);

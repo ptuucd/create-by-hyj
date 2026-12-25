@@ -161,20 +161,29 @@ public final class GamificationSheets {
         final TextView revealNameTv = new TextView(activity);
         revealNameTv.setText("點擊下方開啟雷電盲盒！");
         revealNameTv.setTextColor(Color.WHITE);
-        revealNameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        revealNameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         revealNameTv.setTypeface(Typeface.DEFAULT_BOLD);
         revealNameTv.setGravity(Gravity.CENTER);
         stageBox.addView(revealNameTv);
 
         final TextView revealDescTv = new TextView(activity);
-        revealDescTv.setText("內含 🎄 聖誕限定與 SSR 造型共 11 款！可能抽到重複（自動轉經驗）或未中獎（附微電安慰能量）。");
+        revealDescTv.setText("內含 🎄 聖誕限定、SSR／SR 造型共 20 款！支援單抽、5 連抽與 10 連抽（重複自動轉經驗，未中附微電能量）。");
         revealDescTv.setTextColor(Color.parseColor("#BFDBFE"));
-        revealDescTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        revealDescTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
         revealDescTv.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams rdLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rdLp.topMargin = dp(activity, 4);
         stageBox.addView(revealDescTv, rdLp);
+
+        // Multi-Pull Results Breakdown Container (hidden on single pull, shown on 5/10 pulls!)
+        final LinearLayout multiResultsBox = new LinearLayout(activity);
+        multiResultsBox.setOrientation(LinearLayout.VERTICAL);
+        multiResultsBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams mrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mrLp.topMargin = dp(activity, 10);
+        stageBox.addView(multiResultsBox, mrLp);
 
         final Button quickEquipBtn = createPrimaryPillButton(activity, "✨ 立即裝備到 EE 寵物", "#059669", "#10B981");
         quickEquipBtn.setVisibility(View.GONE);
@@ -188,16 +197,43 @@ public final class GamificationSheets {
         stLp.bottomMargin = dp(activity, 12);
         body.addView(stageBox, stLp);
 
-        // Draw CTA Button
-        final Button drawBtn = createPrimaryPillButton(activity, "⚡ 開啟雷電盲盒", "#D97706", "#EF4444");
-        LinearLayout.LayoutParams dbLp = new LinearLayout.LayoutParams(
+        // 3-Button Consecutive Multi-Pull Bar: 1x / 5x / 10x
+        LinearLayout drawRow = new LinearLayout(activity);
+        drawRow.setOrientation(LinearLayout.HORIZONTAL);
+        drawRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final Button drawBtn1 = createPrimaryPillButton(activity, "⚡ 單抽", "#D97706", "#EA580C");
+        final Button drawBtn5 = createPrimaryPillButton(activity, "🔥 5 連抽", "#7C3AED", "#DB2777");
+        final Button drawBtn10 = createPrimaryPillButton(activity, "🌟 10 連抽", "#F59E0B", "#EF4444");
+        Button[] drawButtons = {drawBtn1, drawBtn5, drawBtn10};
+        for (int i = 0; i < drawButtons.length; i++) {
+            Button b = drawButtons[i];
+            b.setSingleLine(true);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            b.setPadding(dp(activity, 6), dp(activity, 11), dp(activity, 6), dp(activity, 11));
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < drawButtons.length - 1) {
+                bLp.rightMargin = dp(activity, 7);
+            }
+            drawRow.addView(b, bLp);
+        }
+        LinearLayout.LayoutParams drLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dbLp.bottomMargin = dp(activity, 16);
-        body.addView(drawBtn, dbLp);
+        drLp.bottomMargin = dp(activity, 6);
+        body.addView(drawRow, drLp);
+
+        final TextView drawHintTv = new TextView(activity);
+        drawHintTv.setGravity(Gravity.CENTER);
+        drawHintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        drawHintTv.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
+        LinearLayout.LayoutParams dhLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dhLp.bottomMargin = dp(activity, 14);
+        body.addView(drawHintTv, dhLp);
 
         // Catalog Header & Container
         TextView catTitle = new TextView(activity);
-        catTitle.setText("📖 盲盒限定圖鑑（點擊已解鎖項目可一鍵裝備）");
+        catTitle.setText("📖 盲盒限定圖鑑（共 20 款・點擊已解鎖項目可一鍵裝備）");
         catTitle.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
         catTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         catTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -215,7 +251,6 @@ public final class GamificationSheets {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         final boolean[] isAnimating = {false};
-        final boolean[] hasDrawnOnce = {false};
         final GamificationManager.LootItem[] lastDrawn = {null};
 
         final Runnable[] refreshUiRef = {null};
@@ -243,17 +278,27 @@ public final class GamificationSheets {
             collectionSubTv.setText("圖鑑收集進度：" + ownedCount + " / " + totalPool
                     + (ownedCount >= totalPool ? "（🎉 全圖鑑制霸！）" : "・完成今日全部 3 項任務可領 1 抽！"));
 
-            boolean canDraw = GamificationManager.canOpenBlindBox(activity);
-            drawBtn.setEnabled(canDraw && !isAnimating[0]);
-            drawBtn.setAlpha(canDraw ? 1f : 0.45f);
+            boolean can1 = GamificationManager.canOpenBlindBoxCount(activity, 1);
+            boolean can5 = GamificationManager.canOpenBlindBoxCount(activity, 5);
+            boolean can10 = GamificationManager.canOpenBlindBoxCount(activity, 10);
+
+            drawBtn1.setEnabled(can1 && !isAnimating[0]);
+            drawBtn1.setAlpha(can1 ? 1f : 0.42f);
+            drawBtn5.setEnabled(can5 && !isAnimating[0]);
+            drawBtn5.setAlpha(can5 ? 1f : 0.42f);
+            drawBtn10.setEnabled(can10 && !isAnimating[0]);
+            drawBtn10.setAlpha(can10 ? 1f : 0.42f);
+
             if (isAdmin) {
-                drawBtn.setText(hasDrawnOnce[0] ? "⚡ 再抽一次盲盒（無限模式）" : "⚡ 開啟雷電盲盒（無限模式）");
+                drawHintTv.setText("👑 無限抽模式已開啟・單抽／5 連／10 連隨時開抽！");
+            } else if (tickets >= 10) {
+                drawHintTv.setText("🎟️ 目前擁有 " + tickets + " 抽・單抽／5 連／10 連皆可使用！");
+            } else if (tickets >= 5) {
+                drawHintTv.setText("🎟️ 目前擁有 " + tickets + " 抽・可使用單抽或 5 連抽（再存 " + (10 - tickets) + " 張開 10 連）");
             } else if (tickets > 0) {
-                drawBtn.setText(hasDrawnOnce[0]
-                        ? ("⚡ 再抽一次盲盒（剩 " + tickets + " 抽）")
-                        : ("⚡ 開啟雷電盲盒（消耗 1 抽・剩 " + tickets + " 抽）"));
+                drawHintTv.setText("🎟️ 目前擁有 " + tickets + " 抽・集滿 5 張解鎖 5 連抽、10 張解鎖 10 連抽！");
             } else {
-                drawBtn.setText("🔒 抽獎券已用完（完成全部 3 項每日任務領 1 抽！）");
+                drawHintTv.setText("🔒 抽獎券已用完・完成今日全部 3 項每日任務即可領取 1 抽！");
             }
 
             // Rebuild catalog items
@@ -338,19 +383,26 @@ public final class GamificationSheets {
             }
         });
 
-        drawBtn.setOnClickListener(v -> {
-            if (isAnimating[0] || !GamificationManager.canOpenBlindBox(activity)) return;
+        final View.OnClickListener drawClickHandler = v -> {
+            final int pullCount = (v == drawBtn10) ? 10 : ((v == drawBtn5) ? 5 : 1);
+            if (isAnimating[0] || !GamificationManager.canOpenBlindBoxCount(activity, pullCount)) return;
             isAnimating[0] = true;
-            drawBtn.setEnabled(false);
+            drawBtn1.setEnabled(false);
+            drawBtn5.setEnabled(false);
+            drawBtn10.setEnabled(false);
             quickEquipBtn.setVisibility(View.GONE);
+            multiResultsBox.setVisibility(View.GONE);
+            multiResultsBox.removeAllViews();
             revealPetView.setVisibility(View.GONE);
             bigEmojiTv.setVisibility(View.VISIBLE);
-            bigEmojiTv.setText("🎁");
-            revealNameTv.setText("⚡ 高壓能量充能開箱中…");
+            bigEmojiTv.setText(pullCount >= 10 ? "🌟" : (pullCount >= 5 ? "🔥" : "🎁"));
+            revealNameTv.setText(pullCount > 1
+                    ? ("⚡ " + pullCount + " 連高壓盲盒充能開箱中…")
+                    : "⚡ 高壓能量充能開箱中…");
             revealDescTv.setText("正在解鎖限定電能膠囊！");
 
             try {
-                drawBtn.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             } catch (Throwable ignored) {
             }
 
@@ -368,77 +420,205 @@ public final class GamificationSheets {
                 isAnimating[0] = false;
                 if (activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) return;
 
-                GamificationManager.GachaDrawResult res = GamificationManager.openBlindBox(activity);
-                if (!res.success) {
+                GamificationManager.MultiGachaResult res = GamificationManager.openBlindBoxMulti(activity, pullCount);
+                if (!res.success || res.rolls.isEmpty()) {
                     refreshUiRef[0].run();
                     return;
                 }
-                hasDrawnOnce[0] = true;
 
-                if (res.outcome == GamificationManager.OUTCOME_MISS || res.item == null) {
-                    lastDrawn[0] = null;
-                    bigEmojiTv.setVisibility(View.VISIBLE);
-                    bigEmojiTv.setText("💨");
-                    revealPetView.setVisibility(View.GONE);
+                if (pullCount == 1) {
+                    GamificationManager.GachaRoll single = res.rolls.get(0);
+                    multiResultsBox.setVisibility(View.GONE);
+                    if (single.outcome == GamificationManager.OUTCOME_MISS || single.item == null) {
+                        lastDrawn[0] = null;
+                        bigEmojiTv.setVisibility(View.VISIBLE);
+                        bigEmojiTv.setText("💨");
+                        revealPetView.setVisibility(View.GONE);
 
-                    GradientDrawable missRb = new GradientDrawable();
-                    missRb.setColor(Color.parseColor("#334155"));
-                    missRb.setCornerRadius(dp(activity, 999));
-                    rarityBadgeTv.setBackground(missRb);
-                    rarityBadgeTv.setTextColor(Color.parseColor("#CBD5E1"));
-                    rarityBadgeTv.setText("💨 銘謝惠顧  ·  本次未中獎");
+                        GradientDrawable missRb = new GradientDrawable();
+                        missRb.setColor(Color.parseColor("#334155"));
+                        missRb.setCornerRadius(dp(activity, 999));
+                        rarityBadgeTv.setBackground(missRb);
+                        rarityBadgeTv.setTextColor(Color.parseColor("#CBD5E1"));
+                        rarityBadgeTv.setText("💨 銘謝惠顧  ·  本次未中獎");
 
-                    revealNameTv.setText(res.missHeadline.isEmpty() ? "💨 哎呀！本次沒有抽中造型" : res.missHeadline);
-                    revealDescTv.setText("沒關係再接再厲！盲盒附贈微電安慰能量：+" + res.bonusExp + " EXP ⚡");
-                    quickEquipBtn.setVisibility(View.GONE);
-                } else {
-                    GamificationManager.LootItem loot = res.item;
-                    boolean isDup = (res.outcome == GamificationManager.OUTCOME_DUPLICATE);
-                    lastDrawn[0] = loot;
-                    bigEmojiTv.setVisibility(View.GONE);
-                    revealPetView.setVisibility(View.VISIBLE);
-
-                    // Live preview the user's pet WEARING the drawn cosmetic!
-                    EEPetManager.PetState pet = EEPetManager.getState(activity);
-                    EEPetManager.PetAppearance ap = pet.appearance;
-                    int dispLv = pet.effectiveDisplayLevel();
-                    int pColor = (loot.slotType == GamificationManager.SLOT_COLOR) ? loot.styleIndex : ap.colorTheme;
-                    int pBg = (loot.slotType == GamificationManager.SLOT_BACKDROP) ? loot.styleIndex : pet.effectiveBackdropLevel();
-                    int pHead = (loot.slotType == GamificationManager.SLOT_HEAD) ? loot.styleIndex : pet.effectiveHeadStyle();
-                    int pBack = (loot.slotType == GamificationManager.SLOT_BACK) ? loot.styleIndex : pet.effectiveBackStyle();
-                    EEPetManager.PetAppearance previewAp = new EEPetManager.PetAppearance(
-                            pColor, ap.bodyStyle, ap.eyeStyle, 0, ap.equippedFormLv, pBg, pHead, pBack);
-                    EEPetManager.PetState previewState = new EEPetManager.PetState(
-                            pet.name, pet.level, pet.stageTitle, pet.totalExp, pet.currentLevelExp,
-                            pet.nextLevelExp, pet.batteryPercent, pet.totalPats,
-                            pet.dailyPatRewardsUsed, pet.dailyQuizExpEarned, previewAp);
-                    revealPetView.updateStateForPreview(previewState, true, dispLv, pBg, pHead, pBack);
-                    revealPetView.triggerReaction(isDup ? EEPetView.REACTION_WRONG : EEPetView.REACTION_COMBO);
-
-                    GradientDrawable winRb = new GradientDrawable();
-                    winRb.setCornerRadius(dp(activity, 999));
-                    if (isDup) {
-                        winRb.setColor(Color.parseColor("#B45309"));
-                        rarityBadgeTv.setBackground(winRb);
-                        rarityBadgeTv.setTextColor(Color.parseColor("#FEF08A"));
-                        rarityBadgeTv.setText("♻️ 重複造型  ·  自動分解轉經驗");
-
-                        revealNameTv.setText("♻️ 重複抽中：" + loot.icon + " " + loot.name);
-                        revealDescTv.setText("你已經擁有這款造型！自動轉化為高壓能量：+" + res.bonusExp + " EXP ＋ 充能 ⚡");
-                        quickEquipBtn.setText("✨ 直接換上此造型");
+                        revealNameTv.setText(single.missHeadline.isEmpty() ? "💨 哎呀！本次沒有抽中造型" : single.missHeadline);
+                        revealDescTv.setText("沒關係再接再厲！盲盒附贈微電安慰能量：+" + res.totalBonusExp + " EXP ⚡");
+                        quickEquipBtn.setVisibility(View.GONE);
                     } else {
-                        winRb.setColor(Color.parseColor(loot.rarityColorHex()));
-                        rarityBadgeTv.setBackground(winRb);
-                        rarityBadgeTv.setTextColor(Color.WHITE);
-                        rarityBadgeTv.setText("✨ NEW！ " + loot.rarityLabel() + "  ·  " + loot.slotLabel());
+                        GamificationManager.LootItem loot = single.item;
+                        boolean isDup = (single.outcome == GamificationManager.OUTCOME_DUPLICATE);
+                        lastDrawn[0] = loot;
+                        bigEmojiTv.setVisibility(View.GONE);
+                        revealPetView.setVisibility(View.VISIBLE);
+                        previewLootOnPetView(activity, revealPetView, loot,
+                                isDup ? EEPetView.REACTION_WRONG : EEPetView.REACTION_COMBO);
 
-                        revealNameTv.setText("🎉 " + loot.icon + " " + loot.name);
-                        revealDescTv.setText(loot.desc + "（額外贈送 +" + res.bonusExp + " EXP）");
-                        quickEquipBtn.setText("✨ 立即裝備到 EE 寵物");
+                        GradientDrawable winRb = new GradientDrawable();
+                        winRb.setCornerRadius(dp(activity, 999));
+                        if (isDup) {
+                            winRb.setColor(Color.parseColor("#B45309"));
+                            rarityBadgeTv.setBackground(winRb);
+                            rarityBadgeTv.setTextColor(Color.parseColor("#FEF08A"));
+                            rarityBadgeTv.setText("♻️ 重複造型  ·  自動分解轉經驗");
+
+                            revealNameTv.setText("♻️ 重複抽中：" + loot.icon + " " + loot.name);
+                            revealDescTv.setText("你已經擁有這款造型！自動轉化為高壓能量：+" + res.totalBonusExp + " EXP ＋ 充能 ⚡");
+                            quickEquipBtn.setText("✨ 直接換上此造型");
+                        } else {
+                            winRb.setColor(Color.parseColor(loot.rarityColorHex()));
+                            rarityBadgeTv.setBackground(winRb);
+                            rarityBadgeTv.setTextColor(Color.WHITE);
+                            rarityBadgeTv.setText("✨ NEW！ " + loot.rarityLabel() + "  ·  " + loot.slotLabel());
+
+                            revealNameTv.setText("🎉 " + loot.icon + " " + loot.name);
+                            revealDescTv.setText(loot.desc + "（額外贈送 +" + res.totalBonusExp + " EXP）");
+                            quickEquipBtn.setText("✨ 立即裝備到 EE 寵物");
+                        }
+                        quickEquipBtn.setEnabled(true);
+                        quickEquipBtn.setVisibility(View.VISIBLE);
+                    }
+                } else {
+                    // 5-Pull / 10-Pull Multi-Draw Summary & Full Breakdown List!
+                    GradientDrawable multiRb = new GradientDrawable();
+                    multiRb.setCornerRadius(dp(activity, 999));
+                    if (res.newCount > 0) {
+                        multiRb.setColor(Color.parseColor("#7C3AED"));
+                        rarityBadgeTv.setTextColor(Color.WHITE);
+                        rarityBadgeTv.setText("🎉 " + pullCount + " 連抽大豐收  ·  ✨ 新解鎖 " + res.newCount + " 款！");
+                    } else if (res.dupCount > 0) {
+                        multiRb.setColor(Color.parseColor("#B45309"));
+                        rarityBadgeTv.setTextColor(Color.parseColor("#FEF08A"));
+                        rarityBadgeTv.setText("♻️ " + pullCount + " 連抽結算  ·  重複轉高壓能量");
+                    } else {
+                        multiRb.setColor(Color.parseColor("#334155"));
+                        rarityBadgeTv.setTextColor(Color.parseColor("#CBD5E1"));
+                        rarityBadgeTv.setText("💨 " + pullCount + " 連抽結算  ·  全數未中獎");
+                    }
+                    rarityBadgeTv.setBackground(multiRb);
+
+                    if (res.highlightItem != null) {
+                        lastDrawn[0] = res.highlightItem;
+                        bigEmojiTv.setVisibility(View.GONE);
+                        revealPetView.setVisibility(View.VISIBLE);
+                        previewLootOnPetView(activity, revealPetView, res.highlightItem,
+                                res.highlightIsNew ? EEPetView.REACTION_COMBO : EEPetView.REACTION_CORRECT);
+                        revealNameTv.setText((res.highlightIsNew ? "✨ 焦點新造型：" : "♻️ 最高稀有度：")
+                                + res.highlightItem.icon + " " + res.highlightItem.name);
+                        quickEquipBtn.setText("✨ 立即裝備「" + res.highlightItem.name + "」");
+                        quickEquipBtn.setEnabled(true);
+                        quickEquipBtn.setVisibility(View.VISIBLE);
+                    } else {
+                        lastDrawn[0] = null;
+                        bigEmojiTv.setVisibility(View.VISIBLE);
+                        bigEmojiTv.setText("💨");
+                        revealPetView.setVisibility(View.GONE);
+                        revealNameTv.setText("💨 哎呀！" + pullCount + " 連抽都與造型擦肩而過");
+                        quickEquipBtn.setVisibility(View.GONE);
                     }
 
-                    quickEquipBtn.setEnabled(true);
-                    quickEquipBtn.setVisibility(View.VISIBLE);
+                    revealDescTv.setText("✨ 新造型 " + res.newCount
+                            + " · ♻️ 重複 " + res.dupCount
+                            + " · 💨 未中 " + res.missCount
+                            + " ｜ 共獲得 +" + res.totalBonusExp + " EXP ⚡");
+
+                    // Populate clickable breakdown rows inside stageBox
+                    multiResultsBox.removeAllViews();
+                    multiResultsBox.setVisibility(View.VISIBLE);
+                    for (int idx = 0; idx < res.rolls.size(); idx++) {
+                        final GamificationManager.GachaRoll roll = res.rolls.get(idx);
+                        LinearLayout itemRow = new LinearLayout(activity);
+                        itemRow.setOrientation(LinearLayout.HORIZONTAL);
+                        itemRow.setGravity(Gravity.CENTER_VERTICAL);
+                        itemRow.setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6));
+
+                        GradientDrawable irBg = new GradientDrawable();
+                        irBg.setCornerRadius(dp(activity, 10));
+                        if (roll.outcome == GamificationManager.OUTCOME_NEW_ITEM) {
+                            irBg.setColor(Color.argb(65, 16, 185, 129));
+                            irBg.setStroke(dp(activity, 1), Color.argb(140, 52, 211, 153));
+                        } else if (roll.outcome == GamificationManager.OUTCOME_DUPLICATE) {
+                            irBg.setColor(Color.argb(46, 245, 158, 11));
+                            irBg.setStroke(dp(activity, 1), Color.argb(90, 251, 191, 36));
+                        } else {
+                            irBg.setColor(Color.argb(42, 148, 163, 184));
+                        }
+                        itemRow.setBackground(irBg);
+
+                        TextView numTv = new TextView(activity);
+                        numTv.setText("#" + (idx + 1));
+                        numTv.setTextColor(Color.parseColor("#94A3B8"));
+                        numTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                        numTv.setTypeface(Typeface.DEFAULT_BOLD);
+                        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                                dp(activity, 26), ViewGroup.LayoutParams.WRAP_CONTENT);
+                        itemRow.addView(numTv, nLp);
+
+                        TextView tagTv = new TextView(activity);
+                        tagTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                        tagTv.setTypeface(Typeface.DEFAULT_BOLD);
+                        tagTv.setPadding(dp(activity, 5), dp(activity, 1), dp(activity, 5), dp(activity, 1));
+                        GradientDrawable tagBg = new GradientDrawable();
+                        tagBg.setCornerRadius(dp(activity, 6));
+                        if (roll.outcome == GamificationManager.OUTCOME_NEW_ITEM) {
+                            tagTv.setText("NEW");
+                            tagTv.setTextColor(Color.WHITE);
+                            tagBg.setColor(Color.parseColor("#10B981"));
+                        } else if (roll.outcome == GamificationManager.OUTCOME_DUPLICATE) {
+                            tagTv.setText("重複");
+                            tagTv.setTextColor(Color.parseColor("#FEF08A"));
+                            tagBg.setColor(Color.parseColor("#B45309"));
+                        } else {
+                            tagTv.setText("未中");
+                            tagTv.setTextColor(Color.parseColor("#CBD5E1"));
+                            tagBg.setColor(Color.parseColor("#475569"));
+                        }
+                        tagTv.setBackground(tagBg);
+                        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        tLp.rightMargin = dp(activity, 7);
+                        itemRow.addView(tagTv, tLp);
+
+                        TextView labelTv = new TextView(activity);
+                        labelTv.setSingleLine(true);
+                        labelTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                        labelTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                        if (roll.item != null) {
+                            labelTv.setText(roll.item.icon + " " + roll.item.name + " (" + roll.item.rarityLabel() + ")");
+                            labelTv.setTextColor(Color.WHITE);
+                            labelTv.setTypeface(Typeface.DEFAULT_BOLD);
+                        } else {
+                            labelTv.setText("💨 未中獎（+5 EXP）");
+                            labelTv.setTextColor(Color.parseColor("#CBD5E1"));
+                        }
+                        itemRow.addView(labelTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                        if (roll.item != null) {
+                            final GamificationManager.LootItem rowLoot = roll.item;
+                            TextView tapTv = new TextView(activity);
+                            tapTv.setText("預覽");
+                            tapTv.setTextColor(Color.parseColor("#93C5FD"));
+                            tapTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                            tapTv.setTypeface(Typeface.DEFAULT_BOLD);
+                            itemRow.addView(tapTv);
+
+                            itemRow.setOnClickListener(rv -> {
+                                lastDrawn[0] = rowLoot;
+                                bigEmojiTv.setVisibility(View.GONE);
+                                revealPetView.setVisibility(View.VISIBLE);
+                                previewLootOnPetView(activity, revealPetView, rowLoot, EEPetView.REACTION_COMBO);
+                                revealNameTv.setText("👀 試穿中：" + rowLoot.icon + " " + rowLoot.name);
+                                quickEquipBtn.setText("✨ 立即裝備「" + rowLoot.name + "」");
+                                quickEquipBtn.setEnabled(true);
+                                quickEquipBtn.setVisibility(View.VISIBLE);
+                            });
+                        }
+
+                        LinearLayout.LayoutParams irLp = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        irLp.bottomMargin = dp(activity, 4);
+                        multiResultsBox.addView(itemRow, irLp);
+                    }
                 }
 
                 if (res.newlyUnlockedBadges != null && !res.newlyUnlockedBadges.isEmpty()) {
@@ -450,7 +630,11 @@ public final class GamificationSheets {
                 if (onPetUpdated != null) onPetUpdated.run();
                 refreshUiRef[0].run();
             }, 640L);
-        });
+        };
+
+        drawBtn1.setOnClickListener(drawClickHandler);
+        drawBtn5.setOnClickListener(drawClickHandler);
+        drawBtn10.setOnClickListener(drawClickHandler);
 
         refreshUiRef[0].run();
 
@@ -464,6 +648,26 @@ public final class GamificationSheets {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxH);
         }
         sheet.show();
+    }
+
+    private static void previewLootOnPetView(Activity activity, EEPetView revealPetView,
+                                             GamificationManager.LootItem loot, int reactionType) {
+        if (activity == null || revealPetView == null || loot == null) return;
+        EEPetManager.PetState pet = EEPetManager.getState(activity);
+        EEPetManager.PetAppearance ap = pet.appearance;
+        int dispLv = pet.effectiveDisplayLevel();
+        int pColor = (loot.slotType == GamificationManager.SLOT_COLOR) ? loot.styleIndex : ap.colorTheme;
+        int pBg = (loot.slotType == GamificationManager.SLOT_BACKDROP) ? loot.styleIndex : pet.effectiveBackdropLevel();
+        int pHead = (loot.slotType == GamificationManager.SLOT_HEAD) ? loot.styleIndex : pet.effectiveHeadStyle();
+        int pBack = (loot.slotType == GamificationManager.SLOT_BACK) ? loot.styleIndex : pet.effectiveBackStyle();
+        EEPetManager.PetAppearance previewAp = new EEPetManager.PetAppearance(
+                pColor, ap.bodyStyle, ap.eyeStyle, 0, ap.equippedFormLv, pBg, pHead, pBack);
+        EEPetManager.PetState previewState = new EEPetManager.PetState(
+                pet.name, pet.level, pet.stageTitle, pet.totalExp, pet.currentLevelExp,
+                pet.nextLevelExp, pet.batteryPercent, pet.totalPats,
+                pet.dailyPatRewardsUsed, pet.dailyQuizExpEarned, previewAp);
+        revealPetView.updateStateForPreview(previewState, true, dispLv, pBg, pHead, pBack);
+        revealPetView.triggerReaction(reactionType);
     }
 
     // ==================== 2. Daily Quests & Achievements Wall Sheet ====================

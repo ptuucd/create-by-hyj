@@ -150,7 +150,27 @@ public final class GamificationManager {
             new LootItem("bg_magma_core", "🌋", "雷霆熔岩殿堂", "熾熱熔岩核心與赤紅閃電交織的霸主競技場",
                     SLOT_BACKDROP, 13, RARITY_SSR),
             new LootItem("color_holo_prism", "🌈", "幻彩全息霓虹", "賽博電光青、霓虹洋紅與極光金混搭配色",
-                    SLOT_COLOR, 7, RARITY_SSR)
+                    SLOT_COLOR, 7, RARITY_SSR),
+
+            // 9 New Cyber & Mythic Blind-Box Exclusives (Total = 20 items!)
+            new LootItem("head_wizard", "🧙", "星辰法師帽", "深藍星穹尖頂法師帽與閃耀魔力尖端",
+                    SLOT_HEAD, 10, RARITY_SR),
+            new LootItem("head_fox_ears", "🦊", "賽博九尾耳", "高冷黑金賽博狐耳搭配浮游靈火光球",
+                    SLOT_HEAD, 11, RARITY_SSR),
+            new LootItem("head_samurai_kasa", "👒", "雷霆武士斗笠", "黑漆金紋浪人竹笠與雙側赤紅流蘇穗飾",
+                    SLOT_HEAD, 12, RARITY_SSR),
+            new LootItem("back_dragon_tail", "🐉", "蒼藍雷龍尾", "電漿脈絡流轉的蒼藍雷龍長尾與分岔雷炎尾尖",
+                    SLOT_BACK, 10, RARITY_SSR),
+            new LootItem("back_orbital_ring", "☄️", "軌道行星環", "雙重傾斜宇宙光環與環繞飛馳的彗星行星",
+                    SLOT_BACK, 11, RARITY_SR),
+            new LootItem("back_seraphim_wings", "🪽", "熾天使六光翼", "六枚聖耀白金能量光羽展開的至高天使之翼",
+                    SLOT_BACK, 12, RARITY_SSR),
+            new LootItem("bg_abyssal_ruins", "🌊", "深海電磁遺跡", "海下幽藍光柱、發光符文古柱與緩升氣泡舞台",
+                    SLOT_BACKDROP, 14, RARITY_SR),
+            new LootItem("bg_shrine_torii", "🏯", "雷鳴神社鳥居", "朱紅鳥居拱門、暖金紙燈籠與飄浮靈火的神秘神社",
+                    SLOT_BACKDROP, 15, RARITY_SSR),
+            new LootItem("color_sakura_blush", "🌸", "櫻吹雪幻粉", "浪漫櫻花粉光澤搭配暖金閃電點綴的柔美配色",
+                    SLOT_COLOR, 8, RARITY_SR)
     };
 
     public static final class BadgeDef {
@@ -285,6 +305,37 @@ public final class GamificationManager {
         }
     }
 
+    public static final class MultiGachaResult {
+        public final boolean success;
+        public final int requestedCount;
+        public final List<GachaRoll> rolls;
+        public final int newCount;
+        public final int dupCount;
+        public final int missCount;
+        public final int totalBonusExp;
+        public final LootItem highlightItem;
+        public final boolean highlightIsNew;
+        public final int remainingTickets;
+        public final List<BadgeDef> newlyUnlockedBadges;
+
+        MultiGachaResult(boolean success, int requestedCount, List<GachaRoll> rolls,
+                         int newCount, int dupCount, int missCount, int totalBonusExp,
+                         LootItem highlightItem, boolean highlightIsNew,
+                         int remainingTickets, List<BadgeDef> newlyUnlockedBadges) {
+            this.success = success;
+            this.requestedCount = requestedCount;
+            this.rolls = rolls != null ? rolls : Collections.emptyList();
+            this.newCount = newCount;
+            this.dupCount = dupCount;
+            this.missCount = missCount;
+            this.totalBonusExp = totalBonusExp;
+            this.highlightItem = highlightItem;
+            this.highlightIsNew = highlightIsNew;
+            this.remainingTickets = remainingTickets;
+            this.newlyUnlockedBadges = newlyUnlockedBadges != null ? newlyUnlockedBadges : Collections.emptyList();
+        }
+    }
+
     private GamificationManager() {
     }
 
@@ -314,7 +365,7 @@ public final class GamificationManager {
     /**
      * Pure-JVM testable gacha roll:
      * - 40% chance: Miss / Consolation (OUTCOME_MISS)
-     * - 60% chance: Weighted draw from the FULL 11-item pool (SR highest, Christmas medium, SSR rarest).
+     * - 60% chance: Weighted draw from the FULL 20-item pool (SR highest, Christmas medium, SSR rarest).
      *   If already owned -> OUTCOME_DUPLICATE; otherwise -> OUTCOME_NEW_ITEM.
      */
     static GachaRoll rollGachaOutcome(Set<String> ownedIds, Random rng) {
@@ -338,6 +389,35 @@ public final class GamificationManager {
         }
         boolean alreadyOwned = ownedIds != null && ownedIds.contains(picked.id);
         return new GachaRoll(alreadyOwned ? OUTCOME_DUPLICATE : OUTCOME_NEW_ITEM, picked, "");
+    }
+
+    /**
+     * Pure-JVM testable consecutive multi-pull engine (1..10 rolls).
+     * Mutates a working copy of ownedIds immediately after each NEW roll so pulling the same
+     * cosmetic twice within one multi-pull batch accurately marks the 1st as NEW and 2nd as DUPLICATE.
+     */
+    static List<GachaRoll> rollGachaMulti(Set<String> initialOwnedIds, int count, Random rng) {
+        int safeCount = Math.max(1, Math.min(10, count));
+        Set<String> workingOwned = new HashSet<>();
+        if (initialOwnedIds != null) {
+            workingOwned.addAll(initialOwnedIds);
+        }
+        List<GachaRoll> results = new ArrayList<>(safeCount);
+        for (int i = 0; i < safeCount; i++) {
+            GachaRoll roll = rollGachaOutcome(workingOwned, rng);
+            results.add(roll);
+            if (roll.outcome == OUTCOME_NEW_ITEM && roll.item != null) {
+                workingOwned.add(roll.item.id);
+            }
+        }
+        return results;
+    }
+
+    static int rarityRank(LootItem item) {
+        if (item == null) return 0;
+        if (item.rarity == RARITY_SSR) return 3;
+        if (item.rarity == RARITY_XMAS) return 2;
+        return 1;
     }
 
     private static int weightForLoot(LootItem item) {
@@ -634,46 +714,100 @@ public final class GamificationManager {
     }
 
     public static synchronized boolean canOpenBlindBox(Context ctx) {
-        if (ctx == null) return false;
-        return EEPetManager.isAdminSession(ctx) || getGachaTickets(ctx) > 0;
+        return canOpenBlindBoxCount(ctx, 1);
+    }
+
+    public static synchronized boolean canOpenBlindBoxCount(Context ctx, int count) {
+        if (ctx == null || count < 1) return false;
+        return EEPetManager.isAdminSession(ctx) || getGachaTickets(ctx) >= count;
     }
 
     public static synchronized GachaDrawResult openBlindBox(Context ctx) {
+        MultiGachaResult multi = openBlindBoxMulti(ctx, 1);
+        if (!multi.success || multi.rolls.isEmpty()) {
+            return new GachaDrawResult(false, OUTCOME_FAILED, null, "", 0, multi.remainingTickets,
+                    Collections.emptyList());
+        }
+        GachaRoll first = multi.rolls.get(0);
+        return new GachaDrawResult(true, first.outcome, first.item, first.missHeadline,
+                multi.totalBonusExp, multi.remainingTickets, multi.newlyUnlockedBadges);
+    }
+
+    /**
+     * Executes 1 to 10 consecutive blind-box pulls atomically:
+     * - Consumes `safeCount` tickets (or 0 for logged-in website administrators in unlimited mode)
+     * - Updates owned cosmetics immediately between pulls so duplicate rolls inside one batch
+     *   are accurately marked as DUPLICATE (+12 EXP)
+     * - Awards combined EXP & pet charge and selects the rarest pulled highlight item for live preview
+     */
+    public static synchronized MultiGachaResult openBlindBoxMulti(Context ctx, int count) {
         ensureInitialized(ctx);
+        int safeCount = Math.max(1, Math.min(10, count));
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         boolean adminUnlimited = EEPetManager.isAdminSession(ctx);
         int tickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
-        if (!adminUnlimited && tickets <= 0) {
-            return new GachaDrawResult(false, OUTCOME_FAILED, null, "", 0, 0, Collections.emptyList());
+        if (!adminUnlimited && tickets < safeCount) {
+            return new MultiGachaResult(false, safeCount, Collections.emptyList(),
+                    0, 0, 0, 0, null, false, tickets, Collections.emptyList());
         }
 
         Set<String> owned = loadStringSet(prefs, KEY_UNLOCKED_LOOT_JSON);
-        GachaRoll roll = rollGachaOutcome(owned, RANDOM);
-        int opens = prefs.getInt(KEY_GACHA_OPENS, 0) + 1;
-        int nextTickets = adminUnlimited ? tickets : Math.max(0, tickets - 1);
+        List<GachaRoll> rolls = rollGachaMulti(owned, safeCount, RANDOM);
+
+        int newCount = 0;
+        int dupCount = 0;
+        int missCount = 0;
+        int totalExp = 0;
+        int totalCharge = 0;
+        LootItem bestNew = null;
+        LootItem bestDup = null;
+
+        for (GachaRoll roll : rolls) {
+            if (roll.outcome == OUTCOME_NEW_ITEM && roll.item != null) {
+                owned.add(roll.item.id);
+                newCount++;
+                totalExp += 15;
+                totalCharge += 15;
+                if (bestNew == null || rarityRank(roll.item) > rarityRank(bestNew)) {
+                    bestNew = roll.item;
+                }
+            } else if (roll.outcome == OUTCOME_DUPLICATE && roll.item != null) {
+                dupCount++;
+                totalExp += 12;
+                totalCharge += 10;
+                if (bestDup == null || rarityRank(roll.item) > rarityRank(bestDup)) {
+                    bestDup = roll.item;
+                }
+            } else {
+                missCount++;
+                totalExp += 5;
+                totalCharge += 6;
+            }
+        }
+
+        int opens = prefs.getInt(KEY_GACHA_OPENS, 0) + safeCount;
+        int nextTickets = adminUnlimited ? tickets : Math.max(0, tickets - safeCount);
 
         SharedPreferences.Editor ed = prefs.edit()
                 .putInt(KEY_GACHA_TICKETS, nextTickets)
                 .putInt(KEY_GACHA_OPENS, opens);
-
-        int bonusExp;
-        if (roll.outcome == OUTCOME_NEW_ITEM && roll.item != null) {
-            owned.add(roll.item.id);
+        if (newCount > 0) {
             ed.putString(KEY_UNLOCKED_LOOT_JSON, toJsonArrayString(owned));
-            bonusExp = 15;
-            EEPetManager.rewardStudyMilestone(ctx, bonusExp, 15);
-        } else if (roll.outcome == OUTCOME_DUPLICATE) {
-            bonusExp = 12;
-            EEPetManager.rewardStudyMilestone(ctx, bonusExp, 10);
-        } else {
-            // OUTCOME_MISS — small consolation energy
-            bonusExp = 5;
-            EEPetManager.rewardStudyMilestone(ctx, bonusExp, 6);
         }
         ed.apply();
 
+        EEPetManager.rewardStudyMilestone(ctx, totalExp, Math.min(EEPetManager.MAX_BONUS_CHARGE, totalCharge));
         List<BadgeDef> newly = evaluateAndUnlockAchievements(ctx);
-        return new GachaDrawResult(true, roll.outcome, roll.item, roll.missHeadline, bonusExp, nextTickets, newly);
+
+        LootItem highlight = (bestNew != null) ? bestNew : bestDup;
+        boolean highlightIsNew = (bestNew != null);
+
+        return new MultiGachaResult(
+                true, safeCount, rolls,
+                newCount, dupCount, missCount, totalExp,
+                highlight, highlightIsNew,
+                nextTickets, newly
+        );
     }
 
     public static LootItem findLootBySlotAndStyle(int slotType, int styleIndex) {

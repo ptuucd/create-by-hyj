@@ -55,7 +55,7 @@ public final class EEPetManager {
     private static final String KEY_ADMIN_LABEL = "pet_admin_session_label";
 
     public static final int MAX_LEVEL = 10;
-    public static final int MAX_BACKDROP_ID = 13; // 1..10 level-unlocked, 11..13 blind-box exclusive
+    public static final int MAX_BACKDROP_ID = 15; // 1..10 level-unlocked, 11..15 blind-box exclusive
     public static final int MAX_BONUS_CHARGE = 45;
     public static final long PAT_REWARD_COOLDOWN_MS = 30_000L;
     public static final int MAX_DAILY_PAT_REWARDS = 5;
@@ -109,7 +109,9 @@ public final class EEPetManager {
             "👑 創世極光殿",
             "❄️ 極光聖誕雪夜",
             "🌌 賽博雨夜霓虹",
-            "🌋 雷霆熔岩殿堂"
+            "🌋 雷霆熔岩殿堂",
+            "🌊 深海電磁遺跡",
+            "🏯 雷鳴神社鳥居"
     };
 
     public static final String[] STAGE_TRAITS = {
@@ -133,7 +135,8 @@ public final class EEPetManager {
             "👑 聖耀黑金",
             "❄️ 冰霜極光",
             "🎄 聖誕暖紅金",
-            "🌈 幻彩全息霓虹"
+            "🌈 幻彩全息霓虹",
+            "🌸 櫻吹雪幻粉"
     };
 
     public static final String[] BODY_STYLE_NAMES = {
@@ -150,7 +153,7 @@ public final class EEPetManager {
             "😎 酷炫墨鏡"
     };
 
-    // Headpieces: 0=Auto, 1=None, 2..6=Level-unlocked, 7..9=Blind-Box / Christmas Limited (-1)
+    // Headpieces: 0=Auto, 1=None, 2..6=Level-unlocked, 7..12=Blind-Box / Christmas Limited (-1)
     public static final String[] HEAD_STYLE_NAMES = {
             "⚡ 依等級自動",
             "🚫 無頭飾",
@@ -161,11 +164,14 @@ public final class EEPetManager {
             "💫 量子光環",
             "🎅 聖誕雷電帽",
             "🦌 極光馴鹿角",
-            "🕶️ 全息電音冠"
+            "🕶️ 全息電音冠",
+            "🧙 星辰法師帽",
+            "🦊 賽博九尾耳",
+            "👒 雷霆武士斗笠"
     };
-    public static final int[] HEAD_UNLOCK_LEVELS = {1, 1, 2, 3, 6, 7, 9, -1, -1, -1};
+    public static final int[] HEAD_UNLOCK_LEVELS = {1, 1, 2, 3, 6, 7, 9, -1, -1, -1, -1, -1, -1};
 
-    // Back Gear / Weapons: 0=Auto, 1=None, 2..6=Level-unlocked, 7..9=Blind-Box / Christmas Limited (-1)
+    // Back Gear / Weapons: 0=Auto, 1=None, 2..6=Level-unlocked, 7..12=Blind-Box / Christmas Limited (-1)
     public static final String[] BACK_STYLE_NAMES = {
             "⚡ 依等級自動",
             "🚫 無背飾",
@@ -176,9 +182,12 @@ public final class EEPetManager {
             "⭕ 雷紋神輪",
             "🎄 聖誕星願光環",
             "🦋 量子電漿蝶翼",
-            "⚔️ 雷神六劍陣"
+            "⚔️ 雷神六劍陣",
+            "🐉 蒼藍雷龍尾",
+            "☄️ 軌道行星環",
+            "🪽 熾天使六光翼"
     };
-    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10, -1, -1, -1};
+    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10, -1, -1, -1, -1, -1, -1};
 
     public static final String[] ACCESSORY_STYLE_NAMES = {
             "⚡ 依等級自動",

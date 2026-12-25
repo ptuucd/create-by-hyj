@@ -17,11 +17,11 @@ import android.view.View;
 import android.view.animation.LinearInterpolator;
 
 /**
- * Custom 60fps Canvas animated EE Lightning Pet (v3.5 — Clean Hero + 13 Scenic Backdrops + Combo Aura + Blind-Box Cosmetics):
+ * Custom 60fps Canvas animated EE Lightning Pet (v3.6 — 15 Scenic Backdrops + 20 Blind-Box Cosmetics + Widget Showcase):
  * - Clean, glossy, iconic pet silhouette with zero tangled wireframe clutter
- * - 10 progressive unlockable animated scenic stage backgrounds + 3 exclusive Blind-Box/Christmas backdrops
- * - 4 body silhouettes, 8 color themes, 4 expressive eye/visor styles, 9 headpieces & 9 back gear styles
- * - Transparent compact mode for the floating quiz companion + static Bitmap snapshot renderer for Widget & Share Card
+ * - 10 progressive unlockable animated scenic stage backgrounds + 5 exclusive Blind-Box/Christmas backdrops
+ * - 4 body silhouettes, 9 color themes, 4 expressive eye/visor styles, 12 headpieces & 12 back gear styles
+ * - Transparent compact mode for floating companion + Scenic Widget Showcase & Share Card Bitmap snapshot renderers
  */
 public class EEPetView extends View {
 
@@ -51,10 +51,12 @@ public class EEPetView extends View {
             // 6: 🎄 聖誕暖紅金 (Christmas Limited)
             {0xFFEF4444, 0xFFB91C1C, 0xFFFDE047, 0xFFEF4444, 0xFF2D1216, 0xFF18090C, 0xFFFFF5F5, 0xFFFEE2E2},
             // 7: 🌈 幻彩全息霓虹 (SSR Blind-Box)
-            {0xFF22D3EE, 0xFFD946EF, 0xFFFDE047, 0xFFD946EF, 0xFF181432, 0xFF0C0A1E, 0xFFFDF4FF, 0xFFE0F2FE}
+            {0xFF22D3EE, 0xFFD946EF, 0xFFFDE047, 0xFFD946EF, 0xFF181432, 0xFF0C0A1E, 0xFFFDF4FF, 0xFFE0F2FE},
+            // 8: 🌸 櫻吹雪幻粉 (SR Blind-Box)
+            {0xFFF472B6, 0xFFEC4899, 0xFFFDE047, 0xFFF472B6, 0xFF2B1429, 0xFF170B19, 0xFFFFF1F7, 0xFFFCE7F3}
     };
 
-    // Scenic backdrop top/mid/bottom sky gradients for 1..13 (index 0..12)
+    // Scenic backdrop top/mid/bottom sky gradients for 1..15 (index 0..14)
     private static final int[][] BACKDROP_SKIES = {
             {0xFF0E172A, 0xFF15233E, 0xFF1D2F52}, // 1: ⚡ 靜謐電室 (dark mode)
             {0xFF1B1E42, 0xFF6B3960, 0xFFD97746}, // 2: 🌅 晨曦微光
@@ -68,7 +70,9 @@ public class EEPetView extends View {
             {0xFF0B0E1D, 0xFF1B1A33, 0xFF332619}, // 10: 👑 創世極光殿
             {0xFF07152B, 0xFF0F2744, 0xFF1A3A5C}, // 11: ❄️ 極光聖誕雪夜 (Christmas Limited)
             {0xFF09071A, 0xFF160D33, 0xFF0F1D3A}, // 12: 🌌 賽博雨夜霓虹 (Blind-Box SR)
-            {0xFF170709, 0xFF320E14, 0xFF5A1D12}  // 13: 🌋 雷霆熔岩殿堂 (Blind-Box SSR)
+            {0xFF170709, 0xFF320E14, 0xFF5A1D12}, // 13: 🌋 雷霆熔岩殿堂 (Blind-Box SSR)
+            {0xFF031424, 0xFF062942, 0xFF0A435C}, // 14: 🌊 深海電磁遺跡 (Blind-Box SR)
+            {0xFF14091D, 0xFF2B1033, 0xFF4A1829}  // 15: 🏯 雷鳴神社鳥居 (Blind-Box SSR)
     };
 
     private static final float[] SPARK_ANGLES = {
@@ -146,10 +150,11 @@ public class EEPetView extends View {
     private int colorTheme = 0;
     private int bodyStyle = 0;
     private int eyeStyle = 0;
-    private int headGear = 1; // 1=none, 2..6=level, 7=santa, 8=reindeer, 9=holo crown
-    private int backGear = 1; // 1=none, 2..6=level, 7=xmas aura, 8=plasma wings, 9=six swords
+    private int headGear = 1; // 1=none, 2..6=level, 7..12=blind-box
+    private int backGear = 1; // 1=none, 2..6=level, 7..12=blind-box
     private boolean darkMode = false;
     private boolean compactMode = false;
+    private boolean widgetShowcaseMode = false;
     private OnPetTapListener tapListener;
 
     public EEPetView(Context context) {
@@ -200,7 +205,7 @@ public class EEPetView extends View {
 
     /**
      * Renders a crisp offscreen Bitmap snapshot of the user's current customized EE Pet
-     * for the Android Home Screen Widget and exported Study Battle Cards.
+     * for exported Study Battle Cards or compact transparent previews.
      */
     public static Bitmap renderSnapshot(Context ctx, EEPetManager.PetState state,
                                         boolean dark, boolean compact, int widthPx, int heightPx) {
@@ -212,6 +217,31 @@ public class EEPetView extends View {
         view.setCompactMode(compact);
         view.phase = 0.85f;
         view.updateState(state, dark);
+        view.measure(
+                MeasureSpec.makeMeasureSpec(safeW, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(safeH, MeasureSpec.EXACTLY));
+        view.layout(0, 0, safeW, safeH);
+        view.updateShaders(safeW, safeH);
+        view.draw(canvas);
+        return bmp;
+    }
+
+    /**
+     * Renders a rich full-scenic-stage offscreen Bitmap specifically framed for the Android
+     * Home Screen Widget's right showcase card (keeps pet prominent above the bottom nameplate
+     * and matches the 16dp frame corner radius while staying well below the 1MB Binder IPC cap).
+     */
+    public static Bitmap renderWidgetShowcaseSnapshot(Context ctx, EEPetManager.PetState state,
+                                                      int widthPx, int heightPx) {
+        int safeW = Math.max(120, Math.min(512, widthPx));
+        int safeH = Math.max(120, Math.min(512, heightPx));
+        Bitmap bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+        EEPetView view = new EEPetView(ctx);
+        view.compactMode = false;
+        view.widgetShowcaseMode = true;
+        view.phase = 0.85f;
+        view.updateState(state, true);
         view.measure(
                 MeasureSpec.makeMeasureSpec(safeW, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(safeH, MeasureSpec.EXACTLY));
@@ -336,13 +366,15 @@ public class EEPetView extends View {
     private void updateShaders(int w, int h) {
         if (w <= 0 || h <= 0) return;
         float cx = w * 0.5f;
-        float cy = compactMode ? h * 0.53f : h * 0.56f;
+        float cy = widgetShowcaseMode ? h * 0.44f : (compactMode ? h * 0.53f : h * 0.56f);
         float unit = Math.min(w, h);
         float r = unit * 0.45f;
         int[] th = currentTheme();
 
-        // Rounded clip path for panoramic stage card
-        float cornerR = dpf(18f);
+        // Rounded clip path for panoramic stage card (matches 16dp widget frame radius seamlessly)
+        float cornerR = widgetShowcaseMode
+                ? (unit * 0.135f)
+                : Math.min(dpf(18f), unit * 0.18f);
         stageRect.set(0f, 0f, w, h);
         stageClipPath.reset();
         stageClipPath.addRoundRect(stageRect, cornerR, cornerR, Path.Direction.CW);
@@ -428,6 +460,26 @@ public class EEPetView extends View {
                         cx, h * 0.20f, w * 0.50f,
                         new int[]{0x40FACC15, 0x18DC2626, 0x00DC2626},
                         new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+            } else if (backdropLevel == 14) {
+                // 🌊 Abyssal Electric Ruins — bioluminescent cyan caustics + Atlantis core floor
+                bgAccentPaint.setShader(new RadialGradient(
+                        cx, h * 0.10f, w * 0.68f,
+                        new int[]{0x582DD4BF, 0x240EA5E9, 0x000EA5E9},
+                        new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+                bgAccentPaint2.setShader(new RadialGradient(
+                        cx, h * 0.88f, w * 0.54f,
+                        new int[]{0x6638BDF8, 0x242DD4BF, 0x002DD4BF},
+                        new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+            } else if (backdropLevel == 15) {
+                // 🏯 Thunder Shrine Torii — crimson moon halo + warm lantern floor mist
+                bgAccentPaint.setShader(new RadialGradient(
+                        cx, h * 0.24f, w * 0.58f,
+                        new int[]{0x64FB7185, 0x28F59E0B, 0x00F59E0B},
+                        new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+                bgAccentPaint2.setShader(new RadialGradient(
+                        cx, h * 0.90f, w * 0.56f,
+                        new int[]{0x58FDE047, 0x24EF4444, 0x00EF4444},
+                        new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
             } else {
                 // Clean soft central spotlight for all other backdrops
                 int spotColor = (backdropLevel == 5) ? 0xFF2DD4BF
@@ -510,7 +562,7 @@ public class EEPetView extends View {
 
         int[] th = currentTheme();
         float cx = w * 0.5f;
-        float cy = compactMode ? h * 0.53f : h * 0.56f;
+        float cy = widgetShowcaseMode ? h * 0.44f : (compactMode ? h * 0.53f : h * 0.56f);
         float unit = Math.min(w, h);
 
         // 0. Full Panoramic Scenic Stage Backdrop (clipped to rounded corners, stage mode only)
@@ -570,7 +622,8 @@ public class EEPetView extends View {
         // 2. Soft grounded shadow on stage floor
         if (!compactMode) {
             float shadowW = unit * 0.25f * (1f - (bob / Math.max(1f, unit * 0.16f)));
-            canvas.drawOval(cx - shadowW, cy + unit * 0.295f, cx + shadowW, cy + unit * 0.345f, shadowPaint);
+            float shadowTop = widgetShowcaseMode ? (cy + unit * 0.305f) : (cy + unit * 0.295f);
+            canvas.drawOval(cx - shadowW, shadowTop, cx + shadowW, shadowTop + unit * 0.05f, shadowPaint);
         }
 
         // 3. Pet Character Foreground Group
@@ -578,8 +631,8 @@ public class EEPetView extends View {
         canvas.translate(shakeX, bob + bounceLift);
         canvas.scale(bounceScaleX, bounceScaleY, cx, cy);
 
-        float bw = compactMode ? unit * 0.40f : unit * 0.35f;
-        float bh = compactMode ? unit * 0.47f : unit * 0.42f;
+        float bw = (compactMode || widgetShowcaseMode) ? unit * 0.40f : unit * 0.35f;
+        float bh = (compactMode || widgetShowcaseMode) ? unit * 0.47f : unit * 0.42f;
         float left = cx - bw * 0.5f;
         float top = cy - bh * 0.5f;
         float right = cx + bw * 0.5f;
@@ -615,8 +668,8 @@ public class EEPetView extends View {
             drawCatEars(canvas, left, top, right, bw, bh, th[0], th[2]);
         }
 
-        // 3d. Back-anchored Headgear (Crown / Cyber Horns / Quantum Halo / Reindeer Antlers / Holo Sound Crown)
-        if (headGear == 3 || headGear == 5 || headGear == 6 || headGear == 8 || headGear == 9) {
+        // 3d. Back-anchored Headgear (Crown / Cyber Horns / Quantum Halo / Reindeer Antlers / Holo Sound Crown / Cyber Fox Ears)
+        if (headGear == 3 || headGear == 5 || headGear == 6 || headGear == 8 || headGear == 9 || headGear == 11) {
             drawHeadGear(canvas, cx, top, left, right, bw, bh, capH, unit, th[0], th[2]);
         }
 
@@ -668,8 +721,8 @@ public class EEPetView extends View {
         // 3f. High-Contrast Expressive Face & Eyes
         drawFace(canvas, cx, top, bw, bh, th[0], th[2]);
 
-        // 3g. Front-hugging Headgear (Gaming Headphones / Gundam V-Fin Forehead Crest / Santa Hat)
-        if (headGear == 2 || headGear == 4 || headGear == 7) {
+        // 3g. Front-hugging Headgear (Headphones / V-Fin Crest / Santa Hat / Wizard Hat / Samurai Kasa)
+        if (headGear == 2 || headGear == 4 || headGear == 7 || headGear == 10 || headGear == 12) {
             drawHeadGear(canvas, cx, top, left, right, bw, bh, capH, unit, th[0], th[2]);
         }
 
@@ -710,11 +763,13 @@ public class EEPetView extends View {
         // 6. Close panoramic stage clip & draw clean rounded border frame
         if (!compactMode) {
             canvas.restore();
-            canvas.drawPath(stageClipPath, stageBorderPaint);
+            if (!widgetShowcaseMode) {
+                canvas.drawPath(stageClipPath, stageBorderPaint);
+            }
         }
     }
 
-    // ==================== 13 SCENIC ANIMATED BACKDROPS (10 LEVEL + 3 BLIND-BOX) ====================
+    // ==================== 15 SCENIC ANIMATED BACKDROPS (10 LEVEL + 5 BLIND-BOX) ====================
 
     private void drawScenicBackdrop(Canvas c, int w, int h, float cx, float cy, int[] th) {
         // Base Sky Gradient
@@ -759,6 +814,12 @@ public class EEPetView extends View {
                 break;
             case 13:
                 drawBackdropVolcanicCore(c, w, h, cx);
+                break;
+            case 14:
+                drawBackdropAbyssalRuins(c, w, h, cx);
+                break;
+            case 15:
+                drawBackdropShrineTorii(c, w, h, cx);
                 break;
             default:
                 drawBackdropGenesisSanctuary(c, w, h, cx);
@@ -1279,6 +1340,145 @@ public class EEPetView extends View {
         }
     }
 
+    // 14: 🌊 深海電磁遺跡 (Blind-Box SR) — Underwater caustics, glowing Atlantis pillars, rising bubbles
+    private void drawBackdropAbyssalRuins(Canvas c, int w, int h, float cx) {
+        c.drawRect(0f, 0f, w, h, bgAccentPaint);
+        c.drawRect(0f, 0f, w, h, bgAccentPaint2);
+
+        // 3 diagonal bioluminescent water caustic sunbeams
+        float rayPulse = 0.80f + 0.20f * (float) Math.sin(phase * 1.4f);
+        bgDetailPaint.setColor(Color.argb((int) (28 * rayPulse), 103, 232, 249));
+        for (int i = -1; i <= 1; i++) {
+            float topX = cx + i * w * 0.22f + (float) Math.sin(phase + i) * dpf(6f);
+            float botX = topX + w * 0.14f;
+            scenePath.reset();
+            scenePath.moveTo(topX - dpf(10f), 0f);
+            scenePath.lineTo(topX + dpf(12f), 0f);
+            scenePath.lineTo(botX + dpf(24f), h);
+            scenePath.lineTo(botX - dpf(20f), h);
+            scenePath.close();
+            c.drawPath(scenePath, bgDetailPaint);
+        }
+
+        // Sunken Atlantis stone pillars with glowing cyan runic circuits framing left & right
+        float pilW = Math.max(dpf(14f), w * 0.10f);
+        bgDetailPaint.setColor(0xCC062238);
+        c.drawRect(w * 0.05f, h * 0.36f, w * 0.05f + pilW, h, bgDetailPaint);
+        c.drawRect(w * 0.95f - pilW, h * 0.42f, w * 0.95f, h, bgDetailPaint);
+        // Pillar cap stones
+        c.drawRect(w * 0.03f, h * 0.34f, w * 0.07f + pilW, h * 0.40f, bgDetailPaint);
+        c.drawRect(w * 0.93f - pilW, h * 0.40f, w * 0.97f, h * 0.46f, bgDetailPaint);
+
+        // Glowing electric runic veins down pillars
+        int runeAlpha = 135 + (int) (75 * Math.sin(phase * 2.2f));
+        bgStrokePaint.setColor(Color.argb(runeAlpha, 45, 212, 191));
+        bgStrokePaint.setStrokeWidth(dpf(1.5f));
+        c.drawLine(w * 0.05f + pilW * 0.5f, h * 0.43f, w * 0.05f + pilW * 0.5f, h * 0.92f, bgStrokePaint);
+        c.drawLine(w * 0.95f - pilW * 0.5f, h * 0.49f, w * 0.95f - pilW * 0.5f, h * 0.92f, bgStrokePaint);
+
+        // Glowing underwater electromagnetic ruin dais
+        bgStrokePaint.setColor(Color.argb(135, 56, 189, 248));
+        bgStrokePaint.setStrokeWidth(dpf(1.6f));
+        haloOval.set(cx - w * 0.30f, h * 0.81f, cx + w * 0.30f, h * 0.92f);
+        c.drawOval(haloOval, bgStrokePaint);
+
+        // Rising translucent sea bubbles & glowing plankton
+        for (int i = 0; i < 14; i++) {
+            float t = ((phase / (float) (Math.PI * 2.0)) * (0.9f + (i % 3) * 0.25f) + i * 0.077f) % 1f;
+            float bx = w * (((i * 53) % 90 + 5) / 100f) + (float) Math.sin(phase * 2.2f + i) * dpf(6f);
+            float by = h * (0.96f - t * 0.92f);
+            int alpha = (int) (Math.sin(t * Math.PI) * 195f);
+            float br = dpf(1.4f + (i % 3) * 0.9f);
+            if (i % 2 == 0) {
+                bgStrokePaint.setColor(Color.argb(alpha, 165, 243, 252));
+                bgStrokePaint.setStrokeWidth(dpf(1.0f));
+                c.drawCircle(bx, by, br, bgStrokePaint);
+            } else {
+                bgDetailPaint.setColor(Color.argb(alpha, 45, 212, 191));
+                c.drawCircle(bx, by, br * 0.72f, bgDetailPaint);
+            }
+        }
+    }
+
+    // 15: 🏯 雷鳴神社鳥居 (Blind-Box SSR) — Mystic Torii shrine archway, hanging lanterns & spirit fireflies
+    private void drawBackdropShrineTorii(Canvas c, int w, int h, float cx) {
+        c.drawRect(0f, 0f, w, h, bgAccentPaint);
+        c.drawRect(0f, 0f, w, h, bgAccentPaint2);
+        drawTwinklingStars(c, w, h, 9, 0.45f);
+
+        // Luminous crimson-gold full moon behind upper archway
+        bgDetailPaint.setColor(Color.argb(42, 251, 113, 133));
+        c.drawCircle(cx, h * 0.30f, Math.min(w, h) * 0.28f, bgDetailPaint);
+
+        // Iconic Vermilion Torii Gate framing left & right edges (center remains cleanly open!)
+        float pillarL = w * 0.14f;
+        float pillarR = w * 0.86f;
+        float pillarW = Math.max(dpf(6.5f), w * 0.048f);
+        float topBeamY = h * 0.14f;
+        float subBeamY = h * 0.24f;
+
+        // Vertical shrine pillars
+        bgDetailPaint.setColor(0xE8B91C1C);
+        c.drawRect(pillarL - pillarW * 0.5f, topBeamY, pillarL + pillarW * 0.5f, h, bgDetailPaint);
+        c.drawRect(pillarR - pillarW * 0.5f, topBeamY, pillarR + pillarW * 0.5f, h, bgDetailPaint);
+        // Dark pedestal bases
+        bgDetailPaint.setColor(0xEE111827);
+        c.drawRect(pillarL - pillarW * 0.72f, h * 0.88f, pillarL + pillarW * 0.72f, h, bgDetailPaint);
+        c.drawRect(pillarR - pillarW * 0.72f, h * 0.88f, pillarR + pillarW * 0.72f, h, bgDetailPaint);
+
+        // Secondary horizontal Nuki beam
+        bgDetailPaint.setColor(0xE8DC2626);
+        c.drawRect(w * 0.05f, subBeamY - dpf(3.2f), w * 0.95f, subBeamY + dpf(3.2f), bgDetailPaint);
+
+        // Sweeping curved upper Kasagi lintel beam
+        scenePath.reset();
+        scenePath.moveTo(w * 0.02f, topBeamY - dpf(5f));
+        scenePath.quadTo(cx, topBeamY + dpf(3f), w * 0.98f, topBeamY - dpf(5f));
+        scenePath.lineTo(w * 0.95f, topBeamY + dpf(6f));
+        scenePath.quadTo(cx, topBeamY + dpf(11f), w * 0.05f, topBeamY + dpf(6f));
+        scenePath.close();
+        bgDetailPaint.setColor(0xF0DC2626);
+        c.drawPath(scenePath, bgDetailPaint);
+
+        // Dark charcoal cap along top ridge of Torii
+        bgStrokePaint.setColor(0xF20F172A);
+        bgStrokePaint.setStrokeWidth(dpf(3.0f));
+        scenePath.reset();
+        scenePath.moveTo(w * 0.01f, topBeamY - dpf(5.5f));
+        scenePath.quadTo(cx, topBeamY + dpf(2.5f), w * 0.99f, topBeamY - dpf(5.5f));
+        c.drawPath(scenePath, bgStrokePaint);
+
+        // Central shrine plaque with golden rim
+        bgDetailPaint.setColor(0xF00F172A);
+        c.drawRect(cx - dpf(7f), topBeamY + dpf(4f), cx + dpf(7f), subBeamY + dpf(1f), bgDetailPaint);
+        bgStrokePaint.setColor(0xCCFACC15);
+        bgStrokePaint.setStrokeWidth(dpf(1.1f));
+        c.drawRect(cx - dpf(7f), topBeamY + dpf(4f), cx + dpf(7f), subBeamY + dpf(1f), bgStrokePaint);
+
+        // Twin warm glowing paper lanterns hanging beside pillars
+        float lanGlow = 0.78f + 0.22f * (float) Math.sin(phase * 2.5f);
+        for (int side = 0; side < 2; side++) {
+            float lx = (side == 0) ? (pillarL + pillarW * 1.15f) : (pillarR - pillarW * 1.15f);
+            float ly = subBeamY + dpf(14f);
+            bgDetailPaint.setColor(Color.argb((int) (80 * lanGlow), 253, 224, 71));
+            c.drawCircle(lx, ly, dpf(11f), bgDetailPaint);
+            bgDetailPaint.setColor(Color.argb(230, 254, 240, 138));
+            c.drawOval(lx - dpf(4.2f), ly - dpf(5.8f), lx + dpf(4.2f), ly + dpf(5.8f), bgDetailPaint);
+        }
+
+        // Drifting golden-crimson spirit fireflies
+        for (int i = 0; i < 10; i++) {
+            float t = ((phase / (float) (Math.PI * 2.0)) + i * 0.107f) % 1f;
+            float fx = w * (((i * 67) % 86 + 7) / 100f) + (float) Math.sin(phase * 2f + i) * dpf(7f);
+            float fy = h * (0.90f - t * 0.72f);
+            int alpha = (int) (Math.sin(t * Math.PI) * 215f);
+            bgDetailPaint.setColor(i % 2 == 0
+                    ? Color.argb(alpha, 253, 224, 71)
+                    : Color.argb(alpha, 251, 113, 133));
+            c.drawCircle(fx, fy, dpf(1.5f + (i % 2) * 0.8f), bgDetailPaint);
+        }
+    }
+
     private void drawCrystalPillar(Canvas c, float x, float y, float halfW, float halfH) {
         scenePath.reset();
         scenePath.moveTo(x, y - halfH);
@@ -1307,7 +1507,7 @@ public class EEPetView extends View {
         }
     }
 
-    // ==================== 8 BADASS BACK GEARS (CLEANLY BEHIND PET) ====================
+    // ==================== 11 BADASS BACK GEARS (CLEANLY BEHIND PET) ====================
 
     private void drawBackGear(Canvas c, float cx, float cy, float left, float top, float right, float bottom,
                               float bw, float bh, float unit, int primary, int accent) {
@@ -1335,6 +1535,15 @@ public class EEPetView extends View {
                 break;
             case 9: // ⚔️ 雷神六劍陣 (Blind-Box SSR)
                 drawSixThunderSwords(c, cx, cy, bw, bh, unit, primary, accent);
+                break;
+            case 10: // 🐉 蒼藍雷龍尾 (Blind-Box SSR)
+                drawBlueDragonTail(c, cx, cy, right, bottom, bw, bh, unit, primary, accent);
+                break;
+            case 11: // ☄️ 軌道行星環 (Blind-Box SR)
+                drawOrbitalPlanetRing(c, cx, cy, bw, bh, unit, primary, accent);
+                break;
+            case 12: // 🪽 熾天使六光翼 (Blind-Box SSR)
+                drawSeraphimSixWings(c, left, right, cy, bw, bh, unit);
                 break;
             default:
                 break;
@@ -1721,7 +1930,189 @@ public class EEPetView extends View {
         }
     }
 
-    // ==================== 8 BADASS HEADPIECES (CLEANLY FITTED TO HEAD) ====================
+    // 10: 🐉 蒼藍雷龍尾 (Blind-Box SSR) — Sinuous cyber azure dragon tail with dorsal thunder fins & blazing tip
+    private void drawBlueDragonTail(Canvas c, float cx, float cy, float right, float bottom,
+                                    float bw, float bh, float unit, int primary, int accent) {
+        float wag = (float) Math.sin(phase * 2.1f) * bh * 0.08f;
+        float sway = (float) Math.cos(phase * 2.1f) * bw * 0.05f;
+        float baseX = right - bw * 0.14f;
+        float baseY = bottom - bh * 0.14f;
+        float midX = right + bw * 0.44f + sway;
+        float midY = bottom + bh * 0.04f + wag * 0.5f;
+        float tipX = right + bw * 0.72f + sway;
+        float tipY = cy - bh * 0.26f + wag;
+
+        // Thick sculpted dark-azure dragon tail body
+        wingPath.reset();
+        wingPath.moveTo(baseX, baseY - bh * 0.10f);
+        wingPath.cubicTo(
+                right + bw * 0.38f, baseY - bh * 0.04f,
+                midX + bw * 0.20f, midY - bh * 0.16f,
+                tipX, tipY);
+        wingPath.cubicTo(
+                midX + bw * 0.32f, midY + bh * 0.06f,
+                right + bw * 0.44f, baseY + bh * 0.20f,
+                baseX, baseY + bh * 0.10f);
+        wingPath.close();
+
+        armorPaint.setColor(0xEE0C2446);
+        c.drawPath(wingPath, armorPaint);
+        wingStrokePaint.setColor(0xFF38BDF8);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.8f), unit * 0.016f));
+        c.drawPath(wingPath, wingStrokePaint);
+
+        // Glowing cyan spine energy vein running through the tail
+        detailPath.reset();
+        detailPath.moveTo(baseX + bw * 0.04f, baseY);
+        detailPath.quadTo(midX + bw * 0.12f, midY - bh * 0.02f, tipX, tipY);
+        wingStrokePaint.setColor(0xFF7DD3FC);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
+        c.drawPath(detailPath, wingStrokePaint);
+
+        // 3 sharp dorsal thunder-scale fins along the outer bend
+        float[][] finPts = {
+                {right + bw * 0.28f, baseY + bh * 0.05f, 35f},
+                {midX + bw * 0.14f, midY - bh * 0.04f, -15f},
+                {tipX - bw * 0.08f, tipY + bh * 0.22f, -45f}
+        };
+        float finS = bw * 0.14f;
+        for (int i = 0; i < finPts.length; i++) {
+            c.save();
+            c.translate(finPts[i][0], finPts[i][1]);
+            c.rotate(finPts[i][2]);
+            detailPath.reset();
+            detailPath.moveTo(-finS * 0.5f, 0f);
+            detailPath.lineTo(0f, -finS * 1.15f);
+            detailPath.lineTo(finS * 0.55f, 0f);
+            detailPath.close();
+            orbPaint.setColor(i == 1 ? 0xFFFACC15 : 0xFF38BDF8);
+            c.drawPath(detailPath, orbPaint);
+            c.restore();
+        }
+
+        // Blazing forked dragon lightning spade at tip
+        float sp = bw * 0.22f;
+        detailPath.reset();
+        detailPath.moveTo(tipX, tipY);
+        detailPath.lineTo(tipX - sp * 0.55f, tipY - sp * 0.72f);
+        detailPath.lineTo(tipX + sp * 0.10f, tipY - sp * 1.32f);
+        detailPath.lineTo(tipX + sp * 0.65f, tipY - sp * 0.52f);
+        detailPath.close();
+        wingFillPaint.setColor(0xCC38BDF8);
+        c.drawPath(detailPath, wingFillPaint);
+        wingStrokePaint.setColor(0xFFFDE047);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.3f), unit * 0.011f));
+        c.drawPath(detailPath, wingStrokePaint);
+    }
+
+    // 11: ☄️ 軌道行星環 (Blind-Box SR) — Dual tilted glowing cosmic orbital rings + mini orbiting planets & comet
+    private void drawOrbitalPlanetRing(Canvas c, float cx, float cy, float bw, float bh,
+                                       float unit, int primary, int accent) {
+        float rx = Math.max(bw, bh) * 0.94f;
+        float ry = Math.max(bw, bh) * 0.34f;
+
+        // Ring 1 (tilted -24 deg)
+        c.save();
+        c.rotate(-24f, cx, cy);
+        haloOval.set(cx - rx, cy - ry, cx + rx, cy + ry);
+        haloPaint.setColor(Color.argb(58, Color.red(primary), Color.green(primary), Color.blue(primary)));
+        haloPaint.setStrokeWidth(Math.max(dpf(5f), unit * 0.030f));
+        c.drawOval(haloOval, haloPaint);
+        haloPaint.setColor(Color.argb(205, Color.red(primary), Color.green(primary), Color.blue(primary)));
+        haloPaint.setStrokeWidth(Math.max(dpf(1.6f), unit * 0.013f));
+        c.drawOval(haloOval, haloPaint);
+
+        // Orbiting fiery comet on Ring 1
+        double a1 = phase * 0.9f;
+        float px1 = cx + (float) Math.cos(a1) * rx;
+        float py1 = cy + (float) Math.sin(a1) * ry;
+        float px1Tail = cx + (float) Math.cos(a1 - 0.38) * rx;
+        float py1Tail = cy + (float) Math.sin(a1 - 0.38) * ry;
+        wingStrokePaint.setColor(0xBBFB923C);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(2.4f), unit * 0.018f));
+        c.drawLine(px1, py1, px1Tail, py1Tail, wingStrokePaint);
+        orbPaint.setColor(0xFFFDE047);
+        c.drawCircle(px1, py1, Math.max(dpf(3.6f), unit * 0.028f), orbPaint);
+        orbPaint.setColor(Color.WHITE);
+        c.drawCircle(px1, py1, Math.max(dpf(1.6f), unit * 0.012f), orbPaint);
+        c.restore();
+
+        // Ring 2 (tilted +22 deg)
+        c.save();
+        c.rotate(22f, cx, cy);
+        haloOval.set(cx - rx * 0.88f, cy - ry * 0.95f, cx + rx * 0.88f, cy + ry * 0.95f);
+        haloPaint.setColor(Color.argb(175, Color.red(accent), Color.green(accent), Color.blue(accent)));
+        haloPaint.setStrokeWidth(Math.max(dpf(1.4f), unit * 0.011f));
+        c.drawOval(haloOval, haloPaint);
+
+        // Orbiting ringed violet planet + cyan moon on Ring 2
+        double a2 = -phase * 0.7f + 2.2;
+        float px2 = cx + (float) Math.cos(a2) * (rx * 0.88f);
+        float py2 = cy + (float) Math.sin(a2) * (ry * 0.95f);
+        float pr = Math.max(dpf(4.2f), unit * 0.032f);
+        orbPaint.setColor(0xFFA855F7);
+        c.drawCircle(px2, py2, pr, orbPaint);
+        wingStrokePaint.setColor(0xFFE0F2FE);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.1f), unit * 0.009f));
+        c.drawLine(px2 - pr * 1.65f, py2 + pr * 0.35f, px2 + pr * 1.65f, py2 - pr * 0.35f, wingStrokePaint);
+
+        double a3 = a2 + Math.PI;
+        float px3 = cx + (float) Math.cos(a3) * (rx * 0.88f);
+        float py3 = cy + (float) Math.sin(a3) * (ry * 0.95f);
+        orbPaint.setColor(0xFF38BDF8);
+        c.drawCircle(px3, py3, pr * 0.68f, orbPaint);
+        c.restore();
+    }
+
+    // 12: 🪽 熾天使六光翼 (Blind-Box SSR) — 6 majestic radiant angelic golden-white feathered light wings
+    private void drawSeraphimSixWings(Canvas c, float left, float right, float cy,
+                                      float bw, float bh, float unit) {
+        float breath = (float) Math.sin(phase * 1.7f) * 4.5f;
+        float[] pairAngles = {-34f + breath, -2f + breath * 0.65f, 28f + breath * 0.35f};
+        float[] pairLen = {bw * 1.02f, bw * 0.94f, bw * 0.78f};
+        float[] pairY = {-bh * 0.14f, bh * 0.02f, bh * 0.16f};
+
+        for (int side = -1; side <= 1; side += 2) {
+            float ax = (side < 0) ? (left + bw * 0.08f) : (right - bw * 0.08f);
+            for (int p = 0; p < 3; p++) {
+                c.save();
+                c.translate(ax, cy + pairY[p]);
+                c.rotate(side * pairAngles[p]);
+
+                float len = pairLen[p];
+                float wH = bh * (0.20f - p * 0.022f);
+
+                // Sweeping feathered angelic wing silhouette
+                wingPath.reset();
+                wingPath.moveTo(0f, -wH * 0.25f);
+                wingPath.cubicTo(
+                        side * len * 0.38f, -wH * 1.10f,
+                        side * len * 0.82f, -wH * 0.72f,
+                        side * len, -wH * 0.15f);
+                wingPath.quadTo(side * len * 0.78f, wH * 0.45f, side * len * 0.56f, wH * 0.28f);
+                wingPath.quadTo(side * len * 0.42f, wH * 0.62f, side * len * 0.22f, wH * 0.38f);
+                wingPath.quadTo(side * len * 0.10f, wH * 0.48f, 0f, wH * 0.22f);
+                wingPath.close();
+
+                // Soft radiant golden-white light fill
+                wingFillPaint.setColor(p == 1 ? 0xD8FFFBEB : 0xCCFEF08A);
+                c.drawPath(wingPath, wingFillPaint);
+
+                // Crisp luminous golden edge
+                wingStrokePaint.setColor(p == 0 ? 0xFFFACC15 : 0xFFFFFFFF);
+                wingStrokePaint.setStrokeWidth(Math.max(dpf(1.3f), unit * 0.012f));
+                c.drawPath(wingPath, wingStrokePaint);
+
+                // Inner white light feather quill accent
+                sparkPaint.setColor(0xEEFFFFFF);
+                sparkPaint.setStrokeWidth(Math.max(dpf(1.0f), unit * 0.009f));
+                c.drawLine(side * len * 0.12f, 0f, side * len * 0.82f, -wH * 0.22f, sparkPaint);
+                c.restore();
+            }
+        }
+    }
+
+    // ==================== 11 BADASS HEADPIECES (CLEANLY FITTED TO HEAD) ====================
 
     private void drawHeadGear(Canvas c, float cx, float top, float left, float right,
                               float bw, float bh, float capH, float unit, int primary, int accent) {
@@ -1751,8 +2142,161 @@ public class EEPetView extends View {
             case 9: // 🕶️ 全息電音冠 (Blind-Box SR)
                 drawHoloSoundCrown(c, cx, top, bw, bh, unit, primary, accent);
                 break;
+            case 10: // 🧙 星辰法師帽 (Blind-Box SR)
+                drawWizardHat(c, cx, top, left, right, bw, bh, unit);
+                break;
+            case 11: // 🦊 賽博九尾耳 (Blind-Box SSR)
+                drawCyberFoxEars(c, left, top, right, bw, bh, unit, primary, accent);
+                break;
+            case 12: // 👒 雷霆武士斗笠 (Blind-Box SSR)
+                drawSamuraiKasa(c, cx, top, left, right, bw, bh, unit, primary, accent);
+                break;
             default:
                 break;
+        }
+    }
+
+    // 10: 🧙 星辰法師帽 (Blind-Box SR) — Midnight starry pointed wizard hat with golden brim band & spark tip
+    private void drawWizardHat(Canvas c, float cx, float top, float left, float right,
+                               float bw, float bh, float unit) {
+        float sway = (float) Math.sin(phase * 1.9f) * bw * 0.035f;
+        float brimY = top + bh * 0.05f;
+
+        // Wide curved dark-indigo wizard hat brim
+        haloOval.set(left - bw * 0.22f, brimY - bh * 0.08f, right + bw * 0.22f, brimY + bh * 0.09f);
+        armorPaint.setColor(0xFF1E1B4B);
+        c.drawOval(haloOval, armorPaint);
+        wingStrokePaint.setColor(0xFFFACC15);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.3f), unit * 0.011f));
+        c.drawOval(haloOval, wingStrokePaint);
+
+        // Tall bent magical cone
+        float tipX = cx + bw * 0.24f + sway;
+        float tipY = top - bh * 0.44f;
+        crownPath.reset();
+        crownPath.moveTo(left + bw * 0.08f, brimY);
+        crownPath.cubicTo(
+                cx - bw * 0.20f, top - bh * 0.28f,
+                cx + bw * 0.02f, top - bh * 0.42f,
+                tipX, tipY);
+        crownPath.quadTo(cx + bw * 0.18f, top - bh * 0.22f, right - bw * 0.08f, brimY);
+        crownPath.close();
+
+        armorPaint.setColor(0xFF312E81);
+        c.drawPath(crownPath, armorPaint);
+        wingStrokePaint.setColor(0xFF818CF8);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.2f), unit * 0.010f));
+        c.drawPath(crownPath, wingStrokePaint);
+
+        // Golden hatband + glowing star buckle
+        visorRect.set(left + bw * 0.11f, brimY - bh * 0.065f, right - bw * 0.11f, brimY + bh * 0.01f);
+        orbPaint.setColor(0xFFF59E0B);
+        c.drawRoundRect(visorRect, bh * 0.03f, bh * 0.03f, orbPaint);
+        orbPaint.setColor(0xFFFEF08A);
+        c.drawCircle(cx, brimY - bh * 0.03f, Math.max(dpf(2.6f), bw * 0.055f), orbPaint);
+
+        // Tiny glowing stars on cone + magic gleam at tip
+        orbPaint.setColor(0xFFFDE047);
+        c.drawCircle(cx - bw * 0.08f, top - bh * 0.16f, Math.max(dpf(1.6f), bw * 0.03f), orbPaint);
+        c.drawCircle(cx + bw * 0.08f, top - bh * 0.25f, Math.max(dpf(1.3f), bw * 0.024f), orbPaint);
+        float tipPulse = 0.75f + 0.25f * (float) Math.sin(phase * 3.5f);
+        orbPaint.setColor(Color.argb((int) (130 * tipPulse), 56, 189, 248));
+        c.drawCircle(tipX, tipY, Math.max(dpf(4.2f), bw * 0.095f), orbPaint);
+        orbPaint.setColor(0xFFFDE047);
+        c.drawCircle(tipX, tipY, Math.max(dpf(2.1f), bw * 0.048f), orbPaint);
+    }
+
+    // 11: 🦊 賽博九尾耳 (Blind-Box SSR) — Tall sleek cyber kitsune ears + floating spirit-fire wisps
+    private void drawCyberFoxEars(Canvas c, float left, float top, float right,
+                                  float bw, float bh, float unit, int primary, int accent) {
+        for (int side = -1; side <= 1; side += 2) {
+            float bx = (side < 0) ? (left + bw * 0.12f) : (right - bw * 0.12f);
+            float by = top + bh * 0.08f;
+            float tipX = bx + side * bw * 0.18f;
+            float tipY = top - bh * 0.36f;
+
+            // Sleek tall dark-obsidian kitsune outer ear
+            detailPath.reset();
+            detailPath.moveTo(bx - side * bw * 0.08f, by);
+            detailPath.quadTo(bx + side * bw * 0.02f, top - bh * 0.22f, tipX, tipY);
+            detailPath.quadTo(bx + side * bw * 0.24f, top - bh * 0.14f, bx + side * bw * 0.20f, by + bh * 0.02f);
+            detailPath.close();
+
+            armorPaint.setColor(0xF5111827);
+            c.drawPath(detailPath, armorPaint);
+            wingStrokePaint.setColor(0xFFFB7185);
+            wingStrokePaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
+            c.drawPath(detailPath, wingStrokePaint);
+
+            // Luminous inner neon sakura-gold triangle
+            detailPath.reset();
+            detailPath.moveTo(bx, by - bh * 0.02f);
+            detailPath.lineTo(tipX - side * bw * 0.03f, tipY + bh * 0.09f);
+            detailPath.lineTo(bx + side * bw * 0.13f, by - bh * 0.01f);
+            detailPath.close();
+            orbPaint.setColor(0xFFF43F5E);
+            c.drawPath(detailPath, orbPaint);
+
+            // Floating cyber kitsune spirit-fire orb dancing beside each ear tip
+            float wispY = tipY + bh * 0.04f + (float) Math.sin(phase * 3f + side) * bh * 0.035f;
+            float wispX = tipX + side * bw * 0.16f;
+            float wr = Math.max(dpf(2.6f), unit * 0.022f);
+            orbPaint.setColor(0x6638BDF8);
+            c.drawCircle(wispX, wispY, wr * 1.6f, orbPaint);
+            orbPaint.setColor(0xFF38BDF8);
+            c.drawCircle(wispX, wispY, wr, orbPaint);
+            orbPaint.setColor(Color.WHITE);
+            c.drawCircle(wispX, wispY, wr * 0.45f, orbPaint);
+        }
+    }
+
+    // 12: 👒 雷霆武士斗笠 (Blind-Box SSR) — Wide dark-lacquer conical Ronin hat + gold rim & swaying tassels
+    private void drawSamuraiKasa(Canvas c, float cx, float top, float left, float right,
+                                 float bw, float bh, float unit, int primary, int accent) {
+        float brimY = top + bh * 0.11f;
+        float halfW = bw * 0.86f;
+        float peakY = top - bh * 0.25f;
+
+        // Broad dark-lacquer bamboo conical silhouette
+        crownPath.reset();
+        crownPath.moveTo(cx - halfW, brimY);
+        crownPath.quadTo(cx - halfW * 0.35f, peakY + bh * 0.04f, cx, peakY);
+        crownPath.quadTo(cx + halfW * 0.35f, peakY + bh * 0.04f, cx + halfW, brimY);
+        crownPath.quadTo(cx, brimY + bh * 0.09f, cx - halfW, brimY);
+        crownPath.close();
+
+        armorPaint.setColor(0xF5111827);
+        c.drawPath(crownPath, armorPaint);
+
+        // Glowing golden-cyan samurai brim outline
+        wingStrokePaint.setColor(0xFFFACC15);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.6f), unit * 0.014f));
+        c.drawPath(crownPath, wingStrokePaint);
+
+        // Crisp concentric neon weave ribs
+        sparkPaint.setColor(Color.argb(145, Color.red(primary), Color.green(primary), Color.blue(primary)));
+        sparkPaint.setStrokeWidth(Math.max(dpf(1.0f), unit * 0.009f));
+        c.drawLine(cx, peakY + bh * 0.02f, cx - halfW * 0.62f, brimY + bh * 0.01f, sparkPaint);
+        c.drawLine(cx, peakY + bh * 0.02f, cx + halfW * 0.62f, brimY + bh * 0.01f, sparkPaint);
+        c.drawLine(cx, peakY + bh * 0.02f, cx, brimY + bh * 0.04f, sparkPaint);
+
+        // Metallic golden apex finial cap
+        orbPaint.setColor(0xFFFACC15);
+        c.drawCircle(cx, peakY, Math.max(dpf(2.6f), bw * 0.055f), orbPaint);
+
+        // Twin fluttering crimson samurai cord tassels hanging from brim edges
+        float sway = (float) Math.sin(phase * 2.4f) * bw * 0.06f;
+        wingStrokePaint.setColor(0xFFEF4444);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.8f), unit * 0.015f));
+        for (int side = -1; side <= 1; side += 2) {
+            float tx = cx + side * halfW * 0.78f;
+            float ty = brimY + bh * 0.02f;
+            detailPath.reset();
+            detailPath.moveTo(tx, ty);
+            detailPath.quadTo(tx + sway * 0.6f, ty + bh * 0.14f, tx + sway, ty + bh * 0.26f);
+            c.drawPath(detailPath, wingStrokePaint);
+            orbPaint.setColor(0xFFFDE047);
+            c.drawCircle(tx + sway, ty + bh * 0.27f, Math.max(dpf(1.8f), bw * 0.036f), orbPaint);
         }
     }
 
