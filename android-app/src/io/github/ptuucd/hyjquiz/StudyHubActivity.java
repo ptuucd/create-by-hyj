@@ -1721,6 +1721,7 @@ public class StudyHubActivity extends Activity {
                     "確定要刪除「" + item.title + "」嗎？",
                     () -> {
                         StudyHubStore.deleteCountdown(this, item.id);
+                        HYJHomeWidgetProvider.requestUpdate(this);
                         renderActiveTab();
                     }));
             LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(
@@ -2865,7 +2866,7 @@ public class StudyHubActivity extends Activity {
         new Thread(() -> {
             Bitmap previewBmp = decodeDownsampledFromUri(sourceUri, 480);
             runOnUiThread(() -> {
-                if (previewBmp != null && sheet.isShowing()) {
+                if (!isFinishing() && !isDestroyed() && previewBmp != null && sheet.isShowing()) {
                     preview.setImageBitmap(previewBmp);
                 } else if (previewBmp != null && !previewBmp.isRecycled()) {
                     previewBmp.recycle();
@@ -2898,23 +2899,28 @@ public class StudyHubActivity extends Activity {
             final String finalTitle = title;
             final String finalMemo = memoEt.getText().toString().trim();
             final String finalSubject = pickedSubject[0];
+            final Context appCtx = getApplicationContext();
 
             Toast.makeText(this, "正在壓縮並儲存照片...", Toast.LENGTH_SHORT).show();
             new Thread(() -> {
                 String savedFile = saveDownsampledPhotoToVault(sourceUri);
-                runOnUiThread(() -> {
-                    saving[0] = false;
-                    if (savedFile == null) {
-                        Toast.makeText(this, "讀取照片失敗，請重新選擇圖片", Toast.LENGTH_LONG).show();
-                        return;
-                    }
+                if (savedFile != null) {
                     StudyHubStore.PhotoNoteItem item = new StudyHubStore.PhotoNoteItem();
                     item.title = finalTitle;
                     item.subject = finalSubject;
                     item.memo = finalMemo;
                     item.fileName = savedFile;
-                    StudyHubStore.savePhoto(this, item);
-                    EEPetManager.rewardStudyMilestone(this, 10, 5);
+                    StudyHubStore.savePhoto(appCtx, item);
+                    EEPetManager.rewardStudyMilestone(appCtx, 10, 5);
+                    HYJHomeWidgetProvider.requestUpdate(appCtx);
+                }
+                runOnUiThread(() -> {
+                    saving[0] = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    if (savedFile == null) {
+                        Toast.makeText(this, "讀取照片失敗，請重新選擇圖片", Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     if (sheet.isShowing()) sheet.dismiss();
                     renderActiveTab();
                     Toast.makeText(this, "📷 已儲存重點照片！電寶充電 +5% ⚡", Toast.LENGTH_SHORT).show();
@@ -2950,7 +2956,7 @@ public class StudyHubActivity extends Activity {
             new Thread(() -> {
                 Bitmap full = decodeDownsampledFromFile(file, 1600);
                 runOnUiThread(() -> {
-                    if (!dlg.isShowing()) {
+                    if (isFinishing() || isDestroyed() || !dlg.isShowing()) {
                         if (full != null && !full.isRecycled()) full.recycle();
                         return;
                     }

@@ -109,7 +109,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.6.2";
+        return "1.6.3";
     }
 
     public interface UpdateStatusCallback {
@@ -375,7 +375,7 @@ public final class UpdateChecker {
                 } else {
                     String[] split = splitLeadingEmoji(clean);
                     int colon = split[1].indexOf('：');
-                    if (colon > 1 && colon < 22) {
+                    if (colon > 1 && colon < 36) {
                         current = new ReleaseHighlight(split[0], split[1].substring(0, colon).trim());
                         current.desc.append(split[1].substring(colon + 1).trim());
                     } else {
@@ -796,6 +796,7 @@ public final class UpdateChecker {
                 cancelled.set(false);
                 progressPanel.setVisibility(View.VISIBLE);
                 progressStatusTv.setText("正在連線至 GitHub 下載 " + displayTag + "...");
+                progressPctTv.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#2563EB"));
                 progressPctTv.setText("0%");
                 dlBar.setIndeterminate(true);
                 laterBtn.setText("取消");
@@ -1010,6 +1011,14 @@ public final class UpdateChecker {
                     }
                 }
                 out.flush();
+            }
+
+            // Reject truncated downloads before verification/install
+            if (total > 0L && downloaded != total) {
+                //noinspection ResultOfMethodCallIgnored
+                partFile.delete();
+                mainHandler.post(() -> completeCb.onComplete(false, "下載未完整（網路中斷），請重試"));
+                return;
             }
 
             // Verify valid ZIP/APK magic header (PK\x03\x04)

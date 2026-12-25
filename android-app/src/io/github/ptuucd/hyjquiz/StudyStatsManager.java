@@ -42,6 +42,7 @@ public final class StudyStatsManager {
     private static final String KEY_DAILY_SECONDS_JSON = "daily_seconds_json";
     private static final String KEY_BEST_STREAK = "best_streak";
     private static final String KEY_TOTAL_SECONDS = "total_seconds_all_time";
+    private static final String KEY_TOTAL_CHECKIN_DAYS = "total_checkin_days_all_time";
     private static final String KEY_LAST_CHECKIN_DATE = "last_checkin_date";
     private static final int MAX_STORED_DAYS = 90;
     private static final long MAX_SINGLE_SESSION_SEC = 3L * 60L * 60L; // 3h cap per resume/pause chunk
@@ -107,23 +108,28 @@ public final class StudyStatsManager {
         if (context == null) return false;
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String today = formatDateKey(Calendar.getInstance());
+            Calendar nowCal = Calendar.getInstance();
+            String today = formatDateKey(nowCal);
             String lastDate = prefs.getString(KEY_LAST_CHECKIN_DATE, "");
             boolean firstToday = !today.equals(lastDate);
 
             Map<String, Integer> map = loadDailySecondsMap(prefs);
+            int totalCheckInDays = Math.max(prefs.getInt(KEY_TOTAL_CHECKIN_DAYS, 0), map.size());
             if (!map.containsKey(today)) {
                 map.put(today, 0);
+                totalCheckInDays++;
             }
-            pruneOldEntries(map);
+            pruneOldEntries(map, nowCal);
+            totalCheckInDays = Math.max(totalCheckInDays, map.size());
 
-            int streak = computeStreakFromDates(map.keySet(), Calendar.getInstance());
+            int streak = computeStreakFromDates(map.keySet(), nowCal);
             int best = Math.max(streak, prefs.getInt(KEY_BEST_STREAK, 0));
 
             prefs.edit()
                     .putString(KEY_DAILY_SECONDS_JSON, toJsonString(map))
                     .putString(KEY_LAST_CHECKIN_DATE, today)
                     .putInt(KEY_BEST_STREAK, best)
+                    .putInt(KEY_TOTAL_CHECKIN_DAYS, totalCheckInDays)
                     .apply();
             return firstToday;
         } catch (Throwable ignored) {
@@ -143,14 +149,21 @@ public final class StudyStatsManager {
         long clampedSec = Math.min(elapsedSec, MAX_SINGLE_SESSION_SEC);
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String today = formatDateKey(Calendar.getInstance());
+            Calendar nowCal = Calendar.getInstance();
+            String today = formatDateKey(nowCal);
             Map<String, Integer> map = loadDailySecondsMap(prefs);
-            int prev = map.containsKey(today) ? map.get(today) : 0;
+            int totalCheckInDays = Math.max(prefs.getInt(KEY_TOTAL_CHECKIN_DAYS, 0), map.size());
+            boolean isNewDay = !map.containsKey(today);
+            int prev = isNewDay ? 0 : map.get(today);
             map.put(today, prev + (int) clampedSec);
-            pruneOldEntries(map);
+            if (isNewDay) {
+                totalCheckInDays++;
+            }
+            pruneOldEntries(map, nowCal);
+            totalCheckInDays = Math.max(totalCheckInDays, map.size());
 
             long totalAll = prefs.getLong(KEY_TOTAL_SECONDS, 0L) + clampedSec;
-            int streak = computeStreakFromDates(map.keySet(), Calendar.getInstance());
+            int streak = computeStreakFromDates(map.keySet(), nowCal);
             int best = Math.max(streak, prefs.getInt(KEY_BEST_STREAK, 0));
 
             prefs.edit()
@@ -158,6 +171,7 @@ public final class StudyStatsManager {
                     .putLong(KEY_TOTAL_SECONDS, totalAll)
                     .putString(KEY_LAST_CHECKIN_DATE, today)
                     .putInt(KEY_BEST_STREAK, best)
+                    .putInt(KEY_TOTAL_CHECKIN_DAYS, totalCheckInDays)
                     .apply();
         } catch (Throwable ignored) {
         }
@@ -178,12 +192,15 @@ public final class StudyStatsManager {
 
         int savedTodaySec = map.containsKey(todayKey) ? map.get(todayKey) : 0;
         int liveTodaySec = savedTodaySec + (int) liveDeltaSec;
+        boolean addedLiveToday = !map.containsKey(todayKey) && liveDeltaSec > 0L;
         if (map.containsKey(todayKey) || liveDeltaSec > 0L) {
             map.put(todayKey, liveTodaySec);
         }
 
         int currentStreak = computeStreakFromDates(map.keySet(), nowCal);
         int bestStreak = Math.max(currentStreak, prefs.getInt(KEY_BEST_STREAK, currentStreak));
+        int savedCheckInDays = prefs.getInt(KEY_TOTAL_CHECKIN_DAYS, 0) + (addedLiveToday ? 1 : 0);
+        int totalCheckInDays = Math.max(savedCheckInDays, map.size());
         long totalAllSec = prefs.getLong(KEY_TOTAL_SECONDS, 0L) + liveDeltaSec;
         if (totalAllSec < liveTodaySec) {
             totalAllSec = liveTodaySec;
@@ -214,7 +231,7 @@ public final class StudyStatsManager {
                 liveTodaySec,
                 weekSec / 60,
                 (int) (totalAllSec / 60L),
-                map.size(),
+                totalCheckInDays,
                 last7,
                 last28
         );
@@ -301,14 +318,30 @@ public final class StudyStatsManager {
         return obj.toString();
     }
 
-    private static void pruneOldEntries(Map<String, Integer> map) {
-        if (map.size() <= MAX_STORED_DAYS) return;
-        Calendar cutoff = Calendar.getInstance();
+    static void pruneOldEntries(Map<String, Integer> map, Calendar todayCal) {
+        if (map == null || map.size() <= MAX_STORED_DAYS) return;
+        Calendar baseCal = todayCal != null ? (Calendar) todayCal.clone() : Calendar.getInstance();
+        Calendar cutoff = (Calendar) baseCal.clone();
         cutoff.add(Calendar.DAY_OF_YEAR, -MAX_STORED_DAYS);
-        String cutoffKey = formatDateKey(cutoff);
+        String keepFromKey = formatDateKey(cutoff);
+
+        // Never prune dates belonging to the active consecutive streak (even if > 90 days)
+        int activeStreak = computeStreakFromDates(map.keySet(), baseCal);
+        if (activeStreak > MAX_STORED_DAYS) {
+            Calendar streakStart = (Calendar) baseCal.clone();
+            if (!map.containsKey(formatDateKey(streakStart))) {
+                streakStart.add(Calendar.DAY_OF_YEAR, -1);
+            }
+            streakStart.add(Calendar.DAY_OF_YEAR, -(activeStreak - 1));
+            String streakStartKey = formatDateKey(streakStart);
+            if (streakStartKey.compareTo(keepFromKey) < 0) {
+                keepFromKey = streakStartKey;
+            }
+        }
+
         Set<String> toRemove = new HashSet<>();
         for (String key : map.keySet()) {
-            if (key.compareTo(cutoffKey) < 0) {
+            if (key.compareTo(keepFromKey) < 0) {
                 toRemove.add(key);
             }
         }

@@ -39,6 +39,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -97,7 +98,10 @@ public class MainActivity extends Activity {
     private WebView webView;
     private ProgressBar progressBar;
     private LinearLayout errorOverlay;
+    private LinearLayout errorCard;
+    private TextView errorTitleText;
     private TextView errorDetailText;
+    private Button errorHomeBtn;
     private NativeNavBarView nativeNavBar;
     private FloatingPetOverlayView floatingPetOverlay;
     private ScratchpadOverlayView scratchpadOverlay;
@@ -743,8 +747,11 @@ public class MainActivity extends Activity {
                             mainHandler.postDelayed(() -> {
                                 if (!isFinishing() && !isDestroyed()) {
                                     flushPendingBroadcastSheet();
-                                    maybePromptNotificationPermission();
-                                    flushPendingWidgetDeepLink();
+                                    if (pendingWidgetBlindBox || pendingWidgetHubTab >= 0) {
+                                        flushPendingWidgetDeepLink();
+                                    } else {
+                                        maybePromptNotificationPermission();
+                                    }
                                 }
                             }, 350L));
                     mainHandler.postDelayed(MainActivity.this::maybeShowDailyCheckInToast, 400L);
@@ -766,6 +773,7 @@ public class MainActivity extends Activity {
         if (nativeNavBar != null) nativeNavBar.setDarkMode(darkModeEnabled);
         if (floatingPetOverlay != null) floatingPetOverlay.setDarkMode(darkModeEnabled);
         if (scratchpadOverlay != null) scratchpadOverlay.setDarkMode(darkModeEnabled);
+        applyErrorOverlayTheme();
         if (bottomInsetSpacer != null && splashDismissed) {
             bottomInsetSpacer.setBackgroundColor(pageBg);
         }
@@ -992,10 +1000,12 @@ public class MainActivity extends Activity {
      * (excluding scratchpad toolbars) and opens a sleek Mistake Photo Vault save preview sheet.
      */
     private void captureCurrentQuizToPhotoVault(boolean includeScratchpad) {
+        if (isFinishing() || isDestroyed()) return;
         if (webView == null || webView.getWidth() <= 0 || webView.getHeight() <= 0) {
             Toast.makeText(this, "目前畫面尚未載入完成，請稍後再截圖", Toast.LENGTH_SHORT).show();
             return;
         }
+        Bitmap bmp = null;
         try {
             int vw = webView.getWidth();
             int vh = webView.getHeight();
@@ -1004,7 +1014,7 @@ public class MainActivity extends Activity {
             int outW = Math.max(240, Math.round(vw * scale));
             int outH = Math.max(240, Math.round(vh * scale));
 
-            Bitmap bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+            bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bmp);
             canvas.drawColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#FFFFFF"));
 
@@ -1033,6 +1043,9 @@ public class MainActivity extends Activity {
             String suggestedSubject = guessSubjectFromCurrentPage();
             showMistakeCapturePreviewSheet(bmp, suggestedTitle, suggestedSubject, drewInk);
         } catch (Throwable ignored) {
+            if (bmp != null && !bmp.isRecycled()) {
+                bmp.recycle();
+            }
             Toast.makeText(this, "截圖失敗，請稍後再試", Toast.LENGTH_SHORT).show();
         }
     }
@@ -1249,12 +1262,26 @@ public class MainActivity extends Activity {
         sBg.setCornerRadius(dp(999));
         saveBtn.setBackground(sBg);
         saveBtn.setOnClickListener(v -> {
+            if (capturedBmp == null || capturedBmp.isRecycled()) {
+                Toast.makeText(this, "截圖已釋放，請重新截圖", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            File outFile = null;
             try {
                 String fileName = "mistake_" + System.currentTimeMillis() + ".jpg";
-                File outFile = new File(StudyHubStore.getPhotosDir(this), fileName);
+                outFile = new File(StudyHubStore.getPhotosDir(this), fileName);
+                boolean compressed;
                 try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                    capturedBmp.compress(Bitmap.CompressFormat.JPEG, 88, fos);
+                    compressed = capturedBmp.compress(Bitmap.CompressFormat.JPEG, 88, fos);
                     fos.flush();
+                }
+                if (!compressed || !outFile.exists() || outFile.length() <= 0L) {
+                    if (outFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        outFile.delete();
+                    }
+                    Toast.makeText(this, "儲存錯題截圖失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+                    return;
                 }
                 StudyHubStore.PhotoNoteItem item = new StudyHubStore.PhotoNoteItem();
                 String t = titleEt.getText().toString().trim();
@@ -1277,6 +1304,10 @@ public class MainActivity extends Activity {
                             Toast.LENGTH_LONG).show();
                 }
             } catch (Throwable ignored) {
+                if (outFile != null && outFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    outFile.delete();
+                }
                 Toast.makeText(this, "儲存錯題截圖失敗，請稍後再試", Toast.LENGTH_SHORT).show();
             }
         });
@@ -1718,20 +1749,14 @@ public class MainActivity extends Activity {
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setGravity(Gravity.CENTER);
-        container.setBackgroundColor(Color.parseColor("#EEF2F7"));
         int pad = dp(24);
         container.setPadding(pad, pad, pad, pad);
 
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER);
-        card.setPadding(dp(24), dp(30), dp(24), dp(26));
-        GradientDrawable cBg = new GradientDrawable();
-        cBg.setColor(Color.WHITE);
-        cBg.setCornerRadius(dp(22));
-        cBg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
-        card.setBackground(cBg);
-        card.setElevation(dp(4));
+        errorCard = new LinearLayout(this);
+        errorCard.setOrientation(LinearLayout.VERTICAL);
+        errorCard.setGravity(Gravity.CENTER);
+        errorCard.setPadding(dp(24), dp(30), dp(24), dp(26));
+        errorCard.setElevation(dp(4));
 
         ImageView icon = new ImageView(this);
         try {
@@ -1740,28 +1765,26 @@ public class MainActivity extends Activity {
         }
         LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(74), dp(74));
         iconParams.bottomMargin = dp(16);
-        card.addView(icon, iconParams);
+        errorCard.addView(icon, iconParams);
 
-        TextView title = new TextView(this);
-        title.setText("目前無法連線到 HYJ 刷題網站");
-        title.setTextColor(Color.parseColor("#0F172A"));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setGravity(Gravity.CENTER);
+        errorTitleText = new TextView(this);
+        errorTitleText.setText("目前無法連線到 HYJ 刷題網站");
+        errorTitleText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        errorTitleText.setTypeface(Typeface.DEFAULT_BOLD);
+        errorTitleText.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         titleParams.bottomMargin = dp(8);
-        card.addView(title, titleParams);
+        errorCard.addView(errorTitleText, titleParams);
 
         errorDetailText = new TextView(this);
         errorDetailText.setText("請確認手機網路連線後再試一次。");
-        errorDetailText.setTextColor(Color.parseColor("#64748B"));
         errorDetailText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         errorDetailText.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         detailParams.bottomMargin = dp(22);
-        card.addView(errorDetailText, detailParams);
+        errorCard.addView(errorDetailText, detailParams);
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1784,20 +1807,50 @@ public class MainActivity extends Activity {
         retryParams.rightMargin = dp(10);
         btnRow.addView(retryBtn, retryParams);
 
-        Button homeBtn = createStyledButton("回到首頁", "#F1F5F9", "#334155");
-        homeBtn.setOnClickListener(v -> {
+        errorHomeBtn = createStyledButton("回到首頁", "#F1F5F9", "#334155");
+        errorHomeBtn.setOnClickListener(v -> {
             hideErrorOverlay();
             applyNetworkCacheMode(true);
             if (webView != null) {
                 webView.loadUrl(HOME_URL);
             }
         });
-        btnRow.addView(homeBtn);
+        btnRow.addView(errorHomeBtn);
 
-        card.addView(btnRow);
-        container.addView(card, new LinearLayout.LayoutParams(
+        errorCard.addView(btnRow);
+        container.addView(errorCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        errorOverlay = container;
+        applyErrorOverlayTheme();
         return container;
+    }
+
+    private void applyErrorOverlayTheme() {
+        if (errorOverlay == null) return;
+        errorOverlay.setBackgroundColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7"));
+        if (errorCard != null) {
+            GradientDrawable cBg = new GradientDrawable();
+            cBg.setColor(Color.parseColor(darkModeEnabled ? "#131B2E" : "#FFFFFF"));
+            cBg.setCornerRadius(dp(22));
+            cBg.setStroke(dp(1), Color.parseColor(darkModeEnabled ? "#26334D" : "#E2E8F0"));
+            errorCard.setBackground(cBg);
+        }
+        if (errorTitleText != null) {
+            errorTitleText.setTextColor(Color.parseColor(darkModeEnabled ? "#F1F5F9" : "#0F172A"));
+        }
+        if (errorDetailText != null) {
+            errorDetailText.setTextColor(Color.parseColor(darkModeEnabled ? "#94A3B8" : "#64748B"));
+        }
+        if (errorHomeBtn != null) {
+            errorHomeBtn.setTextColor(Color.parseColor(darkModeEnabled ? "#E2E8F0" : "#334155"));
+            GradientDrawable hBg = new GradientDrawable();
+            hBg.setColor(Color.parseColor(darkModeEnabled ? "#1E293B" : "#F1F5F9"));
+            hBg.setCornerRadius(dp(999));
+            if (darkModeEnabled) {
+                hBg.setStroke(dp(1), Color.parseColor("#334155"));
+            }
+            errorHomeBtn.setBackground(hBg);
+        }
     }
 
     private Button createStyledButton(String label, String bgHex, String textHex) {
@@ -1890,7 +1943,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void checkForUpdate() {
             mainHandler.post(() -> {
-                if (!isCurrentWebViewInternal()) return;
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 UpdateChecker.checkForUpdate(MainActivity.this, true, hasUpdate -> {
                     if (nativeNavBar != null) {
                         nativeNavBar.setUpdateAvailableDot(hasUpdate);
@@ -1902,7 +1955,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openReminders() {
             mainHandler.post(() -> {
-                if (!isCurrentWebViewInternal()) return;
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 openReminderManager();
             });
         }
@@ -1910,7 +1963,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openCountdowns() {
             mainHandler.post(() -> {
-                if (!isCurrentWebViewInternal()) return;
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 openStudyHub(StudyHubActivity.TAB_COUNTDOWN);
             });
         }
@@ -1918,7 +1971,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void onQuizAnswer(boolean correct) {
             mainHandler.post(() -> {
-                if (!isCurrentWebViewInternal()) return;
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 if (floatingPetOverlay != null && floatingPetOverlay.getVisibility() == View.VISIBLE) {
                     floatingPetOverlay.onQuizAnswered(correct);
                 } else {
@@ -1934,7 +1987,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setAdminAccountState(boolean isAdmin, String adminLabel) {
             mainHandler.post(() -> {
-                if (!isCurrentWebViewInternal()) return;
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 EEPetManager.setAdminSession(MainActivity.this, isAdmin, adminLabel);
             });
         }
@@ -1942,7 +1995,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setSyncCredentials(String apiUrl, String token) {
             mainHandler.post(() -> {
-                if (!isCurrentWebViewInternal()) return;
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 BroadcastNoticeManager.saveSyncCredentials(MainActivity.this, apiUrl, token);
             });
         }
@@ -1951,7 +2004,7 @@ public class MainActivity extends Activity {
         public void showBroadcastNotification(String noticeId, String title, String message,
                                               String targetType, long createdAt) {
             mainHandler.post(() -> {
-                if (!isCurrentWebViewInternal()) return;
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 // Posts phone status-bar notification if not yet alerted (hyj-sync.js ALSO always shows
                 // the mandatory "✓ 我收到了 / 我了解了" confirmation modal inside the WebView!).
                 BroadcastNoticeManager.showNotificationIfNew(
@@ -1962,7 +2015,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void onBroadcastConfirmed(String noticeId) {
             mainHandler.post(() -> {
-                if (!isCurrentWebViewInternal()) return;
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 BroadcastNoticeManager.onNoticeConfirmedLocally(MainActivity.this, noticeId);
             });
         }
@@ -1975,7 +2028,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void triggerBroadcastPushWakeup(String payloadJson) {
             mainHandler.post(() -> {
-                if (!isCurrentWebViewInternal()) return;
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 String currentUrl = webView != null ? webView.getUrl() : null;
                 if (!isAdminUrl(currentUrl)) return;
                 BroadcastNoticeManager.publishPushWakeupAsync(payloadJson);
@@ -2658,21 +2711,39 @@ public class MainActivity extends Activity {
 
                 String[] acceptTypes = fileChooserParams != null ? fileChooserParams.getAcceptTypes() : null;
                 List<String> validMimeTypes = new ArrayList<>();
+                boolean hasUnmappedWildcard = false;
                 if (acceptTypes != null) {
-                    for (String type : acceptTypes) {
-                        if (type != null && !type.trim().isEmpty()) {
-                            validMimeTypes.add(type.trim());
+                    for (String rawType : acceptTypes) {
+                        if (rawType == null) continue;
+                        for (String token : rawType.split(",")) {
+                            String t = token.trim().toLowerCase(Locale.US);
+                            if (t.isEmpty()) continue;
+                            if ("*/*".equals(t)) {
+                                hasUnmappedWildcard = true;
+                            } else if (t.startsWith(".")) {
+                                String ext = t.substring(1);
+                                String mapped = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                                if (mapped != null && mapped.contains("/")) {
+                                    if (!validMimeTypes.contains(mapped)) validMimeTypes.add(mapped);
+                                } else {
+                                    hasUnmappedWildcard = true;
+                                }
+                            } else if (t.contains("/")) {
+                                if (!validMimeTypes.contains(t)) validMimeTypes.add(t);
+                            } else {
+                                hasUnmappedWildcard = true;
+                            }
                         }
                     }
                 }
-                if (validMimeTypes.size() == 1) {
+                if (hasUnmappedWildcard || validMimeTypes.isEmpty()) {
+                    intent.setType("*/*");
+                } else if (validMimeTypes.size() == 1) {
                     intent.setType(validMimeTypes.get(0));
                 } else {
                     intent.setType("*/*");
-                    if (validMimeTypes.size() > 1) {
-                        intent.putExtra(Intent.EXTRA_MIME_TYPES,
-                                validMimeTypes.toArray(new String[0]));
-                    }
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES,
+                            validMimeTypes.toArray(new String[0]));
                 }
 
                 if (fileChooserParams != null

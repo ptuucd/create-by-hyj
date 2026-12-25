@@ -289,6 +289,14 @@ public class NativeNavBarView extends FrameLayout {
                         targetTab = nearest;
                     }
                 } else {
+                    if (y < -touchSlop || y > getHeight() + touchSlop || x < -touchSlop || x > w + touchSlop) {
+                        isDragging = false;
+                        dragStretch = 0f;
+                        highlightedTab = activeTab;
+                        applyStyle();
+                        animateLensTo(activeTab, 180L);
+                        return true;
+                    }
                     targetTab = xToTabIndex(x);
                 }
                 isDragging = false;

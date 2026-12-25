@@ -75,6 +75,9 @@ public class ReminderActivity extends Activity {
     private LinearLayout cardsContainer;
 
     private boolean permissionRequestedInSession = false;
+    private boolean lastExactAlarmAllowed = true;
+    private Dialog activeDialog;
+    private Dialog activePickerDialog;
     private boolean receiverRegistered = false;
     private final BroadcastReceiver changeReceiver = new BroadcastReceiver() {
         @Override
@@ -98,6 +101,7 @@ public class ReminderActivity extends Activity {
 
         try {
             darkMode = loadDarkModePref();
+            lastExactAlarmAllowed = ReminderManager.canScheduleExactAlarms(this);
             ReminderManager.ensureNotificationChannel(this);
             buildUi();
             configureSystemBars();
@@ -114,6 +118,13 @@ public class ReminderActivity extends Activity {
     protected void onResume() {
         super.onResume();
         registerChangeReceiver();
+        boolean exactNow = ReminderManager.canScheduleExactAlarms(this);
+        if (!lastExactAlarmAllowed && exactNow) {
+            // User just granted exact alarm permission in system settings -> upgrade alarms immediately
+            ReminderManager.rescheduleAll(getApplicationContext());
+            CountdownAlertManager.rescheduleAll(getApplicationContext());
+        }
+        lastExactAlarmAllowed = exactNow;
         refreshUi();
     }
 
@@ -121,6 +132,24 @@ public class ReminderActivity extends Activity {
     protected void onPause() {
         unregisterChangeReceiver();
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        dismissDialogSafely(activePickerDialog);
+        activePickerDialog = null;
+        dismissDialogSafely(activeDialog);
+        activeDialog = null;
+        super.onDestroy();
+    }
+
+    private void dismissDialogSafely(Dialog d) {
+        if (d != null) {
+            try {
+                if (d.isShowing()) d.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void registerChangeReceiver() {
@@ -716,6 +745,11 @@ public class ReminderActivity extends Activity {
                 w.setLayout(Math.round(getResources().getDisplayMetrics().widthPixels * 0.86f),
                         ViewGroup.LayoutParams.WRAP_CONTENT);
             }
+            dismissDialogSafely(activeDialog);
+            activeDialog = dialog;
+            dialog.setOnDismissListener(d -> {
+                if (activeDialog == dialog) activeDialog = null;
+            });
             dialog.show();
         } catch (Throwable ignored) {
         }
@@ -893,19 +927,27 @@ public class ReminderActivity extends Activity {
                 darkMode ? "#172542" : "#FFFFFF",
                 darkMode ? "#93C5FD" : "#1D4ED8",
                 darkMode ? "#263D6B" : "#BFDBFE");
-        pickDateBtn.setOnClickListener(v -> new DatePickerDialog(
-                this,
-                pickerTheme,
-                (view, y, mZero, d) -> {
-                    yearState[0] = y;
-                    monthState[0] = mZero + 1;
-                    dayState[0] = d;
-                    dateDisplay.setText("📅 " + String.format(Locale.US, "%04d/%02d/%02d", y, mZero + 1, d));
-                },
-                yearState[0],
-                Math.max(0, monthState[0] - 1),
-                dayState[0]
-        ).show());
+        pickDateBtn.setOnClickListener(v -> {
+            dismissDialogSafely(activePickerDialog);
+            DatePickerDialog dpd = new DatePickerDialog(
+                    this,
+                    pickerTheme,
+                    (view, y, mZero, d) -> {
+                        yearState[0] = y;
+                        monthState[0] = mZero + 1;
+                        dayState[0] = d;
+                        dateDisplay.setText("📅 " + String.format(Locale.US, "%04d/%02d/%02d", y, mZero + 1, d));
+                    },
+                    yearState[0],
+                    Math.max(0, monthState[0] - 1),
+                    dayState[0]
+            );
+            activePickerDialog = dpd;
+            dpd.setOnDismissListener(d -> {
+                if (activePickerDialog == dpd) activePickerDialog = null;
+            });
+            dpd.show();
+        });
         dateRow.addView(pickDateBtn);
         onceDateSection.addView(dateRow);
 
@@ -1020,18 +1062,26 @@ public class ReminderActivity extends Activity {
                 darkMode ? "#172542" : "#FFFFFF",
                 darkMode ? "#93C5FD" : "#1D4ED8",
                 darkMode ? "#263D6B" : "#BFDBFE");
-        pickTimeBtn.setOnClickListener(v -> new TimePickerDialog(
-                this,
-                pickerTheme,
-                (view, h, m) -> {
-                    hourState[0] = h;
-                    minuteState[0] = m;
-                    timeDisplay.setText("⏰ " + String.format(Locale.US, "%02d:%02d", h, m));
-                },
-                hourState[0],
-                minuteState[0],
-                true
-        ).show());
+        pickTimeBtn.setOnClickListener(v -> {
+            dismissDialogSafely(activePickerDialog);
+            TimePickerDialog tpd = new TimePickerDialog(
+                    this,
+                    pickerTheme,
+                    (view, h, m) -> {
+                        hourState[0] = h;
+                        minuteState[0] = m;
+                        timeDisplay.setText("⏰ " + String.format(Locale.US, "%02d:%02d", h, m));
+                    },
+                    hourState[0],
+                    minuteState[0],
+                    true
+            );
+            activePickerDialog = tpd;
+            tpd.setOnDismissListener(d -> {
+                if (activePickerDialog == tpd) activePickerDialog = null;
+            });
+            tpd.show();
+        });
         timeRow.addView(pickTimeBtn);
         scheduleCard.addView(timeRow);
 
@@ -1387,6 +1437,11 @@ public class ReminderActivity extends Activity {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxHeight);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
+        dismissDialogSafely(activeDialog);
+        activeDialog = sheet;
+        sheet.setOnDismissListener(d -> {
+            if (activeDialog == sheet) activeDialog = null;
+        });
         sheet.show();
     }
 

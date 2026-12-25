@@ -116,8 +116,12 @@ public final class CountdownAlertManager {
 
     public static void scheduleForItem(Context context, StudyHubStore.CountdownItem item) {
         if (context == null || item == null || item.id <= 0) return;
-        cancelForItem(context, item.id);
-        if (!item.alertEnabled) return;
+        if (!item.alertEnabled) {
+            cancelForItem(context, item.id);
+            return;
+        }
+        // Only replace the pending alarm; never dismiss an already-posted countdown notification!
+        cancelAlarmOnly(context, item.id);
 
         NextMilestone next = computeNextMilestone(item, System.currentTimeMillis());
         if (next == null) return;
@@ -145,7 +149,7 @@ public final class CountdownAlertManager {
         }
     }
 
-    public static void cancelForItem(Context context, int countdownId) {
+    private static void cancelAlarmOnly(Context context, int countdownId) {
         if (context == null || countdownId <= 0) return;
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am != null) {
@@ -154,6 +158,11 @@ public final class CountdownAlertManager {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    public static void cancelForItem(Context context, int countdownId) {
+        if (context == null || countdownId <= 0) return;
+        cancelAlarmOnly(context, countdownId);
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             try {
@@ -187,9 +196,13 @@ public final class CountdownAlertManager {
             }
             if (target == null || !target.alertEnabled) return;
 
-            int actualDays = Math.max(0, target.daysRemainingFrom(Calendar.getInstance()));
-            int displayDays = (daysBefore >= 0 && Math.abs(actualDays - daysBefore) <= 1)
-                    ? actualDays : Math.max(0, daysBefore);
+            int rawActualDays = target.daysRemainingFrom(Calendar.getInstance());
+            if (rawActualDays < 0) {
+                // Exam date has already passed (e.g. delayed alarm after phone was powered off)
+                cancelAlarmOnly(context, target.id);
+                return;
+            }
+            int displayDays = rawActualDays;
 
             showCountdownNotification(context, target, displayDays);
             // Automatically chain to the next milestone (e.g. 7d -> 3d -> 1d -> 0d morning)
@@ -205,19 +218,31 @@ public final class CountdownAlertManager {
     public static String consumeDailyUrgentHint(Context context) {
         if (context == null) return null;
         try {
-            StudyHubStore.CountdownItem nearest = StudyHubStore.getNearestUpcomingCountdown(context);
-            if (nearest == null || !nearest.alertEnabled) return null;
-            int days = nearest.daysRemainingFrom(Calendar.getInstance());
-            if (days < 0 || days > 3) return null;
+            List<StudyHubStore.CountdownItem> upcoming = StudyHubStore.getUpcomingCountdowns(context);
+            if (upcoming == null || upcoming.isEmpty()) return null;
+
+            Calendar todayCal = Calendar.getInstance();
+            StudyHubStore.CountdownItem candidate = null;
+            int candidateDays = -1;
+            for (StudyHubStore.CountdownItem item : upcoming) {
+                if (item == null || !item.alertEnabled) continue;
+                int d = item.daysRemainingFrom(todayCal);
+                if (d >= 0 && d <= 3) {
+                    candidate = item;
+                    candidateDays = d;
+                    break;
+                }
+            }
+            if (candidate == null) return null;
 
             String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
-            String key = today + ":" + nearest.id + ":" + days;
+            String key = today + ":" + candidate.id + ":" + candidateDays;
             SharedPreferences prefs = context.getSharedPreferences(PREFS_INAPP, Context.MODE_PRIVATE);
             if (key.equals(prefs.getString(KEY_LAST_INAPP_KEY, ""))) {
                 return null;
             }
             prefs.edit().putString(KEY_LAST_INAPP_KEY, key).apply();
-            return formatAlertTitle(nearest.title, days);
+            return formatAlertTitle(candidate.title, candidateDays);
         } catch (Throwable ignored) {
             return null;
         }

@@ -846,7 +846,8 @@ public final class EEPetManager {
         }
 
         String savedDate = prefs.getString(KEY_PAT_REWARD_DATE, "");
-        int dailyUsed = today.equals(savedDate) ? prefs.getInt(KEY_PAT_REWARD_COUNT, 0) : 0;
+        boolean isNewDay = !today.equals(savedDate);
+        int dailyUsed = isNewDay ? 0 : prefs.getInt(KEY_PAT_REWARD_COUNT, 0);
         long lastRewardMs = prefs.getLong(KEY_LAST_PAT_REWARD_MS, 0L);
 
         TapRewardDecision decision = evaluateTapReward(now, lastRewardMs, dailyUsed, burst);
@@ -856,6 +857,9 @@ public final class EEPetManager {
                 .putLong(KEY_RECENT_TAP_WINDOW_MS, winStart)
                 .putInt(KEY_RECENT_TAP_BURST, burst)
                 .putString(KEY_PAT_REWARD_DATE, today);
+        if (isNewDay) {
+            ed.putInt(KEY_PAT_REWARD_COUNT, 0);
+        }
 
         if (decision.granted) {
             int curExp = prefs.getInt(KEY_BONUS_EXP, 0);

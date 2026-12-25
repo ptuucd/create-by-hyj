@@ -100,6 +100,7 @@ public class ScratchpadOverlayView extends FrameLayout {
         topPill.setGravity(Gravity.CENTER_VERTICAL);
         topPill.setPadding(dp(14), dp(8), dp(10), dp(8));
         topPill.setElevation(dp(8));
+        topPill.setClickable(true);
 
         modeTitleTv = new TextView(context);
         modeTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -130,6 +131,7 @@ public class ScratchpadOverlayView extends FrameLayout {
         toolbar.setOrientation(LinearLayout.VERTICAL);
         toolbar.setPadding(dp(12), dp(10), dp(12), dp(10));
         toolbar.setElevation(dp(12));
+        toolbar.setClickable(true);
 
         // Row 1: 4 ink swatches + pen thickness + canvas background mode
         LinearLayout row1 = new LinearLayout(context);
@@ -400,19 +402,23 @@ public class ScratchpadOverlayView extends FrameLayout {
             }
         }
 
+        private int activePointerId = MotionEvent.INVALID_POINTER_ID;
+
         void clear() {
             strokes.clear();
             currentPath = null;
             currentStroke = null;
+            activePointerId = MotionEvent.INVALID_POINTER_ID;
             invalidate();
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            float x = event.getX();
-            float y = event.getY();
             switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_DOWN: {
+                    activePointerId = event.getPointerId(0);
+                    float x = event.getX(0);
+                    float y = event.getY(0);
                     currentPath = new Path();
                     currentPath.moveTo(x, y);
                     // Draw a tiny dot even on single tap (great for decimal points!)
@@ -423,27 +429,54 @@ public class ScratchpadOverlayView extends FrameLayout {
                     lastY = y;
                     invalidate();
                     return true;
+                }
 
-                case MotionEvent.ACTION_MOVE:
-                    if (currentPath != null) {
-                        float midX = (lastX + x) * 0.5f;
-                        float midY = (lastY + y) * 0.5f;
-                        currentPath.quadTo(lastX, lastY, midX, midY);
-                        lastX = x;
-                        lastY = y;
+                case MotionEvent.ACTION_MOVE: {
+                    if (currentPath != null && activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                        int idx = event.findPointerIndex(activePointerId);
+                        if (idx >= 0) {
+                            float x = event.getX(idx);
+                            float y = event.getY(idx);
+                            float midX = (lastX + x) * 0.5f;
+                            float midY = (lastY + y) * 0.5f;
+                            currentPath.quadTo(lastX, lastY, midX, midY);
+                            lastX = x;
+                            lastY = y;
+                            invalidate();
+                        }
+                    }
+                    return true;
+                }
+
+                case MotionEvent.ACTION_POINTER_UP: {
+                    int pointerIdx = event.getActionIndex();
+                    if (event.getPointerId(pointerIdx) == activePointerId) {
+                        if (currentPath != null) {
+                            currentPath.lineTo(event.getX(pointerIdx), event.getY(pointerIdx));
+                        }
+                        currentPath = null;
+                        currentStroke = null;
+                        activePointerId = MotionEvent.INVALID_POINTER_ID;
                         invalidate();
                     }
                     return true;
+                }
 
                 case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
+                case MotionEvent.ACTION_CANCEL: {
                     if (currentPath != null) {
-                        currentPath.lineTo(x, y);
+                        int idx = activePointerId != MotionEvent.INVALID_POINTER_ID
+                                ? event.findPointerIndex(activePointerId) : -1;
+                        if (idx >= 0) {
+                            currentPath.lineTo(event.getX(idx), event.getY(idx));
+                        }
                     }
                     currentPath = null;
                     currentStroke = null;
+                    activePointerId = MotionEvent.INVALID_POINTER_ID;
                     invalidate();
                     return true;
+                }
             }
             return super.onTouchEvent(event);
         }

@@ -380,9 +380,15 @@ public final class StudyCardGenerator {
             saveBtn.setBackground(svBg);
             saveBtn.setOnClickListener(v -> {
                 boolean ok = saveToGallery(activity, cardBmp);
-                Toast.makeText(activity,
-                        ok ? "✅ 戰績圖卡已儲存至手機相簿（Pictures/HYJ刷題）！" : "儲存圖片失敗，請改用直接分享",
-                        Toast.LENGTH_LONG).show();
+                String msg;
+                if (!ok) {
+                    msg = "儲存圖片失敗，請改用直接分享";
+                } else if (Build.VERSION.SDK_INT >= 29) {
+                    msg = "✅ 戰績圖卡已儲存至手機相簿（Pictures/HYJ刷題）！";
+                } else {
+                    msg = "✅ 圖卡已儲存至 App 圖片資料夾（建議點「分享給同學」傳到相簿或 LINE）";
+                }
+                Toast.makeText(activity, msg, Toast.LENGTH_LONG).show();
             });
             LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             svLp.rightMargin = dp(activity, 10);
@@ -429,25 +435,41 @@ public final class StudyCardGenerator {
     }
 
     private static void shareCardBitmap(Activity activity, Bitmap bmp) {
+        if (activity == null || bmp == null || bmp.isRecycled()) {
+            if (activity != null) {
+                Toast.makeText(activity, "圖片已釋放，請重新產生戰績圖卡", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
         try {
             File outFile = ApkFileProvider.getShareCardFile(activity);
+            boolean compressed;
             try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                compressed = bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
                 fos.flush();
+            }
+            if (!compressed || !outFile.exists() || outFile.length() <= 0L) {
+                Toast.makeText(activity, "輸出分享圖片失敗", Toast.LENGTH_SHORT).show();
+                return;
             }
             Uri uri = ApkFileProvider.getShareCardUri(activity);
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("image/png");
             intent.putExtra(Intent.EXTRA_STREAM, uri);
             intent.putExtra(Intent.EXTRA_TEXT, "⚡ 我的 HYJ 刷題學習戰績圖卡！");
+            // Attach ClipData so Android 10-15 system Sharesheet can preview the URI without SecurityException
+            intent.setClipData(android.content.ClipData.newRawUri("HYJ 刷題戰績圖卡", uri));
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            activity.startActivity(Intent.createChooser(intent, "分享我的 HYJ 刷題戰績卡"));
+            Intent chooser = Intent.createChooser(intent, "分享我的 HYJ 刷題戰績卡");
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity(chooser);
         } catch (Throwable ignored) {
             Toast.makeText(activity, "開啟分享選單失敗", Toast.LENGTH_SHORT).show();
         }
     }
 
     private static boolean saveToGallery(Context ctx, Bitmap bmp) {
+        if (ctx == null || bmp == null || bmp.isRecycled()) return false;
         String fileName = "HYJ_StudyCard_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
                 .format(Calendar.getInstance().getTime()) + ".png";
         try {
@@ -461,11 +483,17 @@ public final class StudyCardGenerator {
                 dir.mkdirs();
             }
             File target = new File(dir, fileName);
+            boolean compressed;
             try (FileOutputStream fos = new FileOutputStream(target)) {
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                compressed = bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
                 fos.flush();
             }
-            return target.exists() && target.length() > 0L;
+            if (!compressed || !target.exists() || target.length() <= 0L) {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+                return false;
+            }
+            return true;
         } catch (Throwable ignored) {
             return false;
         }
@@ -488,8 +516,9 @@ public final class StudyCardGenerator {
             Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
             if (uri == null) return false;
             try (OutputStream out = resolver.openOutputStream(uri)) {
-                if (out == null) return false;
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
+                if (out == null || !bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    throw new java.io.IOException("Failed to write PNG to MediaStore");
+                }
                 out.flush();
             } catch (Throwable t) {
                 try {

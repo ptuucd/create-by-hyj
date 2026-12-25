@@ -378,16 +378,21 @@ public final class StudyHubStore {
             }
         } catch (Throwable ignored) {
         }
-        final Calendar today = Calendar.getInstance();
+        sortCountdowns(list, Calendar.getInstance());
+        return list;
+    }
+
+    static void sortCountdowns(List<CountdownItem> list, final Calendar today) {
+        if (list == null || list.size() <= 1) return;
         Collections.sort(list, (a, b) -> {
             int da = a.daysRemainingFrom(today);
             int db = b.daysRemainingFrom(today);
             boolean aPast = da < 0;
             boolean bPast = db < 0;
             if (aPast != bPast) return aPast ? 1 : -1;
-            return Integer.compare(da, db);
+            // Upcoming: nearest first (ascending); Past: most recent first (descending)
+            return aPast ? Integer.compare(db, da) : Integer.compare(da, db);
         });
-        return list;
     }
 
     public static synchronized List<CountdownItem> getUpcomingCountdowns(Context ctx) {

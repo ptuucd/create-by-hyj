@@ -34,12 +34,12 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"✨", "#DBEAFE", "桌面小工具全面翻新（毛玻璃質感＋實景寵物舞台）",
-                    "重新設計手機桌面小工具：新增毛玻璃大字段考倒數卡、近 7 天刷題熱力圓點、刷題／盲盒／提醒三顆快捷按鈕，右側實景展示你解鎖的舞台背景與專屬 EE 寵物造型！"},
-            {"🎁", "#FCE7F3", "雷電盲盒大擴充至 20 款限定造型＋支援 5 連／10 連抽",
-                    "全新加入 9 款帥氣限定造型（星辰法師帽、賽博九尾耳、雷霆武士斗笠、蒼藍雷龍尾、軌道行星環、熾天使六光翼、深海電磁遺跡、雷鳴神社鳥居、櫻吹雪幻粉），並新增 5 連抽與 10 連抽結算清單！"},
-            {"🏆", "#EDE9FE", "連勝 Combo 特效＋一鍵存錯題圖庫＋成就戰績圖卡",
-                    "連對 3 / 5 / 10 題觸發寵物雷電連擊特效，手寫算式板可一鍵合併題目存進錯題圖庫，還能匯出專屬刷題戰績圖卡！"}
+            {"🛠️", "#DBEAFE", "段考倒數通知與鬧鐘排程全面修復",
+                    "修復段考倒數通知彈出後可能自動消失、跨午夜重複提醒誤觸、以及精準鬧鐘授權後排程未即時升級的問題，考前提醒更可靠。"},
+            {"⚡", "#FCE7F3", "桌面小工具、EE 寵物顯示與戰績分享優化",
+                    "修正高解析度手機上桌面小工具與戰績卡舞台背景比例偏大、幻彩霓虹電寶表情對比度，以及 Android 10–15 分享戰績圖卡與相簿儲存異常。"},
+            {"✍️", "#DCFCE7", "手寫算式板、圖庫縮放、深色介面與下載穩定性修正",
+                    "改善手寫算式板多指觸控與工具列防誤觸、錯題圖庫雙指縮放與雙擊流暢度、深色離線頁配色、超過 90 天連續打卡紀錄保留與更新檔完整度驗證。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -77,7 +77,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 24L;
+        return 25L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

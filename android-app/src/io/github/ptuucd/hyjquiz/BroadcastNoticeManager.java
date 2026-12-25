@@ -448,9 +448,13 @@ public final class BroadcastNoticeManager {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
             long triggerAt = System.currentTimeMillis() + computeNextPollDelayMs(interactive);
-            if (ReminderManager.canScheduleExactAlarms(context)) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-            } else {
+            try {
+                if (ReminderManager.canScheduleExactAlarms(context)) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+                }
+            } catch (SecurityException se) {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
             }
         } catch (Throwable ignored) {
@@ -462,6 +466,10 @@ public final class BroadcastNoticeManager {
      * and posts native phone notifications immediately. Returns count of newly delivered notices.
      */
     public static int pollNowSync(Context context) {
+        return pollNowSync(context, 10000, 12000);
+    }
+
+    public static int pollNowSync(Context context, int connectTimeoutMs, int readTimeoutMs) {
         if (context == null) return 0;
 
         String apiUrl = getSyncApiUrl(context);
@@ -476,7 +484,7 @@ public final class BroadcastNoticeManager {
             req.put("hitPageId", "");
             req.put("includeProgress", false);
 
-            String respText = postJsonToGas(apiUrl, req.toString());
+            String respText = postJsonToGas(apiUrl, req.toString(), connectTimeoutMs, readTimeoutMs);
             if (respText == null || respText.isEmpty()) return 0;
 
             JSONObject resp = new JSONObject(respText);
@@ -519,6 +527,10 @@ public final class BroadcastNoticeManager {
      * Invoked ONLY after the user explicitly clicks "我收到了 / 我了解了" in the confirmation modal.
      */
     public static void dismissNoticeSync(Context context, String noticeId) {
+        dismissNoticeSync(context, noticeId, 10000, 12000);
+    }
+
+    public static void dismissNoticeSync(Context context, String noticeId, int connectTimeoutMs, int readTimeoutMs) {
         if (context == null || noticeId == null || noticeId.trim().isEmpty()) return;
         String cleanId = noticeId.trim();
         markDeliveredLocally(context, cleanId);
@@ -534,7 +546,7 @@ public final class BroadcastNoticeManager {
             req.put("action", "dismissNotice");
             req.put("token", token);
             req.put("noticeId", cleanId);
-            postJsonToGas(apiUrl, req.toString());
+            postJsonToGas(apiUrl, req.toString(), connectTimeoutMs, readTimeoutMs);
         } catch (Throwable ignored) {
         }
     }
@@ -574,7 +586,7 @@ public final class BroadcastNoticeManager {
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.6.2");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.6.3");
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(bytes);
@@ -595,7 +607,7 @@ public final class BroadcastNoticeManager {
     /**
      * Posts JSON to Google Apps Script Web App and safely follows GAS's 302/303 redirect to GET echo response.
      */
-    private static String postJsonToGas(String startUrl, String jsonBody) {
+    private static String postJsonToGas(String startUrl, String jsonBody, int connectTimeoutMs, int readTimeoutMs) {
         HttpURLConnection conn = null;
         try {
             String currentUrl = startUrl;
@@ -605,8 +617,8 @@ public final class BroadcastNoticeManager {
                 URL u = new URL(currentUrl);
                 conn = (HttpURLConnection) u.openConnection();
                 conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(12000);
+                conn.setConnectTimeout(Math.max(1500, connectTimeoutMs));
+                conn.setReadTimeout(Math.max(1500, readTimeoutMs));
                 conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Broadcast");
 
                 if (usePost) {

@@ -380,25 +380,33 @@ public class FloatingPetOverlayView extends FrameLayout {
         showSpeechBubble(res.quote, res.leveledUp ? 4200L : 3200L);
     }
 
+    private boolean bubbleShowing = false;
+    private final Runnable showBubbleAnimRunnable = this::runShowBubbleAnim;
+
+    private void runShowBubbleAnim() {
+        if (!bubbleShowing) return;
+        repositionSpeechBubble();
+        speechBubble.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(180L)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+    }
+
     public void showSpeechBubble(String text, long durationMs) {
         if (text == null || text.isEmpty()) return;
         handler.removeCallbacks(hideBubbleRunnable);
+        speechBubble.removeCallbacks(showBubbleAnimRunnable);
         speechBubble.animate().cancel();
+        bubbleShowing = true;
         speechBubble.setText(text);
         speechBubble.setVisibility(VISIBLE);
         speechBubble.setAlpha(0f);
         speechBubble.setScaleX(0.92f);
         speechBubble.setScaleY(0.92f);
-        speechBubble.post(() -> {
-            repositionSpeechBubble();
-            speechBubble.animate()
-                    .alpha(1f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(180L)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .start();
-        });
+        speechBubble.post(showBubbleAnimRunnable);
         handler.postDelayed(hideBubbleRunnable, durationMs);
     }
 
@@ -432,20 +440,29 @@ public class FloatingPetOverlayView extends FrameLayout {
     }
 
     public void hideSpeechBubble() {
+        bubbleShowing = false;
         handler.removeCallbacks(hideBubbleRunnable);
+        speechBubble.removeCallbacks(showBubbleAnimRunnable);
         if (speechBubble.getVisibility() != VISIBLE) return;
         speechBubble.animate().cancel();
         speechBubble.animate()
                 .alpha(0f)
                 .setDuration(160L)
-                .withEndAction(() -> speechBubble.setVisibility(GONE))
+                .withEndAction(() -> {
+                    if (!bubbleShowing) {
+                        speechBubble.setVisibility(GONE);
+                    }
+                })
                 .start();
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        bubbleShowing = false;
         handler.removeCallbacksAndMessages(null);
+        speechBubble.removeCallbacks(showBubbleAnimRunnable);
         petPod.animate().cancel();
+        comboBadge.animate().cancel();
         speechBubble.animate().cancel();
         super.onDetachedFromWindow();
     }

@@ -155,6 +155,7 @@ public class EEPetView extends View {
     private boolean darkMode = false;
     private boolean compactMode = false;
     private boolean widgetShowcaseMode = false;
+    private float dpfScaleOverride = 0f;
     private OnPetTapListener tapListener;
 
     public EEPetView(Context context) {
@@ -214,6 +215,8 @@ public class EEPetView extends View {
         Bitmap bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
         EEPetView view = new EEPetView(ctx);
+        view.dpfScaleOverride = Math.min(safeW, safeH) / (compact ? 140f : 210f);
+        view.stageBorderPaint.setStrokeWidth(view.dpf(1f));
         view.setCompactMode(compact);
         view.phase = 0.85f;
         view.updateState(state, dark);
@@ -238,6 +241,8 @@ public class EEPetView extends View {
         Bitmap bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
         EEPetView view = new EEPetView(ctx);
+        view.dpfScaleOverride = Math.min(safeW, safeH) / 210f;
+        view.stageBorderPaint.setStrokeWidth(view.dpf(1f));
         view.compactMode = false;
         view.widgetShowcaseMode = true;
         view.phase = 0.85f;
@@ -507,8 +512,7 @@ public class EEPetView extends View {
         ));
 
         // Pet Body Shell
-        boolean forceDarkShell = darkMode || bodyStyle == 1 || colorTheme == 4 || colorTheme == 7
-                || (!compactMode && backdropLevel >= 2);
+        boolean forceDarkShell = usesDarkShell();
         bodyPaint.setShader(new LinearGradient(
                 cx - r * 0.45f, cy - r * 0.45f,
                 cx + r * 0.45f, cy + r * 0.55f,
@@ -545,6 +549,11 @@ public class EEPetView extends View {
         boltPaint.setColor(isBrightChargeFill() ? Color.parseColor("#0F172A") : Color.WHITE);
         crownPaint.setColor(th[2]);
         armorPaint.setColor(th[4]);
+    }
+
+    private boolean usesDarkShell() {
+        return darkMode || bodyStyle == 1 || colorTheme == 4 || colorTheme == 7
+                || (!compactMode && backdropLevel >= 2);
     }
 
     private boolean isBrightChargeFill() {
@@ -689,6 +698,7 @@ public class EEPetView extends View {
 
         // Crystal facet lines for bodyStyle == 2
         if (bodyStyle == 2) {
+            sparkPaint.setStrokeWidth(Math.max(dpf(1.2f), unit * 0.011f));
             sparkPaint.setColor(Color.argb(85, 255, 255, 255));
             canvas.drawLine(cx, top, cx - bw * 0.24f, cy, sparkPaint);
             canvas.drawLine(cx, top, cx + bw * 0.24f, cy, sparkPaint);
@@ -746,6 +756,7 @@ public class EEPetView extends View {
                     : (activeReaction == REACTION_WRONG ? 0xFF38BDF8 : th[2]));
             int burstColor2 = activeReaction == REACTION_COMBO ? 0xFF38BDF8
                     : (activeReaction == REACTION_CORRECT ? 0xFFFACC15 : th[0]);
+            sparkPaint.setStrokeWidth(Math.max(dpf(1.2f), unit * 0.011f));
             for (int i = 0; i < SPARK_ANGLES.length; i++) {
                 float a = SPARK_ANGLES[i];
                 float dist = unit * (0.24f + (activeReaction == REACTION_COMBO ? 0.24f : 0.19f) * burst);
@@ -758,6 +769,7 @@ public class EEPetView extends View {
                 sparkPaint.setAlpha((int) (255 * tapBounce));
                 canvas.drawLine(x0, y0, x1, y1, sparkPaint);
             }
+            sparkPaint.setAlpha(255);
         }
 
         // 6. Close panoramic stage clip & draw clean rounded border frame
@@ -2638,7 +2650,7 @@ public class EEPetView extends View {
     }
 
     private void drawCatEars(Canvas c, float left, float top, float right, float bw, float bh, int primary, int accent) {
-        armorPaint.setColor(darkMode || colorTheme == 4 || (!compactMode && backdropLevel >= 2)
+        armorPaint.setColor(usesDarkShell()
                 ? Color.parseColor("#1E293B") : Color.parseColor("#E2E8F0"));
         detailPath.reset();
         detailPath.moveTo(left + bw * 0.06f, top + bh * 0.12f);
@@ -2676,8 +2688,7 @@ public class EEPetView extends View {
     private void drawFace(Canvas canvas, float cx, float top, float bw, float bh, int primary, int accent) {
         // Ensure crisp razor-sharp contrast on bright fills (yellow/gold/ice-cyan) vs dark fills!
         boolean brightFillCoversEyes = batteryPercent >= 62 && isBrightChargeFill();
-        boolean lightEmptyShell = batteryPercent < 62 && !darkMode && bodyStyle != 1 && colorTheme != 4
-                && (compactMode || backdropLevel == 1);
+        boolean lightEmptyShell = batteryPercent < 62 && !usesDarkShell();
         int faceColor = (brightFillCoversEyes || lightEmptyShell)
                 ? Color.parseColor("#0F172A")
                 : Color.WHITE;
@@ -2716,6 +2727,7 @@ public class EEPetView extends View {
             canvas.drawRoundRect(visorRect, bh * 0.03f, bh * 0.03f, bodyBorderPaint);
             canvas.drawLine(cx - bw * 0.04f, eyeY - lensH * 0.15f, cx + bw * 0.04f, eyeY - lensH * 0.15f, bodyBorderPaint);
 
+            sparkPaint.setStrokeWidth(Math.max(dpf(1.2f), bw * 0.032f));
             sparkPaint.setColor(Color.argb(180, 255, 255, 255));
             canvas.drawLine(cx - lensW * 0.72f, eyeY - lensH * 0.30f, cx - lensW * 0.42f, eyeY + lensH * 0.28f, sparkPaint);
             canvas.drawLine(cx + lensW * 0.32f, eyeY - lensH * 0.30f, cx + lensW * 0.62f, eyeY + lensH * 0.28f, sparkPaint);
@@ -2808,6 +2820,9 @@ public class EEPetView extends View {
     }
 
     private float dpf(float value) {
+        if (dpfScaleOverride > 0f) {
+            return value * dpfScaleOverride;
+        }
         return TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
     }

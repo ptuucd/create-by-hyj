@@ -213,6 +213,7 @@ public class PullToRefreshLayout extends FrameLayout {
                     downY = ev.getY(idx);
                     indicatorPill.animate().cancel();
                     indicatorPill.setVisibility(View.VISIBLE);
+                    statusLabel.setText("下拉重新整理");
                     spinnerView.setSpinning(false);
                     return true;
                 }
@@ -239,7 +240,7 @@ public class PullToRefreshLayout extends FrameLayout {
             case MotionEvent.ACTION_MOVE: {
                 int idx = ev.findPointerIndex(activePointerId);
                 if (idx < 0) {
-                    finishDrag();
+                    finishDrag(false);
                     return false;
                 }
                 float rawDy = ev.getY(idx) - downY;
@@ -268,7 +269,7 @@ public class PullToRefreshLayout extends FrameLayout {
 
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                finishDrag();
+                finishDrag(action == MotionEvent.ACTION_UP);
                 return true;
         }
         return super.onTouchEvent(ev);
@@ -296,8 +297,8 @@ public class PullToRefreshLayout extends FrameLayout {
         }
     }
 
-    private void finishDrag() {
-        boolean shouldTrigger = currentDrag >= triggerDistance;
+    private void finishDrag(boolean allowTrigger) {
+        boolean shouldTrigger = allowTrigger && currentDrag >= triggerDistance;
         isDragging = false;
         activePointerId = MotionEvent.INVALID_POINTER_ID;
         currentDrag = 0f;

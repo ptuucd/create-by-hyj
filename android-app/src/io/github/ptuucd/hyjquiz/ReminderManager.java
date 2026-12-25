@@ -32,6 +32,8 @@ public final class ReminderManager {
     public static final String ACTION_DISMISS_TEST = "io.github.ptuucd.hyjquiz.ACTION_DISMISS_TEST";
     public static final String ACTION_REMINDERS_CHANGED = "io.github.ptuucd.hyjquiz.ACTION_REMINDERS_CHANGED";
     public static final String EXTRA_REMINDER_ID = "reminder_id";
+    public static final String EXTRA_IS_REPEAT = "reminder_is_repeat";
+    public static final String EXTRA_ORIGIN_DATE = "reminder_origin_date";
     private static final int TEST_NOTIFY_ID_OFFSET = 500000;
 
     public static final int MODE_ONCE = 0;
@@ -82,6 +84,8 @@ public final class ReminderManager {
         public boolean enabled;
         /** yyyy-MM-dd when user last marked this item completed */
         public String completedDate;
+        /** yyyy-MM-dd when XP reward was last granted for completing this item (anti-farming) */
+        public String lastRewardedDate;
         /** True once reminder has fired and user has not pressed Done yet */
         public boolean naggingActive;
         /** yyyy-MM-dd when this reminder last fired */
@@ -105,6 +109,7 @@ public final class ReminderManager {
             this.templateId = MESSAGE_TEMPLATES[1][0];
             this.enabled = true;
             this.completedDate = "";
+            this.lastRewardedDate = "";
             this.naggingActive = false;
             this.lastFireDate = "";
             this.snoozeCount = 0;
@@ -170,6 +175,7 @@ public final class ReminderManager {
                 obj.put("templateId", templateId != null ? templateId : "custom");
                 obj.put("enabled", enabled);
                 obj.put("completedDate", completedDate != null ? completedDate : "");
+                obj.put("lastRewardedDate", lastRewardedDate != null ? lastRewardedDate : "");
                 obj.put("naggingActive", naggingActive);
                 obj.put("lastFireDate", lastFireDate != null ? lastFireDate : "");
                 obj.put("snoozeCount", snoozeCount);
@@ -201,6 +207,7 @@ public final class ReminderManager {
             item.templateId = obj.optString("templateId", "custom");
             item.enabled = obj.optBoolean("enabled", true);
             item.completedDate = obj.optString("completedDate", "");
+            item.lastRewardedDate = obj.optString("lastRewardedDate", "");
             item.naggingActive = obj.optBoolean("naggingActive", false);
             item.lastFireDate = obj.optString("lastFireDate", "");
             item.snoozeCount = Math.max(0, obj.optInt("snoozeCount", 0));
@@ -255,7 +262,11 @@ public final class ReminderManager {
     }
 
     public static String getTodayDateString() {
-        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        return formatDateString(System.currentTimeMillis());
+    }
+
+    public static String formatDateString(long epochMillis) {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(epochMillis));
     }
 
     public static synchronized List<ReminderItem> loadReminders(Context context) {
@@ -384,13 +395,19 @@ public final class ReminderManager {
     public static synchronized ReminderItem markCompletedToday(Context context, int id) {
         List<ReminderItem> items = loadReminders(context);
         ReminderItem target = null;
+        boolean shouldReward = false;
+        String today = getTodayDateString();
         for (ReminderItem item : items) {
             if (item.id == id) {
-                item.completedDate = getTodayDateString();
+                item.completedDate = today;
                 item.naggingActive = false;
                 item.snoozeCount = 0;
                 if (item.scheduleMode == MODE_ONCE) {
                     item.enabled = false;
+                }
+                if (!today.equals(item.lastRewardedDate)) {
+                    item.lastRewardedDate = today;
+                    shouldReward = true;
                 }
                 target = item;
                 break;
@@ -399,9 +416,12 @@ public final class ReminderManager {
         cancelNotification(context, id);
         if (target != null) {
             saveReminders(context, items);
-            try {
-                EEPetManager.rewardStudyMilestone(context, 12, 8);
-            } catch (Throwable ignored) {
+            if (shouldReward) {
+                try {
+                    EEPetManager.rewardStudyMilestone(context, 12, 8);
+                    HYJHomeWidgetProvider.requestUpdate(context);
+                } catch (Throwable ignored) {
+                }
             }
             if (target.enabled) {
                 scheduleNextAlarm(context, target, true);
@@ -444,6 +464,10 @@ public final class ReminderManager {
      * Called when an alarm triggers (either initial scheduled time or repeat-nag interval).
      */
     public static synchronized void handleAlarmTrigger(Context context, int id) {
+        handleAlarmTrigger(context, id, false, "");
+    }
+
+    public static synchronized void handleAlarmTrigger(Context context, int id, boolean isRepeat, String originDate) {
         List<ReminderItem> items = loadReminders(context);
         ReminderItem target = null;
         for (ReminderItem item : items) {
@@ -468,6 +492,14 @@ public final class ReminderManager {
             }
             target.snoozeCount = Math.max(1, target.snoozeCount + 1);
         } else {
+            // Stale repeat-nag alarm from yesterday must not leak into a new day (e.g. non-scheduled weekday)
+            if (isRepeat && originDate != null && !originDate.isEmpty() && !today.equals(originDate)) {
+                target.naggingActive = false;
+                target.snoozeCount = 0;
+                saveReminders(context, items);
+                scheduleNextAlarm(context, target, false);
+                return;
+            }
             if (today.equals(target.completedDate)) {
                 target.naggingActive = false;
                 target.snoozeCount = 0;
@@ -579,55 +611,101 @@ public final class ReminderManager {
         }
     }
 
+    /**
+     * Pure-JVM testable DST-safe next alarm trigger computation for daily/weekly reminders.
+     * Adds day offset BEFORE applying wall-clock hour/minute so DST transitions stay at exact local time.
+     */
+    static long computeNextScheduledTriggerMillis(int scheduleMode, int weekdaysMask,
+                                                  int hour, int minute,
+                                                  boolean skipToday, boolean isCompletedToday,
+                                                  Calendar nowCal) {
+        int mask = scheduleMode == MODE_DAILY ? ALL_WEEKDAYS_MASK : (weekdaysMask & ALL_WEEKDAYS_MASK);
+        if (mask == 0 || nowCal == null) return -1L;
+
+        long now = nowCal.getTimeInMillis();
+        for (int offset = 0; offset <= 7; offset++) {
+            Calendar candidate = (Calendar) nowCal.clone();
+            candidate.add(Calendar.DAY_OF_YEAR, offset);
+            candidate.set(Calendar.HOUR_OF_DAY, hour);
+            candidate.set(Calendar.MINUTE, minute);
+            candidate.set(Calendar.SECOND, 0);
+            candidate.set(Calendar.MILLISECOND, 0);
+
+            if (offset == 0 && (skipToday || isCompletedToday || candidate.getTimeInMillis() <= now + 1500L)) {
+                continue;
+            }
+            int bit = candidate.get(Calendar.DAY_OF_WEEK) - 1; // Sunday=0 .. Saturday=6
+            if ((mask & (1 << bit)) != 0) {
+                return candidate.getTimeInMillis();
+            }
+        }
+        return -1L;
+    }
+
+    /**
+     * Pure-JVM testable guard: returns true if a repeating daily/weekly nag would spill across midnight.
+     */
+    static boolean repeatCrossesMidnight(int scheduleMode, String originDate, long nextTriggerMs) {
+        if (scheduleMode == MODE_ONCE) return false;
+        if (originDate == null || originDate.isEmpty()) return false;
+        return !originDate.equals(formatDateString(nextTriggerMs));
+    }
+
     private static void scheduleNextAlarm(Context context, ReminderItem item, boolean skipToday) {
         long now = System.currentTimeMillis();
 
         if (item.scheduleMode == MODE_ONCE) {
             long targetMs = item.getOnceTriggerMillis();
             if (targetMs > now + 1000L) {
-                scheduleAlarmAt(context, item.id, targetMs);
+                scheduleAlarmAt(context, item.id, targetMs, false, "");
             } else {
                 cancelAlarm(context, item.id);
             }
             return;
         }
 
-        int mask = item.scheduleMode == MODE_DAILY ? ALL_WEEKDAYS_MASK : (item.weekdaysMask & ALL_WEEKDAYS_MASK);
-        if (mask == 0) {
+        long nextMs = computeNextScheduledTriggerMillis(
+                item.scheduleMode,
+                item.weekdaysMask,
+                item.hour,
+                item.minute,
+                skipToday,
+                item.isCompleted(),
+                Calendar.getInstance()
+        );
+        if (nextMs > 0L) {
+            scheduleAlarmAt(context, item.id, nextMs, false, "");
+        } else {
             cancelAlarm(context, item.id);
-            return;
-        }
-
-        Calendar base = Calendar.getInstance();
-        base.set(Calendar.HOUR_OF_DAY, item.hour);
-        base.set(Calendar.MINUTE, item.minute);
-        base.set(Calendar.SECOND, 0);
-        base.set(Calendar.MILLISECOND, 0);
-
-        for (int offset = 0; offset <= 7; offset++) {
-            Calendar candidate = (Calendar) base.clone();
-            candidate.add(Calendar.DAY_OF_YEAR, offset);
-
-            if (offset == 0 && (skipToday || item.isCompleted() || candidate.getTimeInMillis() <= now + 1500L)) {
-                continue;
-            }
-            int bit = candidate.get(Calendar.DAY_OF_WEEK) - 1; // Sunday=0 .. Saturday=6
-            if ((mask & (1 << bit)) != 0) {
-                scheduleAlarmAt(context, item.id, candidate.getTimeInMillis());
-                return;
-            }
         }
     }
 
     private static void scheduleRepeatAlarm(Context context, ReminderItem item) {
         long delayMs = Math.max(1, item.repeatIntervalMinutes) * 60_000L;
-        scheduleAlarmAt(context, item.id, System.currentTimeMillis() + delayMs);
+        long nextTriggerMs = System.currentTimeMillis() + delayMs;
+        if (item.scheduleMode != MODE_ONCE) {
+            String originDate = (item.lastFireDate != null && !item.lastFireDate.isEmpty())
+                    ? item.lastFireDate : getTodayDateString();
+            if (repeatCrossesMidnight(item.scheduleMode, originDate, nextTriggerMs)) {
+                // Stop today's repeating nag at midnight and schedule the next valid day instead
+                scheduleNextAlarm(context, item, true);
+                return;
+            }
+            scheduleAlarmAt(context, item.id, nextTriggerMs, true, originDate);
+        } else {
+            scheduleAlarmAt(context, item.id, nextTriggerMs, true, "");
+        }
     }
 
     private static void scheduleAlarmAt(Context context, int id, long triggerAtMillis) {
+        scheduleAlarmAt(context, id, triggerAtMillis, false, "");
+    }
+
+    private static void scheduleAlarmAt(Context context, int id, long triggerAtMillis,
+                                        boolean isRepeat, String originDate) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        PendingIntent pi = buildTriggerPendingIntent(context, id);
+        PendingIntent pi = buildTriggerPendingIntent(context, id, isRepeat, originDate);
         try {
             boolean exactAllowed = true;
             if (Build.VERSION.SDK_INT >= 31) {
@@ -651,7 +729,7 @@ public final class ReminderManager {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         try {
-            am.cancel(buildTriggerPendingIntent(context, id));
+            am.cancel(buildTriggerPendingIntent(context, id, false, ""));
         } catch (Throwable ignored) {
         }
     }
@@ -671,10 +749,13 @@ public final class ReminderManager {
         cancelNotification(context, id);
     }
 
-    private static PendingIntent buildTriggerPendingIntent(Context context, int id) {
+    private static PendingIntent buildTriggerPendingIntent(Context context, int id,
+                                                           boolean isRepeat, String originDate) {
         Intent intent = new Intent(context, ReminderReceiver.class);
         intent.setAction(ACTION_REMINDER_TRIGGER);
         intent.putExtra(EXTRA_REMINDER_ID, id);
+        intent.putExtra(EXTRA_IS_REPEAT, isRepeat);
+        intent.putExtra(EXTRA_ORIGIN_DATE, originDate != null ? originDate : "");
         return PendingIntent.getBroadcast(
                 context,
                 id,
@@ -724,7 +805,7 @@ public final class ReminderManager {
         );
 
         Intent manageIntent = new Intent(context, ReminderActivity.class);
-        manageIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        manageIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent managePi = PendingIntent.getActivity(
                 context,
                 item.id + (isTest ? 700000 : 300000),

@@ -54,6 +54,7 @@ public class ZoomableImageView extends ImageView {
                 return true;
             }
         });
+        scaleDetector.setQuickScaleEnabled(false);
 
         gestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -180,6 +181,16 @@ public class ZoomableImageView extends ImageView {
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 dragging = false;
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+                if (event.getPointerCount() == 2) {
+                    int remainingIdx = event.getActionIndex() == 0 ? 1 : 0;
+                    lastTouchX = event.getX(remainingIdx);
+                    lastTouchY = event.getY(remainingIdx);
+                    dragging = true;
+                } else {
+                    dragging = false;
+                }
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (dragging && !scaleDetector.isInProgress() && event.getPointerCount() == 1 && currentZoom > 1.02f) {
