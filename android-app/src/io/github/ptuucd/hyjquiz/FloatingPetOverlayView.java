@@ -170,6 +170,14 @@ public class FloatingPetOverlayView extends FrameLayout {
         petView.setComboAuraTier(res.comboTier);
         updateComboBadge(res.comboCount, true);
 
+        if (res.leveledUp) {
+            SoundFxManager.playLevelUp(getContext());
+        } else if (correct) {
+            SoundFxManager.playQuizCorrect(getContext(), res.comboCount);
+        } else {
+            SoundFxManager.playQuizWrong(getContext());
+        }
+
         if (correct && res.comboTier >= 1) {
             petView.triggerReaction(EEPetView.REACTION_COMBO);
             try {
@@ -374,6 +382,11 @@ public class FloatingPetOverlayView extends FrameLayout {
         } catch (Throwable ignored) {
         }
         EEPetManager.TapResult res = EEPetManager.onPetTappedDetailed(getContext());
+        if (res.leveledUp) {
+            SoundFxManager.playLevelUp(getContext());
+        } else {
+            SoundFxManager.playPetPat(getContext());
+        }
         refreshFromStore(darkMode);
         petView.triggerReaction(res.leveledUp ? EEPetView.REACTION_CORRECT
                 : (res.spamBlocked ? EEPetView.REACTION_WRONG : EEPetView.REACTION_NORMAL));

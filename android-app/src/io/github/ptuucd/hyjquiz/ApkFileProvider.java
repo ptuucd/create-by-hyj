@@ -25,7 +25,12 @@ public final class ApkFileProvider extends ContentProvider {
 
     private static final String SHARE_DIR_NAME = "share_cards";
     private static final String SHARE_CARD_FILE_NAME = "HYJ-Study-Card.png";
+    private static final String SCRATCHPAD_FILE_NAME = "HYJ-Scratchpad-Note.png";
     private static final String PNG_MIME = "image/png";
+
+    private static final String BACKUP_DIR_NAME = "backups";
+    private static final String BACKUP_FILE_NAME = "HYJ-Quiz-Backup.hyjbackup.json";
+    private static final String JSON_MIME = "application/json";
 
     public static File getUpdateApkFile(Context context) {
         File dir = new File(context.getCacheDir(), UPDATE_DIR_NAME);
@@ -61,6 +66,40 @@ public final class ApkFileProvider extends ContentProvider {
                 .build();
     }
 
+    public static File getScratchpadShareFile(Context context) {
+        File dir = new File(context.getCacheDir(), SHARE_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return new File(dir, SCRATCHPAD_FILE_NAME);
+    }
+
+    public static Uri getScratchpadShareUri(Context context) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath(SCRATCHPAD_FILE_NAME)
+                .build();
+    }
+
+    public static File getBackupShareFile(Context context) {
+        File dir = new File(context.getCacheDir(), BACKUP_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return new File(dir, BACKUP_FILE_NAME);
+    }
+
+    public static Uri getBackupShareUri(Context context) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath(BACKUP_FILE_NAME)
+                .build();
+    }
+
     public static void cleanupCachedApk(Context context) {
         try {
             File dir = new File(context.getCacheDir(), UPDATE_DIR_NAME);
@@ -91,6 +130,12 @@ public final class ApkFileProvider extends ContentProvider {
         } else if (SHARE_CARD_FILE_NAME.equals(lastSegment)) {
             dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
             file = getShareCardFile(ctx);
+        } else if (SCRATCHPAD_FILE_NAME.equals(lastSegment)) {
+            dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
+            file = getScratchpadShareFile(ctx);
+        } else if (BACKUP_FILE_NAME.equals(lastSegment)) {
+            dir = new File(ctx.getCacheDir(), BACKUP_DIR_NAME);
+            file = getBackupShareFile(ctx);
         } else {
             throw new FileNotFoundException("Disallowed file path");
         }
@@ -118,8 +163,12 @@ public final class ApkFileProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        if (uri != null && SHARE_CARD_FILE_NAME.equals(uri.getLastPathSegment())) {
+        String seg = uri != null ? uri.getLastPathSegment() : null;
+        if (SHARE_CARD_FILE_NAME.equals(seg) || SCRATCHPAD_FILE_NAME.equals(seg)) {
             return PNG_MIME;
+        }
+        if (BACKUP_FILE_NAME.equals(seg)) {
+            return JSON_MIME;
         }
         return APK_MIME;
     }

@@ -426,6 +426,13 @@ public final class GamificationSheets {
                     return;
                 }
 
+                // Play celebratory gacha reveal sound scaled by best newly unlocked rarity!
+                int soundTier = 0;
+                if (res.newCount > 0 && res.highlightItem != null) {
+                    soundTier = (res.highlightItem.rarity >= GamificationManager.RARITY_SSR) ? 2 : 1;
+                }
+                SoundFxManager.playGachaOpen(activity, soundTier);
+
                 if (pullCount == 1) {
                     GamificationManager.GachaRoll single = res.rolls.get(0);
                     multiResultsBox.setVisibility(View.GONE);

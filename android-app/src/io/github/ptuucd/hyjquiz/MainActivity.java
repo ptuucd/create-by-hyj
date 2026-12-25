@@ -79,6 +79,8 @@ public class MainActivity extends Activity {
     private static final String INTERNAL_HOST = "ptuucd.github.io";
     private static final int FILE_CHOOSER_REQUEST_CODE = 1001;
     private static final int NOTIFICATION_PERM_REQUEST_CODE = 1002;
+    private static final int BACKUP_SAVE_REQUEST_CODE = 1003;
+    private static final int BACKUP_RESTORE_REQUEST_CODE = 1004;
     private static final long BACK_EXIT_INTERVAL_MS = 2000L;
     private static final long SPLASH_MIN_MS = 1650L;
     private static final long SPLASH_MAX_MS = 2800L;
@@ -431,6 +433,7 @@ public class MainActivity extends Activity {
         scratchpadOverlay.setVisibility(View.GONE);
         scratchpadOverlay.setOnCloseListener(this::hideScratchpad);
         scratchpadOverlay.setOnCaptureListener(() -> captureCurrentQuizToPhotoVault(true));
+        scratchpadOverlay.setOnShareListener(this::shareCurrentScratchpadComposite);
         contentFrame.addView(scratchpadOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -933,7 +936,27 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, checked ? "⚡ 已開啟寫題陪伴寵物" : "已關閉寫題陪伴寵物", Toast.LENGTH_SHORT).show();
                     });
 
-            // Toggle 3: Keep Screen On
+            // Toggle 3: Synthesized Combo & Gacha Sound Effects (auto-respects phone silent mode!)
+            addToolsSwitchRow(root, "🔊 刷題連擊＆盲盒音效", "答對、3/5/10 連勝與開箱播電光音效（靜音模式自動靜音）",
+                    SoundFxManager.isSoundEnabled(this), dark, checked -> {
+                        SoundFxManager.setSoundEnabled(this, checked);
+                        if (checked) {
+                            SoundFxManager.playQuizCorrect(this, 3);
+                        }
+                        Toast.makeText(this, checked ? "🔊 已開啟刷題連擊音效" : "🔇 已關閉 App 音效", Toast.LENGTH_SHORT).show();
+                    });
+
+            // Toggle 4: Tactile Haptics Feedback
+            addToolsSwitchRow(root, "📳 連勝與開箱觸覺震動", "答題連擊、拍拍寵物與盲盒開箱時提供細膩震動回饋",
+                    SoundFxManager.isHapticsEnabled(this), dark, checked -> {
+                        SoundFxManager.setHapticsEnabled(this, checked);
+                        if (checked) {
+                            SoundFxManager.playPetPat(this);
+                        }
+                        Toast.makeText(this, checked ? "📳 已開啟觸覺震動回饋" : "已關閉震動回饋", Toast.LENGTH_SHORT).show();
+                    });
+
+            // Toggle 5: Keep Screen On
             addToolsSwitchRow(root, "💡 刷題螢幕常亮", "看詳解與重點整理時保持螢幕不熄滅", keepScreenOnEnabled, dark, checked -> {
                 keepScreenOnEnabled = checked;
                 saveUserPreferences();
@@ -942,6 +965,12 @@ public class MainActivity extends Activity {
             });
 
             // Quick Actions
+            addQuickToolItem(root, "💾 本地進度備份與還原（換機不怕遺失）",
+                    "把 EE 寵物、20 款盲盒圖鑑、成就、倒數與筆記匯出成備份檔隨時還原",
+                    dark, v -> {
+                        sheet.dismiss();
+                        openBackupRestoreSheet();
+                    });
             addQuickToolItem(root, "📌 新增手機桌面小工具（段考倒數＋寵物）",
                     "把段考倒數、連續打卡與你的 EE 寵物釘在手機桌面隨時看",
                     dark, v -> {
@@ -992,6 +1021,75 @@ public class MainActivity extends Activity {
             }
             sheet.show();
         } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Composites the visible WebView quiz + clean Scratchpad canvas (without toolbars) and
+     * opens Android's Sharesheet directly so students can send handwritten work to classmates.
+     */
+    private void shareCurrentScratchpadComposite() {
+        if (isFinishing() || isDestroyed()) return;
+        if (webView == null || webView.getWidth() <= 0 || webView.getHeight() <= 0) {
+            Toast.makeText(this, "目前畫面尚未載入完成，請稍後再試", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Bitmap bmp = null;
+        try {
+            int vw = webView.getWidth();
+            int vh = webView.getHeight();
+            float maxSide = 1440f;
+            float scale = Math.min(1f, maxSide / Math.max(vw, vh));
+            int outW = Math.max(240, Math.round(vw * scale));
+            int outH = Math.max(240, Math.round(vh * scale));
+
+            bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            canvas.drawColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#FFFFFF"));
+
+            canvas.save();
+            canvas.scale(scale, scale);
+            canvas.translate(-webView.getScrollX(), -webView.getScrollY());
+            webView.draw(canvas);
+            canvas.restore();
+
+            if (scratchpadOverlay != null
+                    && (scratchpadOverlay.getVisibility() == View.VISIBLE || scratchpadOverlay.hasStrokes())
+                    && scratchpadOverlay.getWidth() > 0 && scratchpadOverlay.getHeight() > 0) {
+                float sx = outW / (float) scratchpadOverlay.getWidth();
+                float sy = outH / (float) scratchpadOverlay.getHeight();
+                canvas.save();
+                canvas.scale(sx, sy);
+                scratchpadOverlay.drawCanvasOnly(canvas);
+                canvas.restore();
+            }
+
+            File outFile = ApkFileProvider.getScratchpadShareFile(this);
+            boolean compressed;
+            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                compressed = bmp.compress(Bitmap.CompressFormat.PNG, 95, fos);
+                fos.flush();
+            }
+            if (!compressed || !outFile.exists() || outFile.length() <= 0L) {
+                Toast.makeText(this, "產生算式圖片失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Uri uri = ApkFileProvider.getScratchpadShareUri(this);
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("image/png");
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.putExtra(Intent.EXTRA_TEXT, "✍️ HYJ 刷題手寫算式分享，這題一起討論看看！");
+            intent.setClipData(ClipData.newRawUri("HYJ 刷題算式筆記", uri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(intent, "分享手寫算式給同學");
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(chooser);
+        } catch (Throwable ignored) {
+            Toast.makeText(this, "開啟分享選單失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+        } finally {
+            if (bmp != null && !bmp.isRecycled()) {
+                bmp.recycle();
+            }
         }
     }
 
@@ -1976,6 +2074,13 @@ public class MainActivity extends Activity {
                     floatingPetOverlay.onQuizAnswered(correct);
                 } else {
                     EEPetManager.QuizRewardResult res = EEPetManager.rewardQuizAnswer(MainActivity.this, correct);
+                    if (res.leveledUp) {
+                        SoundFxManager.playLevelUp(MainActivity.this);
+                    } else if (correct) {
+                        SoundFxManager.playQuizCorrect(MainActivity.this, res.comboCount);
+                    } else {
+                        SoundFxManager.playQuizWrong(MainActivity.this);
+                    }
                     if (res.leveledUp || (res.newlyUnlockedBadgeLabel != null && !res.newlyUnlockedBadgeLabel.isEmpty())) {
                         Toast.makeText(MainActivity.this, res.message, Toast.LENGTH_LONG).show();
                     }
@@ -3715,6 +3820,39 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openBackupRestoreSheet() {
+        BackupRestoreManager.showBackupRestoreSheet(this, darkModeEnabled,
+                new BackupRestoreManager.BackupHostCallbacks() {
+                    @Override
+                    public void onRequestSaveBackupFile(String suggestedFileName) {
+                        try {
+                            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            intent.setType("application/json");
+                            intent.putExtra(Intent.EXTRA_TITLE, suggestedFileName);
+                            startActivityForResult(intent, BACKUP_SAVE_REQUEST_CODE);
+                        } catch (Throwable ignored) {
+                            Toast.makeText(MainActivity.this,
+                                    "找不到系統檔案儲存介面，請改用「分享存雲端 / LINE」", Toast.LENGTH_LONG).show();
+                        }
+                    }
+
+                    @Override
+                    public void onRequestPickRestoreFile() {
+                        try {
+                            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            intent.setType("*/*");
+                            intent.putExtra(Intent.EXTRA_MIME_TYPES,
+                                    new String[]{"application/json", "text/plain", "application/octet-stream"});
+                            startActivityForResult(intent, BACKUP_RESTORE_REQUEST_CODE);
+                        } catch (Throwable ignored) {
+                            Toast.makeText(MainActivity.this, "找不到系統檔案選擇器", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -3734,6 +3872,55 @@ public class MainActivity extends Activity {
             }
             filePathCallback.onReceiveValue(results);
             filePathCallback = null;
+        } else if (requestCode == BACKUP_SAVE_REQUEST_CODE) {
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return;
+            final Uri targetUri = data.getData();
+            final Context appCtx = getApplicationContext();
+            Thread t = new Thread(() -> {
+                boolean ok = BackupRestoreManager.writeBackupToUri(appCtx, targetUri);
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (ok) {
+                        SoundFxManager.playQuizCorrect(MainActivity.this, 3);
+                        Toast.makeText(MainActivity.this,
+                                "✅ 學習進度備份檔已成功儲存！（建議可同步備份一份到 LINE Keep 或雲端）",
+                                Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(MainActivity.this, "儲存備份檔失敗，請再試一次", Toast.LENGTH_LONG).show();
+                    }
+                });
+            }, "hyj-backup-export");
+            t.setDaemon(true);
+            t.start();
+        } else if (requestCode == BACKUP_RESTORE_REQUEST_CODE) {
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return;
+            final Uri sourceUri = data.getData();
+            final Context appCtx = getApplicationContext();
+            Thread t = new Thread(() -> {
+                try {
+                    final BackupRestoreManager.ParsedBackup parsed =
+                            BackupRestoreManager.readBackupFromUri(appCtx, sourceUri);
+                    mainHandler.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        BackupRestoreManager.showRestoreConfirmSheet(
+                                MainActivity.this, darkModeEnabled, parsed, () -> {
+                                    loadUserPreferences();
+                                    applyAppearanceMode();
+                                    applyKeepScreenOn();
+                                    updateReminderBadge();
+                                    updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
+                                });
+                    });
+                } catch (final Throwable err) {
+                    final String msg = err.getMessage() != null ? err.getMessage() : "無法讀取或驗證備份檔案";
+                    mainHandler.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Toast.makeText(MainActivity.this, "⚠️ " + msg, Toast.LENGTH_LONG).show();
+                    });
+                }
+            }, "hyj-backup-import");
+            t.setDaemon(true);
+            t.start();
         }
     }
 

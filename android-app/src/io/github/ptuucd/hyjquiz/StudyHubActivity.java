@@ -753,10 +753,14 @@ public class StudyHubActivity extends Activity {
             lastPetQuote = res.quote;
             if (res.spamBlocked) {
                 petViewRef.triggerReaction(EEPetView.REACTION_WRONG);
+                SoundFxManager.playPetPat(this);
             } else if (res.leveledUp) {
                 petViewRef.triggerReaction(EEPetView.REACTION_CORRECT);
+                SoundFxManager.playLevelUp(this);
                 Toast.makeText(this, "🎉 進化解鎖！Lv." + res.newLevel + " "
                         + EEPetManager.STAGE_TITLES[res.newLevel - 1] + " ⚡", Toast.LENGTH_LONG).show();
+            } else {
+                SoundFxManager.playPetPat(this);
             }
             refreshPetLiveViews(true);
         });
