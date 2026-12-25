@@ -7,9 +7,11 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,22 +21,29 @@ import android.widget.RemoteViews;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Flagship Cyber-Glass Android Home Screen Widget (v1.7.1):
+ * Flagship Cyber-Glass Android Home Screen Widget (v1.7.2):
  * - Dedicated HandlerThread off-main-thread coalesced rendering (zero UI thread jank, Looper-safe)
- * - 12-frame 8fps seamless RGB_565 ViewFlipper animation (~243 KB total, well below Android's 508 KB
- *   oneway async Binder limit) with automatic fallback to crisp static mode on strict OEM launchers
+ * - Retina HD 12-frame 8fps seamless ARGB_8888 PNG animation delivered via read-only
+ *   {@link WidgetFrameProvider} + {@code RemoteViews.setImageViewUri()} (&lt; 1 KB Binder IPC,
+ *   zero RGB_565 color banding, exact aspect-ratio framing, 1-Bitmap streaming peak memory,
+ *   visual-signature cache to skip redundant re-renders)
  * - Separate static layout (widget_hyj_study.xml) with ZERO hidden ViewFlipper wakeups in power-saving mode
- * - 5 unlockable skins (Default Cyber + 4 Lucky Wheel exclusive skins) + Fortune quote ticker
- * - Explicit Bitmap.recycle() after every updateAppWidget IPC
+ * - Automatic graceful fallback to compact in-memory Bitmaps if internal storage I/O ever fails
  */
 public class HYJHomeWidgetProvider extends AppWidgetProvider {
 
     public static final String EXTRA_OPEN_HUB_TAB = "extra_widget_open_hub_tab";
     public static final String EXTRA_OPEN_BLIND_BOX = "extra_widget_open_blind_box";
     public static final String EXTRA_OPEN_FORTUNE_WHEEL = "extra_widget_open_fortune_wheel";
+
+    private static final String PREFS_FRAME_CACHE = "hyj_widget_frame_cache";
+    private static final String RENDER_CACHE_VERSION = "hd2";
+    private static final long DELAYED_PRUNE_MS = 6_000L;
 
     private static final int[] HEATMAP_DOT_IDS = {
             R.id.widget_dot_0,
@@ -62,9 +71,11 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
     };
 
     private static final Object WORKER_LOCK = new Object();
+    private static final Map<Integer, Long> ACTIVE_GEN_BY_WIDGET = new HashMap<>();
     private static HandlerThread widgetRenderThread;
     private static Handler widgetRenderHandler;
     private static Runnable pendingCoalescedUpdate;
+    private static boolean pendingForceRedraw = false;
 
     private static Handler getRenderHandler() {
         synchronized (WORKER_LOCK) {
@@ -89,7 +100,7 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
         getRenderHandler().post(() -> {
             try {
                 for (int widgetId : idsCopy) {
-                    updateSingleWidget(appCtx, appWidgetManager, widgetId);
+                    updateSingleWidget(appCtx, appWidgetManager, widgetId, false);
                 }
             } catch (Throwable ignored) {
             } finally {
@@ -112,7 +123,63 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
         final PendingResult pr = goAsync();
         getRenderHandler().post(() -> {
             try {
-                updateSingleWidget(appCtx, appWidgetManager, appWidgetId);
+                updateSingleWidget(appCtx, appWidgetManager, appWidgetId, false);
+            } catch (Throwable ignored) {
+            } finally {
+                if (pr != null) {
+                    try {
+                        pr.finish();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onDeleted(Context context, int[] appWidgetIds) {
+        super.onDeleted(context, appWidgetIds);
+        if (context == null || appWidgetIds == null || appWidgetIds.length == 0) return;
+        final Context appCtx = context.getApplicationContext();
+        final int[] idsCopy = appWidgetIds.clone();
+        final PendingResult pr = goAsync();
+        getRenderHandler().post(() -> {
+            try {
+                SharedPreferences cachePrefs = appCtx.getSharedPreferences(PREFS_FRAME_CACHE, Context.MODE_PRIVATE);
+                SharedPreferences.Editor ed = cachePrefs.edit();
+                for (int widgetId : idsCopy) {
+                    synchronized (WORKER_LOCK) {
+                        ACTIVE_GEN_BY_WIDGET.remove(widgetId);
+                    }
+                    ed.remove("sig_" + widgetId).remove("gen_" + widgetId);
+                    WidgetFrameProvider.deleteAllFramesForWidget(appCtx, widgetId);
+                }
+                ed.apply();
+            } catch (Throwable ignored) {
+            } finally {
+                if (pr != null) {
+                    try {
+                        pr.finish();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onDisabled(Context context) {
+        super.onDisabled(context);
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
+        final PendingResult pr = goAsync();
+        getRenderHandler().post(() -> {
+            try {
+                synchronized (WORKER_LOCK) {
+                    ACTIVE_GEN_BY_WIDGET.clear();
+                }
+                appCtx.getSharedPreferences(PREFS_FRAME_CACHE, Context.MODE_PRIVATE).edit().clear().apply();
+                WidgetFrameProvider.deleteAllFrames(appCtx);
             } catch (Throwable ignored) {
             } finally {
                 if (pr != null) {
@@ -130,6 +197,17 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
      * coalescing rapid back-to-back mutations (140ms debounce) so the UI thread never stutters.
      */
     public static void requestUpdate(Context ctx) {
+        enqueueUpdateAll(ctx, false);
+    }
+
+    /**
+     * Forces a fresh Retina HD frame re-render even when the visual signature matches cache.
+     */
+    public static void requestForceUpdate(Context ctx) {
+        enqueueUpdateAll(ctx, true);
+    }
+
+    private static void enqueueUpdateAll(Context ctx, boolean forceRedraw) {
         if (ctx == null) return;
         try {
             final Context appCtx = ctx.getApplicationContext();
@@ -139,14 +217,23 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
                 if (pendingCoalescedUpdate != null) {
                     h.removeCallbacks(pendingCoalescedUpdate);
                 }
-                pendingCoalescedUpdate = () -> updateAllWidgetsBlocking(appCtx);
+                pendingForceRedraw = pendingForceRedraw || forceRedraw;
+                pendingCoalescedUpdate = () -> {
+                    final boolean doForce;
+                    synchronized (WORKER_LOCK) {
+                        doForce = pendingForceRedraw;
+                        pendingForceRedraw = false;
+                        pendingCoalescedUpdate = null;
+                    }
+                    updateAllWidgetsBlocking(appCtx, doForce);
+                };
                 h.postDelayed(pendingCoalescedUpdate, 140L);
             }
         } catch (Throwable ignored) {
         }
     }
 
-    private static void updateAllWidgetsBlocking(Context appCtx) {
+    private static void updateAllWidgetsBlocking(Context appCtx, boolean forceRedraw) {
         try {
             AppWidgetManager mgr = AppWidgetManager.getInstance(appCtx);
             if (mgr == null) return;
@@ -154,7 +241,7 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
             int[] ids = mgr.getAppWidgetIds(cn);
             if (ids == null || ids.length == 0) return;
             for (int id : ids) {
-                updateSingleWidget(appCtx, mgr, id);
+                updateSingleWidget(appCtx, mgr, id, forceRedraw);
             }
         } catch (Throwable ignored) {
         }
@@ -187,22 +274,24 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
         }
     }
 
-    private static void updateSingleWidget(Context ctx, AppWidgetManager mgr, int appWidgetId) {
+    private static void updateSingleWidget(Context ctx, AppWidgetManager mgr,
+                                           int appWidgetId, boolean forceRedraw) {
         boolean animEnabled = FunArcadeManager.isWidgetAnimEnabled(ctx);
         if (animEnabled) {
-            boolean ok = pushWidgetUpdate(ctx, mgr, appWidgetId, true);
+            boolean ok = pushWidgetUpdate(ctx, mgr, appWidgetId, true, forceRedraw);
             if (!ok) {
-                // Automatic graceful fallback to static high-res layout if an OEM launcher rejects multi-frame IPC
-                pushWidgetUpdate(ctx, mgr, appWidgetId, false);
+                // Automatic graceful fallback to static HD layout if an OEM launcher rejects multi-frame IPC
+                pushWidgetUpdate(ctx, mgr, appWidgetId, false, forceRedraw);
             }
         } else {
-            pushWidgetUpdate(ctx, mgr, appWidgetId, false);
+            pushWidgetUpdate(ctx, mgr, appWidgetId, false, forceRedraw);
         }
     }
 
     private static boolean pushWidgetUpdate(Context ctx, AppWidgetManager mgr,
-                                            int appWidgetId, boolean useAnimatedLayout) {
-        List<Bitmap> allocatedBitmaps = new ArrayList<>();
+                                            int appWidgetId, boolean useAnimatedLayout,
+                                            boolean forceRedraw) {
+        List<Bitmap> fallbackBitmaps = new ArrayList<>();
         try {
             RemoteViews views = new RemoteViews(ctx.getPackageName(),
                     useAnimatedLayout ? R.layout.widget_hyj_study_anim : R.layout.widget_hyj_study);
@@ -217,7 +306,7 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
             String fortuneQuote = showFortune ? FunArcadeManager.getTodayFortuneWidgetQuote(ctx) : "";
 
             // Measure orientation-aware widget height (portrait uses MAX_HEIGHT, landscape uses MIN_HEIGHT)
-            int availHeightDp = 128;
+            int availHeightDp = 160;
             try {
                 Bundle opts = mgr.getAppWidgetOptions(appWidgetId);
                 if (opts != null) {
@@ -398,31 +487,121 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
                 views.setImageViewResource(HEATMAP_DOT_IDS[i], dotRes);
             }
 
-            // 4. Right Scenic EE Pet Stage Showcase
-            //    Animated mode: 12 RGB_565 frames @ 96x108 (~243 KB total -> <50% of 508 KB oneway Binder cap, 8fps!)
-            //    Static mode: 1 crisp ARGB_8888 frame @ 216x240 (~207 KB, zero ViewFlipper wakeups!)
-            int boxHeightDp = Math.max(96, availHeightDp - 16);
-            float aspectRatio = Math.max(0.95f, Math.min(1.30f, boxHeightDp / 108f));
+            // 4. Right Scenic EE Pet Stage Showcase — Retina HD ARGB_8888 PNG via WidgetFrameProvider URI
+            //    Binder IPC stays < 1 KB (vs 508 KB limit), matching native display pixel density & exact aspect ratio!
+            int boxWidthDp = 106;
+            int boxHeightDp = Math.max(106, availHeightDp - 18);
+            float aspectRatio = Math.max(0.95f, Math.min(1.85f, boxHeightDp / (float) boxWidthDp));
+            float density = ctx.getResources().getDisplayMetrics().density;
 
+            final int frameCount = useAnimatedLayout ? PET_FRAME_IDS.length : 1;
+            final int renderW;
+            final int renderH;
             if (useAnimatedLayout) {
-                int frameW = 96;
-                int frameH = Math.max(96, Math.min(114, Math.round(frameW * aspectRatio)));
-                Bitmap[] frames = EEPetView.renderWidgetShowcaseFrames(
-                        ctx, pet, frameW, frameH, PET_FRAME_IDS.length,
-                        skinCornerBackgroundColor(skinId), roomDecorMask);
-                for (int i = 0; i < PET_FRAME_IDS.length && i < frames.length; i++) {
-                    if (frames[i] != null) {
-                        allocatedBitmaps.add(frames[i]);
-                        views.setImageViewBitmap(PET_FRAME_IDS[i], frames[i]);
+                float scale = Math.max(2.0f, Math.min(2.85f, density));
+                int w = Math.max(212, Math.min(300, Math.round(boxWidthDp * scale)));
+                int h = Math.max(212, Math.min(500, Math.round(w * aspectRatio)));
+                // Keep per-frame decoded ARGB_8888 <= ~540 KB (~6.3 MB max across all 12 frames in launcher RAM)
+                long pixels = (long) w * (long) h;
+                if (pixels > 135_000L) {
+                    float down = (float) Math.sqrt(135_000.0 / (double) pixels);
+                    w = Math.max(180, Math.round(w * down));
+                    h = Math.max(180, Math.round(h * down));
+                }
+                renderW = w;
+                renderH = h;
+            } else {
+                float scale = Math.max(2.2f, Math.min(3.2f, density));
+                renderW = Math.max(232, Math.min(340, Math.round(boxWidthDp * scale)));
+                renderH = Math.max(232, Math.min(600, Math.round(renderW * aspectRatio)));
+            }
+
+            int dispLv = pet.effectiveDisplayLevel();
+            int bgLv = pet.effectiveBackdropLevel();
+            int effHead = pet.appearance != null
+                    ? pet.appearance.resolveEffectiveHead(pet.level, dispLv)
+                    : EEPetManager.defaultHeadForLevel(dispLv);
+            int effBack = pet.appearance != null
+                    ? pet.appearance.resolveEffectiveBack(pet.level, dispLv)
+                    : EEPetManager.defaultBackForLevel(dispLv);
+            String visualSig = RENDER_CACHE_VERSION
+                    + (useAnimatedLayout ? (":A" + frameCount) : ":S1")
+                    + ":" + renderW + "x" + renderH
+                    + ":lv" + pet.level + ":d" + dispLv + ":bg" + bgLv
+                    + ":bat" + pet.batteryPercent
+                    + ":th" + (pet.appearance != null ? pet.appearance.colorTheme : 0)
+                    + ":bs" + (pet.appearance != null ? pet.appearance.bodyStyle : 0)
+                    + ":es" + (pet.appearance != null ? pet.appearance.eyeStyle : 0)
+                    + ":hd" + effHead + ":bk" + effBack
+                    + ":dc" + roomDecorMask;
+
+            SharedPreferences cachePrefs = ctx.getSharedPreferences(PREFS_FRAME_CACHE, Context.MODE_PRIVATE);
+            String sigKey = "sig_" + appWidgetId;
+            String genKey = "gen_" + appWidgetId;
+            String cachedSig = cachePrefs.getString(sigKey, "");
+            long cachedGen = cachePrefs.getLong(genKey, 0L);
+
+            Uri[] frameUris = null;
+            long activeGen = 0L;
+            long prevGenToPrune = 0L;
+
+            if (!forceRedraw && visualSig.equals(cachedSig) && cachedGen > 0L
+                    && WidgetFrameProvider.allFramesPresent(ctx, appWidgetId, cachedGen, frameCount)) {
+                frameUris = new Uri[frameCount];
+                for (int i = 0; i < frameCount; i++) {
+                    frameUris[i] = WidgetFrameProvider.buildFrameUri(appWidgetId, cachedGen, i);
+                }
+                activeGen = cachedGen;
+            } else {
+                final long newGen = Math.max(cachedGen + 1L, System.currentTimeMillis());
+                final Uri[] built = new Uri[frameCount];
+                int written = EEPetView.renderWidgetShowcaseFramesStreaming(
+                        ctx, pet, renderW, renderH, frameCount, roomDecorMask,
+                        (idx, bmp) -> {
+                            Uri uri = WidgetFrameProvider.writeFramePng(ctx, appWidgetId, newGen, idx, bmp);
+                            if (uri == null) return false;
+                            built[idx] = uri;
+                            return true;
+                        });
+                if (written == frameCount) {
+                    frameUris = built;
+                    activeGen = newGen;
+                    prevGenToPrune = cachedGen;
+                } else {
+                    WidgetFrameProvider.pruneWidgetFrames(ctx, appWidgetId, cachedGen, -1L);
+                }
+            }
+
+            if (frameUris != null) {
+                if (useAnimatedLayout) {
+                    for (int i = 0; i < PET_FRAME_IDS.length && i < frameUris.length; i++) {
+                        views.setImageViewUri(PET_FRAME_IDS[i], frameUris[i]);
                     }
+                } else {
+                    views.setImageViewUri(R.id.widget_pet_static, frameUris[0]);
                 }
             } else {
-                int staticW = 216;
-                int staticH = Math.max(200, Math.min(280, Math.round(staticW * aspectRatio)));
-                Bitmap showcaseBmp = EEPetView.renderWidgetShowcaseSnapshot(ctx, pet, staticW, staticH);
-                if (showcaseBmp != null) {
-                    allocatedBitmaps.add(showcaseBmp);
-                    views.setImageViewBitmap(R.id.widget_pet_static, showcaseBmp);
+                // Storage-full fallback: compact in-memory Bitmap under Binder limit
+                if (useAnimatedLayout) {
+                    int fbW = 96;
+                    int fbH = Math.max(96, Math.min(114, Math.round(fbW * Math.min(1.30f, aspectRatio))));
+                    Bitmap[] frames = EEPetView.renderWidgetShowcaseFrames(
+                            ctx, pet, fbW, fbH, PET_FRAME_IDS.length,
+                            skinCornerBackgroundColor(skinId), roomDecorMask);
+                    for (int i = 0; i < PET_FRAME_IDS.length && i < frames.length; i++) {
+                        if (frames[i] != null) {
+                            fallbackBitmaps.add(frames[i]);
+                            views.setImageViewBitmap(PET_FRAME_IDS[i], frames[i]);
+                        }
+                    }
+                } else {
+                    int fbW = 200;
+                    int fbH = Math.max(200, Math.min(280, Math.round(fbW * Math.min(1.40f, aspectRatio))));
+                    Bitmap showcaseBmp = EEPetView.renderWidgetShowcaseSnapshot(ctx, pet, fbW, fbH);
+                    if (showcaseBmp != null) {
+                        fallbackBitmaps.add(showcaseBmp);
+                        views.setImageViewBitmap(R.id.widget_pet_static, showcaseBmp);
+                    }
                 }
             }
 
@@ -469,11 +648,34 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(R.id.widget_fortune_line, fortunePi);
 
             mgr.updateAppWidget(appWidgetId, views);
+
+            if (frameUris != null && activeGen > 0L) {
+                cachePrefs.edit()
+                        .putString(sigKey, visualSig)
+                        .putLong(genKey, activeGen)
+                        .apply();
+                synchronized (WORKER_LOCK) {
+                    ACTIVE_GEN_BY_WIDGET.put(appWidgetId, activeGen);
+                }
+                if (prevGenToPrune > 0L && prevGenToPrune != activeGen) {
+                    // Keep activeGen + prevGenToPrune briefly while launcher finishes decoding, then drop prevGenToPrune
+                    WidgetFrameProvider.pruneWidgetFrames(ctx, appWidgetId, activeGen, prevGenToPrune);
+                    final Context appCtx = ctx.getApplicationContext();
+                    final long keepOnlyGen = activeGen;
+                    getRenderHandler().postDelayed(() -> {
+                        synchronized (WORKER_LOCK) {
+                            Long cur = ACTIVE_GEN_BY_WIDGET.get(appWidgetId);
+                            if (cur == null || cur != keepOnlyGen) return;
+                        }
+                        WidgetFrameProvider.pruneWidgetFrames(appCtx, appWidgetId, keepOnlyGen, -1L);
+                    }, DELAYED_PRUNE_MS);
+                }
+            }
             return true;
         } catch (Throwable ignored) {
             return false;
         } finally {
-            for (Bitmap bmp : allocatedBitmaps) {
+            for (Bitmap bmp : fallbackBitmaps) {
                 try {
                     if (bmp != null && !bmp.isRecycled()) {
                         bmp.recycle();

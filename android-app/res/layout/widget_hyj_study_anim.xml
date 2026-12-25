@@ -263,12 +263,13 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Right Full-Height Scenic EE Pet Showcase Card (12-frame 8fps RGB_565 seamless ViewFlipper!) -->
+    <!-- Right Full-Height Scenic EE Pet Showcase Card (12-frame 8fps Retina HD ARGB_8888 ViewFlipper!) -->
     <FrameLayout
         android:id="@+id/widget_pet_box"
         android:layout_width="108dp"
         android:layout_height="match_parent"
-        android:background="@drawable/widget_pet_frame">
+        android:background="@drawable/widget_pet_frame"
+        android:clipToOutline="true">
 
         <ViewFlipper
             android:id="@+id/widget_pet_flipper"

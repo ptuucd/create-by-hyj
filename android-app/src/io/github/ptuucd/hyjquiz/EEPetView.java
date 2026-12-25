@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -99,19 +100,19 @@ public class EEPetView extends View {
             {0.94f, 0.07f, 0.24f}
     };
 
-    private final Paint bgSkyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint bgAccentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint bgAccentPaint2 = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bgSkyPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+    private final Paint bgAccentPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+    private final Paint bgAccentPaint2 = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private final Paint bgDetailPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bgStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stageBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    private final Paint auraPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint auraPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint bodyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bodyPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private final Paint bodyBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint chargePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint chargePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+    private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private final Paint capPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint facePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint visorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -262,7 +263,7 @@ public class EEPetView extends View {
                                                    int widthPx, int heightPx,
                                                    float animPhase, boolean blinkEyes) {
         int safeW = Math.max(84, Math.min(512, widthPx));
-        int safeH = Math.max(84, Math.min(512, heightPx));
+        int safeH = Math.max(84, Math.min(640, heightPx));
         Bitmap bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
         EEPetView view = new EEPetView(ctx, true);
@@ -281,9 +282,62 @@ public class EEPetView extends View {
         return bmp;
     }
 
+    public interface WidgetFrameConsumer {
+        boolean onFrameRendered(int frameIndex, Bitmap frameBitmap);
+    }
+
     /**
-     * Batch-renders an entire seamless RGB_565 animation cycle reusing ONE offscreen EEPetView instance
-     * (1x measure/layout/shader build instead of Nx, half the Binder IPC byte size, zero wrap jump!).
+     * Streams a seamless Retina HD ARGB_8888 animation cycle (or 1-frame static HD render)
+     * reusing ONE offscreen EEPetView and ONE reusable Bitmap buffer (peak RAM = 1 frame!).
+     * Clears to transparent before each frame so rounded widget corners stay razor-sharp.
+     */
+    public static int renderWidgetShowcaseFramesStreaming(Context ctx, EEPetManager.PetState state,
+                                                          int widthPx, int heightPx,
+                                                          int frameCount, int roomDecorMask,
+                                                          WidgetFrameConsumer consumer) {
+        if (ctx == null || consumer == null) return 0;
+        int count = Math.max(1, Math.min(16, frameCount));
+        int safeW = Math.max(120, Math.min(400, widthPx));
+        int safeH = Math.max(120, Math.min(640, heightPx));
+
+        EEPetView view = new EEPetView(ctx, true);
+        view.dpfScaleOverride = Math.min(safeW, safeH) / 185f;
+        view.stageBorderPaint.setStrokeWidth(view.dpf(1f));
+        view.compactMode = false;
+        view.widgetShowcaseMode = true;
+        view.customRoomDecorOverride = true;
+        view.roomDecorMask = roomDecorMask;
+        view.updateState(state, true);
+        view.measure(
+                MeasureSpec.makeMeasureSpec(safeW, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(safeH, MeasureSpec.EXACTLY));
+        view.layout(0, 0, safeW, safeH);
+
+        Bitmap sharedBmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(sharedBmp);
+        int blinkFrameIdx = (count >= 8) ? (count * 3) / 4 : Math.max(0, count - 2);
+        int rendered = 0;
+        try {
+            for (int i = 0; i < count; i++) {
+                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
+                view.phase = (count == 1) ? 0.85f : (float) (i * (Math.PI * 2.0 / count));
+                view.forceBlinkEyes = (count > 1) && (i == blinkFrameIdx);
+                view.draw(canvas);
+                if (!consumer.onFrameRendered(i, sharedBmp)) {
+                    break;
+                }
+                rendered++;
+            }
+        } finally {
+            if (!sharedBmp.isRecycled()) {
+                sharedBmp.recycle();
+            }
+        }
+        return rendered;
+    }
+
+    /**
+     * Compact in-memory RGB_565 fallback animation renderer (used only if storage I/O fails).
      */
     public static Bitmap[] renderWidgetShowcaseFrames(Context ctx, EEPetManager.PetState state,
                                                       int widthPx, int heightPx,
@@ -496,9 +550,9 @@ public class EEPetView extends View {
         float r = unit * 0.45f;
         int[] th = currentTheme();
 
-        // Rounded clip path for panoramic stage card (matches 16dp widget frame radius seamlessly)
+        // Rounded clip path for panoramic stage card (exact 15dp/106dp inner radius match to widget_pet_frame)
         float cornerR = widgetShowcaseMode
-                ? (unit * 0.135f)
+                ? (w * 0.1415f)
                 : Math.min(dpf(18f), unit * 0.18f);
         stageRect.set(0f, 0f, w, h);
         stageClipPath.reset();

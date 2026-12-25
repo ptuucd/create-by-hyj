@@ -336,7 +336,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.7.1");
+        root.put("appVersion", appVersion != null ? appVersion : "1.7.2");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);

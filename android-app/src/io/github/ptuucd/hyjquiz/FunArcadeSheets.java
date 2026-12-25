@@ -1402,14 +1402,14 @@ public final class FunArcadeSheets {
             body.removeAllViews();
 
             body.addView(createToggleRow(activity, dark,
-                    "✨ 桌面流暢動態 EE 電寶（12 幀無縫循環）",
-                    "開啟後桌面小工具的電寶會滑順漂浮呼吸、自然眨眼與電光閃動（關閉則切換為完全零耗電高畫質靜態圖）",
+                    "✨ 桌面高畫質動態 EE 電寶（12 幀無縫循環）",
+                    "開啟後以 Retina 全彩高畫質流暢漂浮、自然眨眼與電光閃動（關閉則切換為完全零耗電高畫質靜態圖）",
                     FunArcadeManager.isWidgetAnimEnabled(activity),
                     checked -> {
                         FunArcadeManager.setWidgetAnimEnabled(activity, checked);
                         SoundFxManager.playPetPat(activity);
                         Toast.makeText(activity,
-                                checked ? "✨ 已開啟 12 幀流暢動態電寶並刷新小工具！" : "🔋 已切換為省電高畫質靜態電寶模式",
+                                checked ? "✨ 已開啟高畫質 12 幀動態電寶並刷新小工具！" : "🔋 已切換為省電高畫質靜態電寶模式",
                                 Toast.LENGTH_SHORT).show();
                         if (onUpdated != null) onUpdated.run();
                     }));
@@ -1528,9 +1528,9 @@ public final class FunArcadeSheets {
 
             Button refreshBtn = createOutlineButton(activity, dark, "🔄 立即刷新");
             refreshBtn.setOnClickListener(v -> {
-                HYJHomeWidgetProvider.requestUpdate(activity);
+                HYJHomeWidgetProvider.requestForceUpdate(activity);
                 SoundFxManager.playPetPat(activity);
-                Toast.makeText(activity, "✨ 已立即同步刷新手機桌面小工具！", Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, "✨ 已立即強制重繪並刷新高畫質桌面小工具！", Toast.LENGTH_SHORT).show();
             });
             footerRow.addView(refreshBtn, new LinearLayout.LayoutParams(0, dp(activity, 44), 1f));
             body.addView(footerRow, frLp);

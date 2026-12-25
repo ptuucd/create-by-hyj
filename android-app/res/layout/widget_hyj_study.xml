@@ -263,12 +263,13 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Right Full-Height Scenic EE Pet Stage Showcase Card (Static Power-Saving Mode: ZERO ViewFlipper!) -->
+    <!-- Right Full-Height Scenic EE Pet Stage Showcase Card (Static Power-Saving Retina HD Mode: ZERO ViewFlipper!) -->
     <FrameLayout
         android:id="@+id/widget_pet_box"
         android:layout_width="108dp"
         android:layout_height="match_parent"
-        android:background="@drawable/widget_pet_frame">
+        android:background="@drawable/widget_pet_frame"
+        android:clipToOutline="true">
 
         <ImageView
             android:id="@+id/widget_pet_static"
