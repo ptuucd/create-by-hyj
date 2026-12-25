@@ -34,16 +34,12 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"📌", "#DBEAFE", "全新手機桌面小工具（段考倒數＋打卡＋EE 寵物）",
-                    "可一鍵將段考倒數、連續刷題打卡與你的自訂 EE 寵物釘上手機桌面，不用開 App 每次解鎖就看得到進度！"},
-            {"📸", "#FEF3C7", "一鍵截圖收進錯題圖庫（含手寫算式筆記）",
-                    "在手寫算式板或工具選單按「📸 存錯題」，直接將題目與手寫計算過程合併存進 App 錯題圖庫並依科目分類！"},
-            {"🎁", "#FCE7F3", "寫題連勝 Combo 特效＋每日小任務＆雷電盲盒",
-                    "連對 3 / 5 / 10 題觸發寵物雷電連擊特效與充能加成！解每日任務開「⚡ 雷電盲盒」收集 11 款限定外觀（含 🎄 聖誕限定！更新即贈 2 張開箱券）。"},
-            {"🏆", "#EDE9FE", "14 枚刷題成就徽章牆＋一鍵生成戰績圖卡",
-                    "解鎖專屬稱號配戴在寵物頁與桌面小工具，並可一鍵匯出含 28 天學習熱力圖與寵物造型的戰績圖卡分享給同學！"},
-            {"🔔", "#DCFCE7", "通知權限提醒優化與常態性維護",
-                    "優化未開啟通知權限時的啟動提醒流程，確保重要公告、段考倒數與刷題提醒不漏接。"}
+            {"🎰", "#FCE7F3", "雷電盲盒機率與每日任務獎勵平衡調整",
+                    "調整每日任務改為完成全部 3 項任務領取 1 張盲盒券（單項任務給予經驗與寵物充能），盲盒加入真實機率機制（可能抽到重複造型轉化經驗，或未中獎獲得安慰能量），開箱更刺激！"},
+            {"📌", "#DBEAFE", "手機桌面小工具＋一鍵存錯題圖庫",
+                    "把段考倒數、連續打卡與 EE 寵物釘上桌面，手寫算式板與工具列支援一鍵合併題目與筆記存入錯題圖庫。"},
+            {"🏆", "#EDE9FE", "寫題連勝 Combo 特效＋成就徽章與戰績圖卡",
+                    "連對 3 / 5 / 10 題觸發寵物雷電連擊特效，解鎖 14 枚稱號徽章並可一鍵匯出個人刷題戰績圖卡。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -81,7 +77,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 22L;
+        return 23L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

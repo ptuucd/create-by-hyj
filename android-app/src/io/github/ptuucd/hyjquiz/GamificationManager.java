@@ -238,19 +238,47 @@ public final class GamificationManager {
         }
     }
 
+    public static final int OUTCOME_FAILED = 0;
+    public static final int OUTCOME_MISS = 1;       // 💨 沒中獎（銘謝惠顧）
+    public static final int OUTCOME_DUPLICATE = 2;  // ♻️ 抽到重複造型（轉化經驗）
+    public static final int OUTCOME_NEW_ITEM = 3;   // ✨ 恭喜抽中全新造型！
+
+    public static final int GACHA_MISS_PERCENT = 40; // 40% 沒中獎 / 60% 進入全造型池（含已擁有，可能抽到重複）
+
+    private static final String[] MISS_HEADLINES = {
+            "💨 哎呀！電容漏電了（未中獎）",
+            "⚡ 差一點點！高壓跳電（銘謝惠顧）",
+            "🪫 盲盒裡只有一顆空電池（未中獎）",
+            "🔌 接觸不良！下次一定中大獎（銘謝惠顧）"
+    };
+
+    public static final class GachaRoll {
+        public final int outcome; // OUTCOME_MISS / OUTCOME_DUPLICATE / OUTCOME_NEW_ITEM
+        public final LootItem item;
+        public final String missHeadline;
+
+        GachaRoll(int outcome, LootItem item, String missHeadline) {
+            this.outcome = outcome;
+            this.item = item;
+            this.missHeadline = missHeadline;
+        }
+    }
+
     public static final class GachaDrawResult {
         public final boolean success;
-        public final boolean allCollectedBonus;
+        public final int outcome;
         public final LootItem item;
+        public final String missHeadline;
         public final int bonusExp;
         public final int remainingTickets;
         public final List<BadgeDef> newlyUnlockedBadges;
 
-        GachaDrawResult(boolean success, boolean allCollectedBonus, LootItem item,
+        GachaDrawResult(boolean success, int outcome, LootItem item, String missHeadline,
                         int bonusExp, int remainingTickets, List<BadgeDef> newlyUnlockedBadges) {
             this.success = success;
-            this.allCollectedBonus = allCollectedBonus;
+            this.outcome = outcome;
             this.item = item;
+            this.missHeadline = missHeadline != null ? missHeadline : "";
             this.bonusExp = bonusExp;
             this.remainingTickets = remainingTickets;
             this.newlyUnlockedBadges = newlyUnlockedBadges;
@@ -283,26 +311,39 @@ public final class GamificationManager {
         return "";
     }
 
-    static LootItem pickNoDuplicateLoot(Set<String> ownedIds, Random rng) {
-        List<LootItem> unowned = new ArrayList<>();
+    /**
+     * Pure-JVM testable gacha roll:
+     * - 40% chance: Miss / Consolation (OUTCOME_MISS)
+     * - 60% chance: Weighted draw from the FULL 11-item pool (SR highest, Christmas medium, SSR rarest).
+     *   If already owned -> OUTCOME_DUPLICATE; otherwise -> OUTCOME_NEW_ITEM.
+     */
+    static GachaRoll rollGachaOutcome(Set<String> ownedIds, Random rng) {
+        if (rng.nextInt(100) < GACHA_MISS_PERCENT) {
+            String msg = MISS_HEADLINES[rng.nextInt(MISS_HEADLINES.length)];
+            return new GachaRoll(OUTCOME_MISS, null, msg);
+        }
         int totalWeight = 0;
         for (LootItem item : BLIND_BOX_POOL) {
-            if (ownedIds == null || !ownedIds.contains(item.id)) {
-                unowned.add(item);
-                // Festive boost for Christmas limited items, fair weights for SR/SSR
-                int w = (item.rarity == RARITY_XMAS) ? 38 : (item.rarity == RARITY_SR ? 32 : 26);
-                totalWeight += w;
-            }
+            totalWeight += weightForLoot(item);
         }
-        if (unowned.isEmpty()) return null;
         int roll = rng.nextInt(Math.max(1, totalWeight));
         int acc = 0;
-        for (LootItem item : unowned) {
-            int w = (item.rarity == RARITY_XMAS) ? 38 : (item.rarity == RARITY_SR ? 32 : 26);
-            acc += w;
-            if (roll < acc) return item;
+        LootItem picked = BLIND_BOX_POOL[BLIND_BOX_POOL.length - 1];
+        for (LootItem item : BLIND_BOX_POOL) {
+            acc += weightForLoot(item);
+            if (roll < acc) {
+                picked = item;
+                break;
+            }
         }
-        return unowned.get(unowned.size() - 1);
+        boolean alreadyOwned = ownedIds != null && ownedIds.contains(picked.id);
+        return new GachaRoll(alreadyOwned ? OUTCOME_DUPLICATE : OUTCOME_NEW_ITEM, picked, "");
+    }
+
+    private static int weightForLoot(LootItem item) {
+        if (item.rarity == RARITY_SR) return 30;
+        if (item.rarity == RARITY_XMAS) return 18;
+        return 12; // RARITY_SSR (rarest!)
     }
 
     static boolean isNightOwlHour(int hourOfDay) {
@@ -323,7 +364,7 @@ public final class GamificationManager {
             int curTickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
             prefs.edit()
                     .putBoolean(KEY_WELCOME_GIFT_V160, true)
-                    .putInt(KEY_GACHA_TICKETS, curTickets + 2) // 🎄 Christmas v1.6.0 welcome gift: 2 free blind box pulls!
+                    .putInt(KEY_GACHA_TICKETS, curTickets + 1) // 1 starter experience ticket
                     .apply();
         }
         ensureTodayQuests(prefs);
@@ -543,10 +584,8 @@ public final class GamificationManager {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         int mask = prefs.getInt(KEY_CLAIMED_QUEST_MASK, 0);
         int bit = 1 << slotIndex;
-        int tickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
         prefs.edit()
                 .putInt(KEY_CLAIMED_QUEST_MASK, mask | bit)
-                .putInt(KEY_GACHA_TICKETS, tickets + 1)
                 .apply();
 
         EEPetManager.rewardStudyMilestone(ctx, target.expReward, 12);
@@ -605,11 +644,11 @@ public final class GamificationManager {
         boolean adminUnlimited = EEPetManager.isAdminSession(ctx);
         int tickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
         if (!adminUnlimited && tickets <= 0) {
-            return new GachaDrawResult(false, false, null, 0, 0, Collections.emptyList());
+            return new GachaDrawResult(false, OUTCOME_FAILED, null, "", 0, 0, Collections.emptyList());
         }
 
         Set<String> owned = loadStringSet(prefs, KEY_UNLOCKED_LOOT_JSON);
-        LootItem drawn = pickNoDuplicateLoot(owned, RANDOM);
+        GachaRoll roll = rollGachaOutcome(owned, RANDOM);
         int opens = prefs.getInt(KEY_GACHA_OPENS, 0) + 1;
         int nextTickets = adminUnlimited ? tickets : Math.max(0, tickets - 1);
 
@@ -617,22 +656,24 @@ public final class GamificationManager {
                 .putInt(KEY_GACHA_TICKETS, nextTickets)
                 .putInt(KEY_GACHA_OPENS, opens);
 
-        boolean allBonus = false;
-        int bonusExp = 0;
-        if (drawn != null) {
-            owned.add(drawn.id);
+        int bonusExp;
+        if (roll.outcome == OUTCOME_NEW_ITEM && roll.item != null) {
+            owned.add(roll.item.id);
             ed.putString(KEY_UNLOCKED_LOOT_JSON, toJsonArrayString(owned));
             bonusExp = 15;
             EEPetManager.rewardStudyMilestone(ctx, bonusExp, 15);
+        } else if (roll.outcome == OUTCOME_DUPLICATE) {
+            bonusExp = 12;
+            EEPetManager.rewardStudyMilestone(ctx, bonusExp, 10);
         } else {
-            allBonus = true;
-            bonusExp = 35;
-            EEPetManager.rewardStudyMilestone(ctx, bonusExp, 35);
+            // OUTCOME_MISS — small consolation energy
+            bonusExp = 5;
+            EEPetManager.rewardStudyMilestone(ctx, bonusExp, 6);
         }
         ed.apply();
 
         List<BadgeDef> newly = evaluateAndUnlockAchievements(ctx);
-        return new GachaDrawResult(true, allBonus, drawn, bonusExp, nextTickets, newly);
+        return new GachaDrawResult(true, roll.outcome, roll.item, roll.missHeadline, bonusExp, nextTickets, newly);
     }
 
     public static LootItem findLootBySlotAndStyle(int slotType, int styleIndex) {
