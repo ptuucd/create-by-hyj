@@ -21,6 +21,7 @@ public class BootReceiver extends BroadcastReceiver {
             CountdownAlertManager.rescheduleAll(context.getApplicationContext());
             BroadcastNoticeManager.schedulePeriodicPoll(context.getApplicationContext());
             BroadcastPushService.startIfAllowed(context.getApplicationContext());
+            HYJHomeWidgetProvider.requestUpdate(context.getApplicationContext());
         }
     }
 }

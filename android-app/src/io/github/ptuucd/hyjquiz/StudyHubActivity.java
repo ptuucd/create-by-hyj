@@ -107,6 +107,8 @@ public class StudyHubActivity extends Activity {
     // Live Pet tab views (kept in sync on tap, customization, evolution, and onResume)
     private EEPetView petViewRef;
     private TextView petBackdropPillTv;
+    private TextView petTitlePillTv;
+    private TextView petGamificationSubTv;
     private TextView petStageTv;
     private TextView petBubbleTv;
     private TextView petAppearanceSummaryTv;
@@ -509,6 +511,24 @@ public class StudyHubActivity extends Activity {
         petStageTv.setTypeface(Typeface.DEFAULT_BOLD);
         nameCol.addView(petStageTv);
 
+        petTitlePillTv = new TextView(this);
+        petTitlePillTv.setTextColor(Color.parseColor(darkMode ? "#FDE68A" : "#B45309"));
+        petTitlePillTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        petTitlePillTv.setTypeface(Typeface.DEFAULT_BOLD);
+        petTitlePillTv.setPadding(dp(8), dp(2), dp(8), dp(2));
+        GradientDrawable tpBg = new GradientDrawable();
+        tpBg.setColor(darkMode ? Color.argb(46, 245, 158, 11) : Color.parseColor("#FEF3C7"));
+        tpBg.setCornerRadius(dp(999));
+        tpBg.setStroke(dp(1), darkMode ? Color.argb(100, 251, 191, 36) : Color.parseColor("#FCD34D"));
+        petTitlePillTv.setBackground(tpBg);
+        petTitlePillTv.setVisibility(View.GONE);
+        petTitlePillTv.setOnClickListener(v -> GamificationSheets.showQuestsAndBadgesSheet(
+                this, darkMode, GamificationSheets.SECTION_BADGES, () -> refreshPetLiveViews(false)));
+        LinearLayout.LayoutParams tpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tpLp.topMargin = dp(4);
+        nameCol.addView(petTitlePillTv, tpLp);
+
         headRow.addView(nameCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button styleBtn = createSmallChipButton("🎨 換裝", true);
@@ -604,6 +624,9 @@ public class StudyHubActivity extends Activity {
         stageCard.addView(tapHint);
 
         contentContainer.addView(stageCard);
+
+        // 1.2. Gamification Hub Card: Daily Quests + Lightning Blind Box (Christmas Limited!) + Achievement Wall & Battle Card
+        contentContainer.addView(buildGamificationHubCard());
 
         // 1.5. Admin-Only Pet EXP Self-Service Panel (shown ONLY when logged into a website admin account!)
         if (EEPetManager.isAdminSession(this)) {
@@ -760,6 +783,27 @@ public class StudyHubActivity extends Activity {
         if (petBackdropPillTv != null) {
             petBackdropPillTv.setText(EEPetManager.STAGE_BACKDROP_NAMES[backdropLv - 1]);
         }
+        if (petTitlePillTv != null) {
+            String titleLbl = GamificationManager.getEquippedTitleLabel(this);
+            if (titleLbl != null && !titleLbl.isEmpty()) {
+                petTitlePillTv.setText("👑 " + titleLbl);
+                petTitlePillTv.setVisibility(View.VISIBLE);
+            } else {
+                petTitlePillTv.setVisibility(View.GONE);
+            }
+        }
+        if (petGamificationSubTv != null) {
+            boolean isAdmin = EEPetManager.isAdminSession(this);
+            int tickets = GamificationManager.getGachaTickets(this);
+            int claimable = GamificationManager.countClaimableQuestRewards(this);
+            int badgeCnt = GamificationManager.getUnlockedBadgeIds(this).size();
+            String ticketText = isAdmin ? "👑 無限抽" : ("🎟️ " + tickets + " 抽");
+            String questHint = claimable > 0 ? (" · ✨ " + claimable + " 項任務可領") : "";
+            petGamificationSubTv.setText(ticketText + questHint
+                    + " · 🏆 成就 " + badgeCnt + "/" + GamificationManager.BADGES.length
+                    + " · 🎁 圖鑑 " + GamificationManager.getUnlockedLootCount(this)
+                    + "/" + GamificationManager.BLIND_BOX_POOL.length);
+        }
         if (petStageTv != null) {
             String baseText = "Lv." + pet.level + "  " + pet.stageTitle
                     + (pet.supercharged ? " · ⚡ 超載中" : (pet.sleepy ? " · 💤 電力偏低" : " · 穩定供電"));
@@ -811,6 +855,61 @@ public class StudyHubActivity extends Activity {
 
         rebuildEvolutionRoadmap(pet, displayLevel);
         updateMiniPetBadge();
+        HYJHomeWidgetProvider.requestUpdate(this);
+    }
+
+    private LinearLayout buildGamificationHubCard() {
+        GamificationManager.ensureInitialized(this);
+        GamificationManager.evaluateAndUnlockAchievements(this);
+
+        LinearLayout card = createCard(false);
+        GradientDrawable cBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                darkMode
+                        ? new int[]{Color.parseColor("#181C3A"), Color.parseColor("#2A183B")}
+                        : new int[]{Color.parseColor("#FFFBEB"), Color.parseColor("#F5F3FF")}
+        );
+        cBg.setCornerRadius(dp(18));
+        cBg.setStroke(dp(1), Color.parseColor(darkMode ? "#6D28D9" : "#FDE68A"));
+        card.setBackground(cBg);
+
+        TextView head = new TextView(this);
+        head.setText("🎁 每日小任務 · 雷電盲盒 · 成就戰績");
+        head.setTextColor(textPrimary());
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(head);
+
+        petGamificationSubTv = new TextView(this);
+        petGamificationSubTv.setTextColor(Color.parseColor(darkMode ? "#FDE68A" : "#B45309"));
+        petGamificationSubTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        petGamificationSubTv.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(petGamificationSubTv, createMarginLp(0, dp(3), 0, dp(10)));
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button gachaBtn = createSmallChipButton("⚡ 雷電盲盒", true);
+        gachaBtn.setOnClickListener(v -> GamificationSheets.showBlindBoxSheet(
+                this, darkMode, () -> refreshPetLiveViews(false)));
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        gLp.rightMargin = dp(6);
+        btnRow.addView(gachaBtn, gLp);
+
+        Button questBtn = createSmallChipButton("📋 每日任務", false);
+        questBtn.setOnClickListener(v -> GamificationSheets.showQuestsAndBadgesSheet(
+                this, darkMode, GamificationSheets.SECTION_QUESTS, () -> refreshPetLiveViews(false)));
+        LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        qLp.rightMargin = dp(6);
+        btnRow.addView(questBtn, qLp);
+
+        Button badgeBtn = createSmallChipButton("🏆 成就＆圖卡", false);
+        badgeBtn.setOnClickListener(v -> GamificationSheets.showQuestsAndBadgesSheet(
+                this, darkMode, GamificationSheets.SECTION_BADGES, () -> refreshPetLiveViews(false)));
+        btnRow.addView(badgeBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        card.addView(btnRow);
+        return card;
     }
 
     private void rebuildEvolutionRoadmap(EEPetManager.PetState pet, int displayLevel) {
@@ -918,23 +1017,56 @@ public class StudyHubActivity extends Activity {
      */
     private void showCustomizePetSheet() {
         final EEPetManager.PetState pet = EEPetManager.getState(this);
-        final int[] bgSel = {pet.appearance.backgroundStyle};     // 0=auto, 1..10=Lv.1..10 backdrop
-        final int[] headSel = {pet.appearance.headStyle};         // 0=auto, 1=none, 2..6=headpiece
-        final int[] backSel = {pet.appearance.backStyle};         // 0=auto, 1=none, 2..6=back gear
+        final int[] bgSel = {pet.appearance.backgroundStyle};     // 0=auto, 1..10=Lv, 11..13=blind-box
+        final int[] headSel = {pet.appearance.headStyle};         // 0=auto, 1=none, 2..6=Lv, 7..9=blind-box
+        final int[] backSel = {pet.appearance.backStyle};         // 0=auto, 1=none, 2..6=Lv, 7..9=blind-box
         final int[] bodySel = {pet.appearance.bodyStyle};         // 0..3
-        final int[] colorSel = {pet.appearance.colorTheme};       // 0..5
+        final int[] colorSel = {pet.appearance.colorTheme};       // 0..5 free, 6..7=blind-box
         final int[] eyeSel = {pet.appearance.eyeStyle};           // 0..3
         final int equippedForm = pet.appearance.equippedFormLv;
         final int baseDispLv = pet.effectiveDisplayLevel();
 
-        // Build Backdrop picker labels & unlock levels (index 0 = auto, 1..10 = Lv.1..10)
-        String[] bgLabels = new String[EEPetManager.MAX_LEVEL + 1];
-        int[] bgUnlocks = new int[EEPetManager.MAX_LEVEL + 1];
+        // 1. Backdrops (0 = auto, 1..10 = Lv.1..10, 11..13 = blind-box)
+        int bgCount = EEPetManager.MAX_BACKDROP_ID + 1;
+        String[] bgLabels = new String[bgCount];
+        boolean[] bgUnlocked = new boolean[bgCount];
+        String[] bgLockTag = new String[bgCount];
         bgLabels[0] = "⚡ 依等級自動";
-        bgUnlocks[0] = 1;
-        for (int i = 0; i < EEPetManager.MAX_LEVEL; i++) {
-            bgLabels[i + 1] = EEPetManager.STAGE_BACKDROP_NAMES[i];
-            bgUnlocks[i + 1] = i + 1;
+        bgUnlocked[0] = true;
+        bgLockTag[0] = "";
+        for (int i = 1; i < bgCount; i++) {
+            bgLabels[i] = EEPetManager.STAGE_BACKDROP_NAMES[i - 1];
+            bgUnlocked[i] = GamificationManager.isBackdropUnlocked(this, i, pet.level);
+            bgLockTag[i] = (i <= EEPetManager.MAX_LEVEL) ? ("Lv." + i) : "🎁 盲盒";
+        }
+
+        // 2. Headgear (0..9)
+        int headCount = EEPetManager.HEAD_STYLE_NAMES.length;
+        boolean[] headUnlocked = new boolean[headCount];
+        String[] headLockTag = new String[headCount];
+        for (int i = 0; i < headCount; i++) {
+            headUnlocked[i] = GamificationManager.isHeadUnlocked(this, i, pet.level);
+            int req = EEPetManager.HEAD_UNLOCK_LEVELS[i];
+            headLockTag[i] = (req < 0) ? "🎁 盲盒" : ("Lv." + req);
+        }
+
+        // 3. Back Gear (0..9)
+        int backCount = EEPetManager.BACK_STYLE_NAMES.length;
+        boolean[] backUnlocked = new boolean[backCount];
+        String[] backLockTag = new String[backCount];
+        for (int i = 0; i < backCount; i++) {
+            backUnlocked[i] = GamificationManager.isBackUnlocked(this, i, pet.level);
+            int req = EEPetManager.BACK_UNLOCK_LEVELS[i];
+            backLockTag[i] = (req < 0) ? "🎁 盲盒" : ("Lv." + req);
+        }
+
+        // 4. Color Themes (0..5 free, 6..7 blind-box)
+        int colorCount = EEPetManager.COLOR_THEME_NAMES.length;
+        boolean[] colorUnlocked = new boolean[colorCount];
+        String[] colorLockTag = new String[colorCount];
+        for (int i = 0; i < colorCount; i++) {
+            colorUnlocked[i] = GamificationManager.isColorThemeUnlocked(this, i);
+            colorLockTag[i] = (i <= 5) ? "" : "🎁 盲盒";
         }
 
         Dialog sheet = createBottomSheetDialog();
@@ -1008,25 +1140,23 @@ public class StudyHubActivity extends Activity {
             previewView.triggerCelebration();
 
             // Check if any currently previewed item is still locked
-            int lockedLv = 0;
-            String lockedName = "";
-            if (bgSel[0] > 0 && pet.level < bgUnlocks[bgSel[0]]) {
-                lockedLv = bgUnlocks[bgSel[0]];
-                lockedName = bgLabels[bgSel[0]];
-            } else if (headSel[0] >= 2 && pet.level < EEPetManager.HEAD_UNLOCK_LEVELS[headSel[0]]) {
-                lockedLv = EEPetManager.HEAD_UNLOCK_LEVELS[headSel[0]];
-                lockedName = EEPetManager.HEAD_STYLE_NAMES[headSel[0]];
-            } else if (backSel[0] >= 2 && pet.level < EEPetManager.BACK_UNLOCK_LEVELS[backSel[0]]) {
-                lockedLv = EEPetManager.BACK_UNLOCK_LEVELS[backSel[0]];
-                lockedName = EEPetManager.BACK_STYLE_NAMES[backSel[0]];
+            String lockHint = "";
+            if (!bgUnlocked[bgSel[0]]) {
+                lockHint = "🔒 預覽中：「" + bgLabels[bgSel[0]] + "」需 " + bgLockTag[bgSel[0]] + " 解鎖";
+            } else if (!headUnlocked[headSel[0]]) {
+                lockHint = "🔒 預覽中：「" + EEPetManager.HEAD_STYLE_NAMES[headSel[0]] + "」需 " + headLockTag[headSel[0]] + " 解鎖";
+            } else if (!backUnlocked[backSel[0]]) {
+                lockHint = "🔒 預覽中：「" + EEPetManager.BACK_STYLE_NAMES[backSel[0]] + "」需 " + backLockTag[backSel[0]] + " 解鎖";
+            } else if (!colorUnlocked[colorSel[0]]) {
+                lockHint = "🔒 預覽中：「" + EEPetManager.COLOR_THEME_NAMES[colorSel[0]] + "」需 " + colorLockTag[colorSel[0]] + " 解鎖";
             }
 
             GradientDrawable badgeBg = new GradientDrawable();
             badgeBg.setCornerRadius(dp(999));
-            if (lockedLv > 0) {
-                badgeBg.setColor(Color.argb(200, 180, 83, 9));
-                badgeBg.setStroke(dp(1), Color.argb(140, 253, 224, 71));
-                previewBadge.setText("🔒 預覽中：「" + lockedName + "」需達 Lv." + lockedLv);
+            if (!lockHint.isEmpty()) {
+                badgeBg.setColor(Color.argb(208, 180, 83, 9));
+                badgeBg.setStroke(dp(1), Color.argb(145, 253, 224, 71));
+                previewBadge.setText(lockHint);
             } else {
                 badgeBg.setColor(Color.argb(155, 9, 15, 36));
                 badgeBg.setStroke(dp(1), Color.argb(72, 226, 232, 240));
@@ -1042,26 +1172,27 @@ public class StudyHubActivity extends Activity {
         opts.setOrientation(LinearLayout.VERTICAL);
         opts.setPadding(dp(20), dp(6), dp(20), dp(12));
 
-        opts.addView(createFieldLabel("1. 🌌 舞台背景（升等解鎖・點擊可預覽）"));
-        opts.addView(createUnlockableChipStrip(bgLabels, bgUnlocks, pet.level, bgSel, updatePreview),
+        opts.addView(createFieldLabel("1. 🌌 舞台背景（升等或雷電盲盒解鎖・點擊可預覽）"));
+        opts.addView(createUnlockableChipStrip(bgLabels, bgUnlocked, bgLockTag, bgSel, updatePreview),
                 createMarginLp(0, dp(6), 0, dp(12)));
 
-        opts.addView(createFieldLabel("2. 👑 頭飾配件（升等解鎖・可單獨關掉）"));
+        opts.addView(createFieldLabel("2. 👑 頭飾配件（含🎄聖誕限定・可單獨關掉）"));
         opts.addView(createUnlockableChipStrip(
-                EEPetManager.HEAD_STYLE_NAMES, EEPetManager.HEAD_UNLOCK_LEVELS, pet.level, headSel, updatePreview),
+                EEPetManager.HEAD_STYLE_NAMES, headUnlocked, headLockTag, headSel, updatePreview),
                 createMarginLp(0, dp(6), 0, dp(12)));
 
-        opts.addView(createFieldLabel("3. ⚔️ 背飾／光武（升等解鎖・可自由混搭）"));
+        opts.addView(createFieldLabel("3. ⚔️ 背飾／光武（含🎄聖誕＆SSR 盲盒限定）"));
         opts.addView(createUnlockableChipStrip(
-                EEPetManager.BACK_STYLE_NAMES, EEPetManager.BACK_UNLOCK_LEVELS, pet.level, backSel, updatePreview),
+                EEPetManager.BACK_STYLE_NAMES, backUnlocked, backLockTag, backSel, updatePreview),
                 createMarginLp(0, dp(6), 0, dp(12)));
 
         opts.addView(createFieldLabel("4. 🛡️ 機體樣態"));
         opts.addView(createOptionChipStrip(EEPetManager.BODY_STYLE_NAMES, bodySel, updatePreview),
                 createMarginLp(0, dp(6), 0, dp(12)));
 
-        opts.addView(createFieldLabel("5. 🎨 配色主題"));
-        opts.addView(createOptionChipStrip(EEPetManager.COLOR_THEME_NAMES, colorSel, updatePreview),
+        opts.addView(createFieldLabel("5. 🎨 配色主題（含🎄聖誕＆幻彩盲盒限定）"));
+        opts.addView(createUnlockableChipStrip(
+                EEPetManager.COLOR_THEME_NAMES, colorUnlocked, colorLockTag, colorSel, updatePreview),
                 createMarginLp(0, dp(6), 0, dp(12)));
 
         opts.addView(createFieldLabel("6. 👀 眼部與護目鏡風格"));
@@ -1072,29 +1203,28 @@ public class StudyHubActivity extends Activity {
         outerRoot.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Footer Save Bar with Unlock Guard
+        // Footer Save Bar with Level + Blind-Box Unlock Guard
         LinearLayout footer = new LinearLayout(this);
         footer.setPadding(dp(20), dp(10), dp(20), dp(16));
         footer.addView(createSheetButtonRow(sheet, "✨ 套用新外觀", () -> {
-            if (bgSel[0] > 0 && pet.level < bgUnlocks[bgSel[0]]) {
-                int reqLv = bgUnlocks[bgSel[0]];
-                int need = Math.max(0, EEPetManager.LEVEL_EXP_THRESHOLDS[reqLv - 1] - pet.totalExp);
-                Toast.makeText(this, "🔒 背景「" + bgLabels[bgSel[0]] + "」需達 Lv." + reqLv
-                        + "（還差 " + need + " EXP）才能裝備！", Toast.LENGTH_LONG).show();
+            if (!bgUnlocked[bgSel[0]]) {
+                Toast.makeText(this, "🔒 背景「" + bgLabels[bgSel[0]] + "」需透過 " + bgLockTag[bgSel[0]] + " 解鎖才能裝備！",
+                        Toast.LENGTH_LONG).show();
                 return;
             }
-            if (headSel[0] >= 2 && pet.level < EEPetManager.HEAD_UNLOCK_LEVELS[headSel[0]]) {
-                int reqLv = EEPetManager.HEAD_UNLOCK_LEVELS[headSel[0]];
-                int need = Math.max(0, EEPetManager.LEVEL_EXP_THRESHOLDS[reqLv - 1] - pet.totalExp);
-                Toast.makeText(this, "🔒 頭飾「" + EEPetManager.HEAD_STYLE_NAMES[headSel[0]] + "」需達 Lv." + reqLv
-                        + "（還差 " + need + " EXP）才能裝備！", Toast.LENGTH_LONG).show();
+            if (!headUnlocked[headSel[0]]) {
+                Toast.makeText(this, "🔒 頭飾「" + EEPetManager.HEAD_STYLE_NAMES[headSel[0]] + "」需透過 " + headLockTag[headSel[0]] + " 解鎖才能裝備！",
+                        Toast.LENGTH_LONG).show();
                 return;
             }
-            if (backSel[0] >= 2 && pet.level < EEPetManager.BACK_UNLOCK_LEVELS[backSel[0]]) {
-                int reqLv = EEPetManager.BACK_UNLOCK_LEVELS[backSel[0]];
-                int need = Math.max(0, EEPetManager.LEVEL_EXP_THRESHOLDS[reqLv - 1] - pet.totalExp);
-                Toast.makeText(this, "🔒 背飾「" + EEPetManager.BACK_STYLE_NAMES[backSel[0]] + "」需達 Lv." + reqLv
-                        + "（還差 " + need + " EXP）才能裝備！", Toast.LENGTH_LONG).show();
+            if (!backUnlocked[backSel[0]]) {
+                Toast.makeText(this, "🔒 背飾「" + EEPetManager.BACK_STYLE_NAMES[backSel[0]] + "」需透過 " + backLockTag[backSel[0]] + " 解鎖才能裝備！",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (!colorUnlocked[colorSel[0]]) {
+                Toast.makeText(this, "🔒 配色「" + EEPetManager.COLOR_THEME_NAMES[colorSel[0]] + "」需透過 🎁 雷電盲盒 解鎖才能裝備！",
+                        Toast.LENGTH_LONG).show();
                 return;
             }
             EEPetManager.saveAppearance(this, colorSel[0], bodySel[0], eyeSel[0], 0,
@@ -1104,7 +1234,7 @@ public class StudyHubActivity extends Activity {
             if (petViewRef != null) {
                 petViewRef.triggerCelebration();
             }
-            Toast.makeText(this, "🎨 新背景與配件已套用！寫題陪伴寵物也會同步換裝 ⚡", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "🎨 新背景與配件已套用！陪伴寵物與桌面小工具也會同步更新 ⚡", Toast.LENGTH_SHORT).show();
         }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         outerRoot.addView(footer);
 
@@ -1119,8 +1249,8 @@ public class StudyHubActivity extends Activity {
         sheet.show();
     }
 
-    private HorizontalScrollView createUnlockableChipStrip(String[] labels, int[] unlockLevels,
-                                                           int currentLevel, int[] selectedIdx,
+    private HorizontalScrollView createUnlockableChipStrip(String[] labels, boolean[] unlockedFlags,
+                                                           String[] lockTags, int[] selectedIdx,
                                                            Runnable onChanged) {
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
@@ -1131,7 +1261,7 @@ public class StudyHubActivity extends Activity {
         Runnable refreshChips = () -> {
             for (int i = 0; i < chips.length; i++) {
                 boolean active = (i == selectedIdx[0]);
-                boolean locked = (unlockLevels[i] > currentLevel);
+                boolean locked = !unlockedFlags[i];
                 TextView tv = chips[i];
                 GradientDrawable bg = new GradientDrawable();
                 if (active && locked) {
@@ -1162,9 +1292,9 @@ public class StudyHubActivity extends Activity {
 
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
-            boolean locked = unlockLevels[i] > currentLevel;
+            boolean locked = !unlockedFlags[i];
             TextView chip = new TextView(this);
-            chip.setText(locked ? ("🔒 " + labels[i] + " Lv." + unlockLevels[i]) : labels[i]);
+            chip.setText(locked ? ("🔒 " + labels[i] + " " + lockTags[i]) : labels[i]);
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
             chip.setPadding(dp(12), dp(8), dp(12), dp(8));
             chip.setOnClickListener(v -> {
@@ -1318,7 +1448,15 @@ public class StudyHubActivity extends Activity {
             int needed = Math.max(1, EEPetManager.LEVEL_EXP_THRESHOLDS[cur.level] - cur.totalExp);
             applyAdminExpDelta(needed);
         });
-        quickRow.addView(nextLvBtn);
+        LinearLayout.LayoutParams nlLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlLp.rightMargin = dp(6);
+        quickRow.addView(nextLvBtn, nlLp);
+
+        Button adminGachaBtn = createSmallChipButton("🎁 無限盲盒", true);
+        adminGachaBtn.setOnClickListener(v -> GamificationSheets.showBlindBoxSheet(
+                this, darkMode, () -> refreshPetLiveViews(false)));
+        quickRow.addView(adminGachaBtn);
         quickScroll.addView(quickRow);
         card.addView(quickScroll, createMarginLp(0, 0, 0, dp(10)));
 
@@ -1702,6 +1840,7 @@ public class StudyHubActivity extends Activity {
             item.alertHour = alertH[0];
             item.alertMinute = alertMin[0];
             StudyHubStore.saveCountdown(this, item);
+            HYJHomeWidgetProvider.requestUpdate(this);
             if (item.alertEnabled) {
                 requestNotificationPermissionIfNeeded();
             }
@@ -1885,7 +2024,14 @@ public class StudyHubActivity extends Activity {
                 StudyHubStore.addOrUpdateChecklist(this, item);
                 if (grantReward) {
                     EEPetManager.rewardStudyMilestone(this, 15, 8);
-                    Toast.makeText(this, "✅ 完成一項！EE 電寶充電 +8% ⚡", Toast.LENGTH_SHORT).show();
+                    List<GamificationManager.BadgeDef> badges = GamificationManager.recordChecklistCompleted(this);
+                    if (!badges.isEmpty()) {
+                        GamificationManager.BadgeDef b = badges.get(0);
+                        Toast.makeText(this, "🏆 解鎖成就「" + b.icon + " " + b.name + "」！", Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(this, "✅ 完成一項！EE 電寶充電 +8% ⚡", Toast.LENGTH_SHORT).show();
+                    }
+                    HYJHomeWidgetProvider.requestUpdate(this);
                 }
                 renderActiveTab();
             };
@@ -2548,6 +2694,9 @@ public class StudyHubActivity extends Activity {
             item.content = body;
             item.colorKey = pickedColor[0];
             StudyHubStore.saveNote(this, item);
+            if (existing == null) {
+                GamificationManager.recordNoteCreated(this);
+            }
             sheet.dismiss();
             renderActiveTab();
         }));

@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -47,7 +48,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -61,6 +64,9 @@ import android.window.OnBackInvokedDispatcher;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
@@ -99,6 +105,7 @@ public class MainActivity extends Activity {
     private boolean firstCheckInTodayPending = false;
     private boolean notificationGuideShownThisSession = false;
     private boolean awaitingSettingsReturnForNotif = false;
+    private int pendingWidgetHubTab = -1;
 
     // Pending broadcasts opened from status-bar tap or fallback when OS notifications are off
     private final List<String[]> pendingBroadcastQueue = new ArrayList<>();
@@ -168,10 +175,15 @@ public class MainActivity extends Activity {
             BroadcastNoticeManager.ensureNotificationChannel(this);
             BroadcastNoticeManager.schedulePeriodicPoll(this);
             BroadcastPushService.startIfAllowed(this);
+            GamificationManager.ensureInitialized(this);
             updateReminderBadge();
             captureBroadcastTapIntent(getIntent());
+            captureWidgetDeepLinkIntent(getIntent());
             if (!showSplash) {
-                mainHandler.post(this::flushPendingBroadcastSheet);
+                mainHandler.post(() -> {
+                    flushPendingBroadcastSheet();
+                    flushPendingWidgetDeepLink();
+                });
             }
 
             if (savedInstanceState != null) {
@@ -192,6 +204,23 @@ public class MainActivity extends Activity {
             ), 2600L);
         } catch (Throwable t) {
             showFatalFallbackUi(t);
+        }
+    }
+
+    private void captureWidgetDeepLinkIntent(Intent intent) {
+        if (intent == null) return;
+        int tab = intent.getIntExtra(HYJHomeWidgetProvider.EXTRA_OPEN_HUB_TAB, -1);
+        if (tab >= 0) {
+            pendingWidgetHubTab = tab;
+            intent.removeExtra(HYJHomeWidgetProvider.EXTRA_OPEN_HUB_TAB);
+        }
+    }
+
+    private void flushPendingWidgetDeepLink() {
+        if (pendingWidgetHubTab >= 0 && !isFinishing() && !isDestroyed()) {
+            int tab = pendingWidgetHubTab;
+            pendingWidgetHubTab = -1;
+            openStudyHub(tab);
         }
     }
 
@@ -233,8 +262,10 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         captureBroadcastTapIntent(intent);
+        captureWidgetDeepLinkIntent(intent);
         if (splashDismissed) {
             flushPendingBroadcastSheet();
+            flushPendingWidgetDeepLink();
         }
         String targetUrl = extractAllowedStartUrl(intent);
         if (webView != null && intent != null && intent.getDataString() != null) {
@@ -378,6 +409,7 @@ public class MainActivity extends Activity {
         scratchpadOverlay.setDarkMode(darkModeEnabled);
         scratchpadOverlay.setVisibility(View.GONE);
         scratchpadOverlay.setOnCloseListener(this::hideScratchpad);
+        scratchpadOverlay.setOnCaptureListener(() -> captureCurrentQuizToPhotoVault(true));
         contentFrame.addView(scratchpadOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -504,6 +536,23 @@ public class MainActivity extends Activity {
                         sheet.dismiss();
                         openStudyHub(StudyHubActivity.TAB_PET);
                     });
+            addQuickToolItem(root, "📸 截圖收藏此題到錯題圖庫",
+                    "將目前題目畫面（含手寫算式板筆記）一鍵存入錯題圖庫",
+                    dark, v -> {
+                        sheet.dismiss();
+                        captureCurrentQuizToPhotoVault(true);
+                    });
+            addQuickToolItem(root, "🎁 每日小任務與雷電盲盒",
+                    "領取任務抽獎券、開箱聖誕＆賽博限定造型與成就稱號",
+                    dark, v -> {
+                        sheet.dismiss();
+                        GamificationSheets.showQuestsAndBadgesSheet(
+                                this, darkModeEnabled, GamificationSheets.SECTION_QUESTS, () -> {
+                                    if (floatingPetOverlay != null) {
+                                        floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                                    }
+                                });
+                    });
             addQuickToolItem(root, "🙈 隱藏寫題陪伴寵物",
                     "需要時可隨時從「工具」或「EE 寵物」分頁重新開啟",
                     dark, v -> {
@@ -564,6 +613,11 @@ public class MainActivity extends Activity {
 
     private void showScratchpad() {
         if (scratchpadOverlay == null) return;
+        List<GamificationManager.BadgeDef> badges = GamificationManager.recordScratchpadUsed(this);
+        if (!badges.isEmpty()) {
+            GamificationManager.BadgeDef b = badges.get(0);
+            Toast.makeText(this, "🏆 解鎖成就「" + b.icon + " " + b.name + "」！", Toast.LENGTH_LONG).show();
+        }
         scratchpadOverlay.setDarkMode(darkModeEnabled);
         scratchpadOverlay.animate().cancel();
         scratchpadOverlay.setAlpha(0f);
@@ -673,6 +727,7 @@ public class MainActivity extends Activity {
                                 if (!isFinishing() && !isDestroyed()) {
                                     flushPendingBroadcastSheet();
                                     maybePromptNotificationPermission();
+                                    flushPendingWidgetDeepLink();
                                 }
                             }, 350L));
                     mainHandler.postDelayed(MainActivity.this::maybeShowDailyCheckInToast, 400L);
@@ -800,6 +855,41 @@ public class MainActivity extends Activity {
                         showScratchpad();
                     });
 
+            // 3b. 1-Tap Mistake Screenshot Capture (Quiz + Handwritten Scratchpad!)
+            addQuickToolItem(root,
+                    hasDraft ? "📸 一鍵截圖存進錯題圖庫（含手寫算式）" : "📸 一鍵截圖收藏此題到錯題圖庫",
+                    "直接把目前題目與算式筆記合併存進 App 錯題圖庫，考前隨時複習",
+                    dark,
+                    v -> {
+                        sheet.dismiss();
+                        mainHandler.postDelayed(() -> captureCurrentQuizToPhotoVault(true), 120L);
+                    });
+
+            // 3c. Daily Quests + Lightning Blind Box + Achievement Badges
+            boolean isAdminNow = EEPetManager.isAdminSession(this);
+            int ticketsNow = GamificationManager.getGachaTickets(this);
+            int claimableNow = GamificationManager.countClaimableQuestRewards(this);
+            String gamifySub = (isAdminNow ? "👑 無限抽模式" : ("🎟️ 剩 " + ticketsNow + " 抽"))
+                    + (claimableNow > 0 ? (" · ✨ " + claimableNow + " 項任務可領") : "")
+                    + " · 含🎄聖誕限定造型與 14 枚成就徽章";
+            addQuickToolItem(root, "🎁 每日小任務・⚡ 雷電盲盒・🏆 成就牆", gamifySub, dark, v -> {
+                sheet.dismiss();
+                GamificationSheets.showQuestsAndBadgesSheet(
+                        this, darkModeEnabled, GamificationSheets.SECTION_QUESTS, () -> {
+                            if (floatingPetOverlay != null) {
+                                floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                            }
+                        });
+            });
+
+            // 3d. One-Tap Study Battle Card Poster
+            addQuickToolItem(root, "🖼️ 一鍵生成並分享「刷題戰績圖卡」",
+                    "匯出含你的 EE 寵物、稱號、最高連勝與 28 天熱力圖的精選圖卡",
+                    dark, v -> {
+                        sheet.dismiss();
+                        StudyCardGenerator.showShareCardSheet(this, darkModeEnabled);
+                    });
+
             // Toggle 1: Dark Eye-Care Mode
             addToolsSwitchRow(root, "🌙 護眼深色模式", "夜間刷題不刺眼，全站與提醒頁同步深色", darkModeEnabled, dark, checked -> {
                 darkModeEnabled = checked;
@@ -811,7 +901,7 @@ public class MainActivity extends Activity {
             });
 
             // Toggle 2: Quiz-Side Floating EE Pet Companion
-            addToolsSwitchRow(root, "🐾 寫題目時寵物隨身陪伴", "在題庫頁側邊浮動陪伴，答對／答錯即時互動並送經驗",
+            addToolsSwitchRow(root, "🐾 寫題目時寵物隨身陪伴", "在題庫頁側邊浮動陪伴，答對連勝放 Combo 特效並送經驗",
                     EEPetManager.isCompanionEnabled(this), dark, checked -> {
                         EEPetManager.setCompanionEnabled(this, checked);
                         updateFloatingPetVisibility(webView != null ? webView.getUrl() : null);
@@ -827,6 +917,17 @@ public class MainActivity extends Activity {
             });
 
             // Quick Actions
+            addQuickToolItem(root, "📌 新增手機桌面小工具（段考倒數＋寵物）",
+                    "把段考倒數、連續打卡與你的 EE 寵物釘在手機桌面隨時看",
+                    dark, v -> {
+                        sheet.dismiss();
+                        boolean launched = HYJHomeWidgetProvider.requestPinWidget(this);
+                        if (!launched) {
+                            Toast.makeText(this,
+                                    "📌 請長按手機桌面空白處 → 點「小工具」→ 找到「HYJ 刷題」拖上桌面即可！",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
             addQuickToolItem(root, "🔄 重新整理目前頁面", "立即載入網站最新題庫與公告", dark, v -> {
                 sheet.dismiss();
                 if (webView != null) {
@@ -867,6 +968,318 @@ public class MainActivity extends Activity {
             sheet.show();
         } catch (Throwable ignored) {
         }
+    }
+
+    /**
+     * Captures the current WebView quiz screen composited with any handwritten Scratchpad notes
+     * (excluding scratchpad toolbars) and opens a sleek Mistake Photo Vault save preview sheet.
+     */
+    private void captureCurrentQuizToPhotoVault(boolean includeScratchpad) {
+        if (webView == null || webView.getWidth() <= 0 || webView.getHeight() <= 0) {
+            Toast.makeText(this, "目前畫面尚未載入完成，請稍後再截圖", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            int vw = webView.getWidth();
+            int vh = webView.getHeight();
+            float maxSide = 1440f;
+            float scale = Math.min(1f, maxSide / Math.max(vw, vh));
+            int outW = Math.max(240, Math.round(vw * scale));
+            int outH = Math.max(240, Math.round(vh * scale));
+
+            Bitmap bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            canvas.drawColor(Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#FFFFFF"));
+
+            // 1. Draw visible WebView viewport
+            canvas.save();
+            canvas.scale(scale, scale);
+            canvas.translate(-webView.getScrollX(), -webView.getScrollY());
+            webView.draw(canvas);
+            canvas.restore();
+
+            // 2. Composite clean scratchpad canvas (grid + ink strokes only, zero floating buttons!)
+            boolean drewInk = false;
+            if (includeScratchpad && scratchpadOverlay != null
+                    && (scratchpadOverlay.getVisibility() == View.VISIBLE || scratchpadOverlay.hasStrokes())
+                    && scratchpadOverlay.getWidth() > 0 && scratchpadOverlay.getHeight() > 0) {
+                float sx = outW / (float) scratchpadOverlay.getWidth();
+                float sy = outH / (float) scratchpadOverlay.getHeight();
+                canvas.save();
+                canvas.scale(sx, sy);
+                scratchpadOverlay.drawCanvasOnly(canvas);
+                canvas.restore();
+                drewInk = scratchpadOverlay.hasStrokes();
+            }
+
+            String suggestedTitle = buildDefaultMistakeTitle(drewInk);
+            String suggestedSubject = guessSubjectFromCurrentPage();
+            showMistakeCapturePreviewSheet(bmp, suggestedTitle, suggestedSubject, drewInk);
+        } catch (Throwable ignored) {
+            Toast.makeText(this, "截圖失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private String buildDefaultMistakeTitle(boolean hasInk) {
+        String rawTitle = webView != null ? webView.getTitle() : "";
+        if (rawTitle != null) {
+            rawTitle = rawTitle.replace("HYJ 刷題", "").replace("HYJ", "").replace("-", "").replace("|", "").trim();
+        }
+        String stamp = new SimpleDateFormat("MM/dd HH:mm", Locale.US).format(Calendar.getInstance().getTime());
+        if (rawTitle != null && !rawTitle.isEmpty()) {
+            if (rawTitle.length() > 16) rawTitle = rawTitle.substring(0, 16);
+            return rawTitle + (hasInk ? " (含手寫)" : "");
+        }
+        return (hasInk ? "手寫錯題筆記 " : "錯題截圖 ") + stamp;
+    }
+
+    private String guessSubjectFromCurrentPage() {
+        String combined = ((webView != null && webView.getTitle() != null) ? webView.getTitle() : "")
+                + " " + ((webView != null && webView.getUrl() != null) ? webView.getUrl() : "");
+        for (String sub : StudyHubStore.SUBJECT_PRESETS) {
+            if (!"其他".equals(sub) && combined.contains(sub)) {
+                return sub;
+            }
+        }
+        return StudyHubStore.SUBJECT_PRESETS[0];
+    }
+
+    private void showMistakeCapturePreviewSheet(Bitmap capturedBmp, String defaultTitle,
+                                                String defaultSubject, boolean hasInk) {
+        final boolean dark = darkModeEnabled;
+        final Dialog sheet = new Dialog(this,
+                dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
+        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(14), dp(20), dp(20));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(dark ? "#111827" : "#FFFFFF"));
+        float r = dp(24);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        if (dark) {
+            bg.setStroke(dp(1), Color.argb(38, 226, 232, 240));
+        }
+        root.setBackground(bg);
+
+        View handle = new View(this);
+        GradientDrawable hBg = new GradientDrawable();
+        hBg.setColor(Color.parseColor(dark ? "#475569" : "#CBD5E1"));
+        hBg.setCornerRadius(dp(99));
+        handle.setBackground(hBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp(10);
+        root.addView(handle, hLp);
+
+        TextView head = new TextView(this);
+        head.setText(hasInk ? "📸 收藏錯題截圖（已合併手寫算式）" : "📸 收藏目前題目到錯題圖庫");
+        head.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams hdLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hdLp.bottomMargin = dp(10);
+        root.addView(head, hdLp);
+
+        // Captured Thumbnail Preview
+        ImageView preview = new ImageView(this);
+        preview.setImageBitmap(capturedBmp);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        GradientDrawable pvBg = new GradientDrawable();
+        pvBg.setColor(Color.parseColor(dark ? "#0B1120" : "#F1F5F9"));
+        pvBg.setCornerRadius(dp(14));
+        pvBg.setStroke(dp(1), Color.parseColor(dark ? "#334155" : "#CBD5E1"));
+        preview.setBackground(pvBg);
+        preview.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(200));
+        pvLp.bottomMargin = dp(12);
+        root.addView(preview, pvLp);
+
+        // Subject Chip Selector
+        TextView subLbl = new TextView(this);
+        subLbl.setText("選擇科目分類");
+        subLbl.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#475569"));
+        subLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        subLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        root.addView(subLbl);
+
+        final String[] selectedSubject = {defaultSubject};
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView[] chips = new TextView[StudyHubStore.SUBJECT_PRESETS.length];
+        Runnable styleChips = () -> {
+            for (int i = 0; i < chips.length; i++) {
+                boolean active = StudyHubStore.SUBJECT_PRESETS[i].equals(selectedSubject[0]);
+                GradientDrawable cb = new GradientDrawable();
+                cb.setCornerRadius(dp(999));
+                if (active) {
+                    cb.setColors(new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")});
+                    cb.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+                    chips[i].setTextColor(Color.WHITE);
+                    chips[i].setTypeface(Typeface.DEFAULT_BOLD);
+                } else {
+                    cb.setColor(Color.parseColor(dark ? "#1E293B" : "#F1F5F9"));
+                    cb.setStroke(dp(1), Color.parseColor(dark ? "#334155" : "#CBD5E1"));
+                    chips[i].setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#334155"));
+                    chips[i].setTypeface(Typeface.DEFAULT);
+                }
+                chips[i].setBackground(cb);
+            }
+        };
+        for (int i = 0; i < StudyHubStore.SUBJECT_PRESETS.length; i++) {
+            final String subj = StudyHubStore.SUBJECT_PRESETS[i];
+            TextView tv = new TextView(this);
+            tv.setText(subj);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+            tv.setPadding(dp(12), dp(7), dp(12), dp(7));
+            tv.setOnClickListener(v -> {
+                selectedSubject[0] = subj;
+                styleChips.run();
+            });
+            chips[i] = tv;
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < StudyHubStore.SUBJECT_PRESETS.length - 1) clp.rightMargin = dp(7);
+            chipRow.addView(tv, clp);
+        }
+        styleChips.run();
+        hsv.addView(chipRow);
+        LinearLayout.LayoutParams hsvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hsvLp.topMargin = dp(6);
+        hsvLp.bottomMargin = dp(10);
+        root.addView(hsv, hsvLp);
+
+        // Editable Title & Memo
+        final EditText titleEt = new EditText(this);
+        titleEt.setText(defaultTitle);
+        titleEt.setHint("錯題標題（例：卡諾圖化簡陷阱題）");
+        titleEt.setSingleLine(true);
+        titleEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        titleEt.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+        titleEt.setHintTextColor(Color.parseColor(dark ? "#64748B" : "#94A3B8"));
+        titleEt.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable etBg = new GradientDrawable();
+        etBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F8FAFC"));
+        etBg.setCornerRadius(dp(12));
+        etBg.setStroke(dp(1), Color.parseColor(dark ? "#334155" : "#CBD5E1"));
+        titleEt.setBackground(etBg);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.bottomMargin = dp(8);
+        root.addView(titleEt, tLp);
+
+        final EditText memoEt = new EditText(this);
+        memoEt.setHint("重點備註（選填，例：這題要記得換二補數）");
+        memoEt.setSingleLine(true);
+        memoEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        memoEt.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+        memoEt.setHintTextColor(Color.parseColor(dark ? "#64748B" : "#94A3B8"));
+        memoEt.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable mBg = new GradientDrawable();
+        mBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F8FAFC"));
+        mBg.setCornerRadius(dp(12));
+        mBg.setStroke(dp(1), Color.parseColor(dark ? "#334155" : "#CBD5E1"));
+        memoEt.setBackground(mBg);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mLp.bottomMargin = dp(14);
+        root.addView(memoEt, mLp);
+
+        // Action Buttons
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button cancelBtn = new Button(this);
+        cancelBtn.setText("取消");
+        cancelBtn.setAllCaps(false);
+        cancelBtn.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#475569"));
+        cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        cancelBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        cancelBtn.setMinHeight(0);
+        cancelBtn.setMinimumHeight(0);
+        cancelBtn.setStateListAnimator(null);
+        cancelBtn.setPadding(dp(16), dp(11), dp(16), dp(11));
+        GradientDrawable cBg = new GradientDrawable();
+        cBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F1F5F9"));
+        cBg.setCornerRadius(dp(999));
+        cancelBtn.setBackground(cBg);
+        cancelBtn.setOnClickListener(v -> sheet.dismiss());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.rightMargin = dp(10);
+        btnRow.addView(cancelBtn, cLp);
+
+        Button saveBtn = new Button(this);
+        saveBtn.setText("💾 存入錯題圖庫");
+        saveBtn.setAllCaps(false);
+        saveBtn.setTextColor(Color.WHITE);
+        saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        saveBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        saveBtn.setMinHeight(0);
+        saveBtn.setMinimumHeight(0);
+        saveBtn.setStateListAnimator(null);
+        saveBtn.setPadding(dp(18), dp(11), dp(18), dp(11));
+        GradientDrawable sBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")}
+        );
+        sBg.setCornerRadius(dp(999));
+        saveBtn.setBackground(sBg);
+        saveBtn.setOnClickListener(v -> {
+            try {
+                String fileName = "mistake_" + System.currentTimeMillis() + ".jpg";
+                File outFile = new File(StudyHubStore.getPhotosDir(this), fileName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    capturedBmp.compress(Bitmap.CompressFormat.JPEG, 88, fos);
+                    fos.flush();
+                }
+                StudyHubStore.PhotoNoteItem item = new StudyHubStore.PhotoNoteItem();
+                String t = titleEt.getText().toString().trim();
+                item.title = t.isEmpty() ? defaultTitle : t;
+                item.subject = selectedSubject[0];
+                item.memo = memoEt.getText().toString().trim();
+                item.fileName = fileName;
+                StudyHubStore.savePhoto(this, item);
+
+                EEPetManager.rewardStudyMilestone(this, 6, 4);
+                List<GamificationManager.BadgeDef> badges = GamificationManager.recordMistakeCaptured(this);
+                HYJHomeWidgetProvider.requestUpdate(this);
+                sheet.dismiss();
+                if (!badges.isEmpty()) {
+                    GamificationManager.BadgeDef b = badges.get(0);
+                    Toast.makeText(this, "📸 已存入「📷 圖庫」並解鎖成就「" + b.icon + " " + b.name + "」！",
+                            Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "📸 已存入「📷 錯題圖庫」（" + item.subject + "）！+6 EXP ⚡",
+                            Toast.LENGTH_LONG).show();
+                }
+            } catch (Throwable ignored) {
+                Toast.makeText(this, "儲存錯題截圖失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+            }
+        });
+        btnRow.addView(saveBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(btnRow);
+
+        sheet.setOnDismissListener(d -> {
+            preview.setImageDrawable(null);
+            if (!capturedBmp.isRecycled()) {
+                capturedBmp.recycle();
+            }
+        });
+        sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, false));
+        Window w = sheet.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setGravity(Gravity.BOTTOM);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        sheet.show();
     }
 
     private void addStudyHubBanner(LinearLayout parent, boolean dark, Dialog sheet) {
@@ -1492,8 +1905,12 @@ public class MainActivity extends Activity {
                 if (floatingPetOverlay != null && floatingPetOverlay.getVisibility() == View.VISIBLE) {
                     floatingPetOverlay.onQuizAnswered(correct);
                 } else {
-                    EEPetManager.rewardQuizAnswer(MainActivity.this, correct);
+                    EEPetManager.QuizRewardResult res = EEPetManager.rewardQuizAnswer(MainActivity.this, correct);
+                    if (res.leveledUp || (res.newlyUnlockedBadgeLabel != null && !res.newlyUnlockedBadgeLabel.isEmpty())) {
+                        Toast.makeText(MainActivity.this, res.message, Toast.LENGTH_LONG).show();
+                    }
                 }
+                HYJHomeWidgetProvider.requestUpdate(MainActivity.this);
             });
         }
 
@@ -2926,9 +3343,8 @@ public class MainActivity extends Activity {
         if (notificationGuideShownThisSession || broadcastSheetShowing) return;
         if (BroadcastNoticeManager.hasNotificationPermission(this)) return;
         try {
-            boolean dismissed = getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
-                    .getBoolean(KEY_NOTIF_GUIDE_DISMISSED, false);
-            if (dismissed) return;
+            // Re-prompt once per app launch whenever OS notification permission is still off
+            // (no longer permanently suppressed by tapping "稍後再說").
             notificationGuideShownThisSession = true;
             showNotificationPermissionSheet();
         } catch (Throwable ignored) {
@@ -3066,16 +3482,7 @@ public class MainActivity extends Activity {
             lBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F1F5F9"));
             lBg.setCornerRadius(dp(999));
             laterBtn.setBackground(lBg);
-            laterBtn.setOnClickListener(v -> {
-                try {
-                    getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
-                            .edit()
-                            .putBoolean(KEY_NOTIF_GUIDE_DISMISSED, true)
-                            .apply();
-                } catch (Throwable ignored) {
-                }
-                sheet.dismiss();
-            });
+            laterBtn.setOnClickListener(v -> sheet.dismiss());
             LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lLp.rightMargin = dp(10);
@@ -3283,12 +3690,14 @@ public class MainActivity extends Activity {
             }
             mainHandler.postDelayed(this::triggerWebViewNoticeRefresh, 600L);
         }
+        HYJHomeWidgetProvider.requestUpdate(this);
     }
 
     @Override
     protected void onPause() {
         BroadcastNoticeManager.setForegroundNewNoticeListener(null);
         StudyStatsManager.onSessionPause(this);
+        HYJHomeWidgetProvider.requestUpdate(this);
         flushCookiesSafely();
         if (webView != null) {
             webView.onPause();

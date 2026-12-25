@@ -34,6 +34,10 @@ public class ScratchpadOverlayView extends FrameLayout {
         void onClose();
     }
 
+    public interface OnCaptureListener {
+        void onCaptureMistake();
+    }
+
     private static final int BG_TRANSPARENT = 0;
     private static final int BG_GRID = 1;
     private static final int BG_PAPER = 2;
@@ -70,6 +74,7 @@ public class ScratchpadOverlayView extends FrameLayout {
     private final TextView bgModeBtn;
     private final TextView undoBtn;
     private final TextView clearBtn;
+    private final TextView captureBtn;
     private final TextView doneBtn;
 
     private boolean darkMode = false;
@@ -77,6 +82,7 @@ public class ScratchpadOverlayView extends FrameLayout {
     private boolean thickPen = false;
     private int bgMode = BG_GRID; // Start on translucent graph grid (ideal for Karnaugh maps & binary!)
     private OnCloseListener closeListener;
+    private OnCaptureListener captureListener;
 
     public ScratchpadOverlayView(Context context) {
         super(context);
@@ -167,7 +173,7 @@ public class ScratchpadOverlayView extends FrameLayout {
         toolbar.addView(row1, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Row 2: Undo / Clear / Done
+        // Row 2: Undo / Clear / Save Mistake / Done
         LinearLayout row2 = new LinearLayout(context);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.setGravity(Gravity.CENTER_VERTICAL);
@@ -179,8 +185,8 @@ public class ScratchpadOverlayView extends FrameLayout {
         undoBtn.setText("↶ 復原");
         undoBtn.setGravity(Gravity.CENTER);
         undoBtn.setOnClickListener(v -> canvasView.undo());
-        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        uLp.rightMargin = dp(6);
+        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
+        uLp.rightMargin = dp(5);
         row2.addView(undoBtn, uLp);
 
         clearBtn = createToolChip(context);
@@ -190,9 +196,19 @@ public class ScratchpadOverlayView extends FrameLayout {
             canvasView.clear();
             Toast.makeText(getContext(), "已清空草稿板", Toast.LENGTH_SHORT).show();
         });
-        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        clLp.rightMargin = dp(6);
+        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
+        clLp.rightMargin = dp(5);
         row2.addView(clearBtn, clLp);
+
+        captureBtn = createToolChip(context);
+        captureBtn.setText("📸 存錯題");
+        captureBtn.setGravity(Gravity.CENTER);
+        captureBtn.setOnClickListener(v -> {
+            if (captureListener != null) captureListener.onCaptureMistake();
+        });
+        LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f);
+        capLp.rightMargin = dp(5);
+        row2.addView(captureBtn, capLp);
 
         doneBtn = createToolChip(context);
         doneBtn.setText("✓ 收起");
@@ -200,7 +216,7 @@ public class ScratchpadOverlayView extends FrameLayout {
         doneBtn.setOnClickListener(v -> {
             if (closeListener != null) closeListener.onClose();
         });
-        row2.addView(doneBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+        row2.addView(doneBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f));
 
         toolbar.addView(row2, r2Lp);
 
@@ -217,6 +233,19 @@ public class ScratchpadOverlayView extends FrameLayout {
 
     public void setOnCloseListener(OnCloseListener listener) {
         this.closeListener = listener;
+    }
+
+    public void setOnCaptureListener(OnCaptureListener listener) {
+        this.captureListener = listener;
+    }
+
+    /**
+     * Draws ONLY the scratchpad canvas (grid/ink strokes) without floating toolbars,
+     * for clean composite screenshots saved to the Mistake Photo Vault.
+     */
+    public void drawCanvasOnly(Canvas canvas) {
+        if (canvas == null || canvasView == null) return;
+        canvasView.draw(canvas);
     }
 
     public void setDarkMode(boolean dark) {
@@ -290,6 +319,19 @@ public class ScratchpadOverlayView extends FrameLayout {
         styleSubChip(bgModeBtn, false);
         styleSubChip(undoBtn, false);
         styleSubChip(clearBtn, true);
+
+        GradientDrawable capBg = new GradientDrawable();
+        capBg.setCornerRadius(dp(999));
+        if (darkMode) {
+            capBg.setColor(Color.argb(56, 245, 158, 11));
+            capBg.setStroke(dp(1), Color.argb(120, 251, 191, 36));
+            captureBtn.setTextColor(Color.parseColor("#FDE68A"));
+        } else {
+            capBg.setColor(Color.parseColor("#FEF3C7"));
+            capBg.setStroke(dp(1), Color.parseColor("#FCD34D"));
+            captureBtn.setTextColor(Color.parseColor("#B45309"));
+        }
+        captureBtn.setBackground(capBg);
 
         GradientDrawable doneBg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,

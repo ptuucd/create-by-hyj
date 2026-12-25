@@ -34,6 +34,7 @@ public class FloatingPetOverlayView extends FrameLayout {
     private final FrameLayout petPod;
     private final EEPetView petView;
     private final TextView levelBadge;
+    private final TextView comboBadge;
     private final TextView speechBubble;
     private final int touchSlop;
     private final int podSize;
@@ -101,6 +102,21 @@ public class FloatingPetOverlayView extends FrameLayout {
         petView.setCompactMode(true);
         petPod.addView(petView, new LayoutParams(podSize, podSize, Gravity.CENTER));
 
+        // Live Quiz Combo Pill Badge (floats at top of pet pod on 2+ answer streaks!)
+        comboBadge = new TextView(context);
+        comboBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        comboBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        comboBadge.setTextColor(Color.WHITE);
+        comboBadge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        comboBadge.setGravity(Gravity.CENTER);
+        comboBadge.setVisibility(GONE);
+        comboBadge.setElevation(dp(4));
+        LayoutParams cbLp = new LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        cbLp.topMargin = -dp(11);
+        petPod.addView(comboBadge, cbLp);
+
         levelBadge = new TextView(context);
         levelBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
         levelBadge.setTypeface(Typeface.DEFAULT_BOLD);
@@ -134,6 +150,9 @@ public class FloatingPetOverlayView extends FrameLayout {
         this.darkMode = dark;
         EEPetManager.PetState state = EEPetManager.getState(getContext());
         petView.updateState(state, dark, state.effectiveDisplayLevel());
+        int liveCombo = GamificationManager.getCurrentSessionCombo();
+        petView.setComboAuraTier(GamificationManager.computeComboTier(liveCombo));
+        updateComboBadge(liveCombo, false);
         levelBadge.setText("Lv." + state.level);
         applyThemeStyles();
     }
@@ -148,8 +167,70 @@ public class FloatingPetOverlayView extends FrameLayout {
     public void onQuizAnswered(boolean correct) {
         EEPetManager.QuizRewardResult res = EEPetManager.rewardQuizAnswer(getContext(), correct);
         refreshFromStore(darkMode);
-        petView.triggerReaction(correct ? EEPetView.REACTION_CORRECT : EEPetView.REACTION_WRONG);
-        showSpeechBubble(res.message, res.leveledUp ? 4200L : 2900L);
+        petView.setComboAuraTier(res.comboTier);
+        updateComboBadge(res.comboCount, true);
+
+        if (correct && res.comboTier >= 1) {
+            petView.triggerReaction(EEPetView.REACTION_COMBO);
+            try {
+                petPod.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            } catch (Throwable ignored) {
+            }
+        } else {
+            petView.triggerReaction(correct ? EEPetView.REACTION_CORRECT : EEPetView.REACTION_WRONG);
+        }
+
+        long dur = (res.leveledUp || (res.newlyUnlockedBadgeLabel != null && !res.newlyUnlockedBadgeLabel.isEmpty()))
+                ? 4400L : (res.comboTier >= 1 ? 3500L : 2900L);
+        showSpeechBubble(res.message, dur);
+    }
+
+    private void updateComboBadge(int combo, boolean animatePop) {
+        if (combo < 2) {
+            if (comboBadge.getVisibility() == VISIBLE) {
+                comboBadge.animate().cancel();
+                comboBadge.animate()
+                        .alpha(0f)
+                        .scaleX(0.75f)
+                        .scaleY(0.75f)
+                        .setDuration(160L)
+                        .withEndAction(() -> comboBadge.setVisibility(GONE))
+                        .start();
+            }
+            return;
+        }
+        String label = combo >= 10 ? ("👑 " + combo + "連神")
+                : (combo >= 5 ? ("🔥 " + combo + "連殺") : ("⚡ " + combo + "連擊"));
+        comboBadge.setText(label);
+
+        GradientDrawable cbBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                combo >= 10
+                        ? new int[]{Color.parseColor("#EAB308"), Color.parseColor("#DC2626")}
+                        : (combo >= 5
+                        ? new int[]{Color.parseColor("#F97316"), Color.parseColor("#EF4444")}
+                        : new int[]{Color.parseColor("#0284C7"), Color.parseColor("#4F46E5")})
+        );
+        cbBg.setCornerRadius(dp(999));
+        cbBg.setStroke(dp(1), Color.argb(210, 255, 255, 255));
+        comboBadge.setBackground(cbBg);
+
+        comboBadge.animate().cancel();
+        comboBadge.setVisibility(VISIBLE);
+        comboBadge.setAlpha(1f);
+        if (animatePop) {
+            comboBadge.setScaleX(1.32f);
+            comboBadge.setScaleY(1.32f);
+            comboBadge.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(240L)
+                    .setInterpolator(new DecelerateInterpolator(1.8f))
+                    .start();
+        } else {
+            comboBadge.setScaleX(1f);
+            comboBadge.setScaleY(1f);
+        }
     }
 
     private void applyThemeStyles() {

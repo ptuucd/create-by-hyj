@@ -55,6 +55,7 @@ public final class EEPetManager {
     private static final String KEY_ADMIN_LABEL = "pet_admin_session_label";
 
     public static final int MAX_LEVEL = 10;
+    public static final int MAX_BACKDROP_ID = 13; // 1..10 level-unlocked, 11..13 blind-box exclusive
     public static final int MAX_BONUS_CHARGE = 45;
     public static final long PAT_REWARD_COOLDOWN_MS = 30_000L;
     public static final int MAX_DAILY_PAT_REWARDS = 5;
@@ -105,7 +106,10 @@ public final class EEPetManager {
             "🌸 月下櫻庭",
             "💠 量子視界",
             "🪐 深空星雲",
-            "👑 創世極光殿"
+            "👑 創世極光殿",
+            "❄️ 極光聖誕雪夜",
+            "🌌 賽博雨夜霓虹",
+            "🌋 雷霆熔岩殿堂"
     };
 
     public static final String[] STAGE_TRAITS = {
@@ -127,7 +131,9 @@ public final class EEPetManager {
             "🌌 量子幻紫",
             "💚 駭客翡翠",
             "👑 聖耀黑金",
-            "❄️ 冰霜極光"
+            "❄️ 冰霜極光",
+            "🎄 聖誕暖紅金",
+            "🌈 幻彩全息霓虹"
     };
 
     public static final String[] BODY_STYLE_NAMES = {
@@ -144,7 +150,7 @@ public final class EEPetManager {
             "😎 酷炫墨鏡"
     };
 
-    // Headpieces: 0=Auto, 1=None, 2..6=Specific Badass Headgear
+    // Headpieces: 0=Auto, 1=None, 2..6=Level-unlocked, 7..9=Blind-Box / Christmas Limited (-1)
     public static final String[] HEAD_STYLE_NAMES = {
             "⚡ 依等級自動",
             "🚫 無頭飾",
@@ -152,11 +158,14 @@ public final class EEPetManager {
             "👑 雷皇王冠",
             "⚡ 雷神額飾",
             "😈 賽博電角",
-            "💫 量子光環"
+            "💫 量子光環",
+            "🎅 聖誕雷電帽",
+            "🦌 極光馴鹿角",
+            "🕶️ 全息電音冠"
     };
-    public static final int[] HEAD_UNLOCK_LEVELS = {1, 1, 2, 3, 6, 7, 9};
+    public static final int[] HEAD_UNLOCK_LEVELS = {1, 1, 2, 3, 6, 7, 9, -1, -1, -1};
 
-    // Back Gear / Weapons: 0=Auto, 1=None, 2..6=Specific Badass Back Equipment
+    // Back Gear / Weapons: 0=Auto, 1=None, 2..6=Level-unlocked, 7..9=Blind-Box / Christmas Limited (-1)
     public static final String[] BACK_STYLE_NAMES = {
             "⚡ 依等級自動",
             "🚫 無背飾",
@@ -164,9 +173,12 @@ public final class EEPetManager {
             "🪽 機械光翼",
             "⚔️ 雙雷光刃",
             "💠 浮游光翼砲",
-            "⭕ 雷紋神輪"
+            "⭕ 雷紋神輪",
+            "🎄 聖誕星願光環",
+            "🦋 量子電漿蝶翼",
+            "⚔️ 雷神六劍陣"
     };
-    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10};
+    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10, -1, -1, -1};
 
     public static final String[] ACCESSORY_STYLE_NAMES = {
             "⚡ 依等級自動",
@@ -244,14 +256,14 @@ public final class EEPetManager {
     }
 
     public static final class PetAppearance {
-        public final int colorTheme;      // 0..5
+        public final int colorTheme;      // 0..5 default, 6..7 blind-box
         public final int bodyStyle;       // 0..3
         public final int eyeStyle;        // 0..3
         public final int accessoryStyle;  // legacy 0..4
         public final int equippedFormLv;  // 0 = auto highest, 1..10 = locked unlocked form
-        public final int backgroundStyle; // 0 = follow level, 1..10 = unlocked scenic backdrop
-        public final int headStyle;       // 0 = auto, 1 = none, 2..6 = headpiece
-        public final int backStyle;       // 0 = auto, 1 = none, 2..6 = back gear
+        public final int backgroundStyle; // 0 = follow level, 1..10 = level backdrop, 11..13 = blind-box backdrop
+        public final int headStyle;       // 0 = auto, 1 = none, 2..6 = level headpiece, 7..9 = blind-box headpiece
+        public final int backStyle;       // 0 = auto, 1 = none, 2..6 = level back gear, 7..9 = blind-box back gear
 
         public PetAppearance(int colorTheme, int bodyStyle, int eyeStyle,
                              int accessoryStyle, int equippedFormLv) {
@@ -271,7 +283,7 @@ public final class EEPetManager {
             this.eyeStyle = clamp(eyeStyle, 0, EYE_STYLE_NAMES.length - 1);
             this.accessoryStyle = clamp(accessoryStyle, 0, ACCESSORY_STYLE_NAMES.length - 1);
             this.equippedFormLv = clamp(equippedFormLv, 0, MAX_LEVEL);
-            this.backgroundStyle = clamp(backgroundStyle, 0, MAX_LEVEL);
+            this.backgroundStyle = clamp(backgroundStyle, 0, MAX_BACKDROP_ID);
             this.headStyle = clamp(headStyle, 0, HEAD_STYLE_NAMES.length - 1);
             this.backStyle = clamp(backStyle, 0, BACK_STYLE_NAMES.length - 1);
         }
@@ -284,6 +296,9 @@ public final class EEPetManager {
         }
 
         public int resolveBackdropLevel(int actualLevel) {
+            if (backgroundStyle > MAX_LEVEL && backgroundStyle <= MAX_BACKDROP_ID) {
+                return backgroundStyle;
+            }
             if (backgroundStyle >= 1 && backgroundStyle <= actualLevel) {
                 return backgroundStyle;
             }
@@ -293,7 +308,8 @@ public final class EEPetManager {
         public int resolveEffectiveHead(int actualLevel, int displayLevel) {
             if (headStyle == 1) return 1;
             if (headStyle >= 2 && headStyle < HEAD_UNLOCK_LEVELS.length) {
-                if (actualLevel >= HEAD_UNLOCK_LEVELS[headStyle]) {
+                int req = HEAD_UNLOCK_LEVELS[headStyle];
+                if (req < 0 || actualLevel >= req) {
                     return headStyle;
                 }
             }
@@ -303,7 +319,8 @@ public final class EEPetManager {
         public int resolveEffectiveBack(int actualLevel, int displayLevel) {
             if (backStyle == 1) return 1;
             if (backStyle >= 2 && backStyle < BACK_UNLOCK_LEVELS.length) {
-                if (actualLevel >= BACK_UNLOCK_LEVELS[backStyle]) {
+                int req = BACK_UNLOCK_LEVELS[backStyle];
+                if (req < 0 || actualLevel >= req) {
                     return backStyle;
                 }
             }
@@ -397,13 +414,21 @@ public final class EEPetManager {
         public final boolean leveledUp;
         public final int newLevel;
         public final String newStageTitle;
+        public final int comboCount;
+        public final int comboTier;
+        public final String newlyUnlockedBadgeLabel;
 
-        QuizRewardResult(String message, int expGained, boolean leveledUp, int newLevel, String newStageTitle) {
+        QuizRewardResult(String message, int expGained, boolean leveledUp, int newLevel,
+                         String newStageTitle, int comboCount, int comboTier,
+                         String newlyUnlockedBadgeLabel) {
             this.message = message;
             this.expGained = expGained;
             this.leveledUp = leveledUp;
             this.newLevel = newLevel;
             this.newStageTitle = newStageTitle;
+            this.comboCount = comboCount;
+            this.comboTier = comboTier;
+            this.newlyUnlockedBadgeLabel = newlyUnlockedBadgeLabel;
         }
     }
 
@@ -471,7 +496,7 @@ public final class EEPetManager {
                 + Math.min(MAX_BONUS_CHARGE, bonusCharge) - decay;
         int battery = Math.max(15, Math.min(100, rawBattery));
 
-        PetAppearance appearance = loadAppearance(prefs);
+        PetAppearance appearance = loadAppearance(ctx, prefs, level);
 
         return new PetState(
                 name,
@@ -488,19 +513,40 @@ public final class EEPetManager {
         );
     }
 
-    private static PetAppearance loadAppearance(SharedPreferences prefs) {
+    private static PetAppearance loadAppearance(Context ctx, SharedPreferences prefs, int level) {
         int legacyAcc = prefs.getInt(KEY_ACCESSORY_STYLE, 0);
         int defaultHead = (legacyAcc == 4) ? 1 : 0;
         int defaultBack = (legacyAcc == 4) ? 1 : 0;
+
+        int colorTheme = prefs.getInt(KEY_COLOR_THEME, 0);
+        int bgStyle = prefs.getInt(KEY_BACKGROUND_STYLE, 0);
+        int headStyle = prefs.getInt(KEY_HEAD_STYLE, defaultHead);
+        int backStyle = prefs.getInt(KEY_BACK_STYLE, defaultBack);
+
+        if (colorTheme > 5 && !GamificationManager.isColorThemeUnlocked(ctx, colorTheme)) {
+            colorTheme = 0;
+        }
+        if (bgStyle > MAX_LEVEL && !GamificationManager.isBackdropUnlocked(ctx, bgStyle, level)) {
+            bgStyle = 0;
+        }
+        if (headStyle >= 2 && headStyle < HEAD_UNLOCK_LEVELS.length && HEAD_UNLOCK_LEVELS[headStyle] < 0
+                && !GamificationManager.isHeadUnlocked(ctx, headStyle, level)) {
+            headStyle = 0;
+        }
+        if (backStyle >= 2 && backStyle < BACK_UNLOCK_LEVELS.length && BACK_UNLOCK_LEVELS[backStyle] < 0
+                && !GamificationManager.isBackUnlocked(ctx, backStyle, level)) {
+            backStyle = 0;
+        }
+
         return new PetAppearance(
-                prefs.getInt(KEY_COLOR_THEME, 0),
+                colorTheme,
                 prefs.getInt(KEY_BODY_STYLE, 0),
                 prefs.getInt(KEY_EYE_STYLE, 0),
                 legacyAcc,
                 prefs.getInt(KEY_EQUIPPED_FORM_LV, 0),
-                prefs.getInt(KEY_BACKGROUND_STYLE, 0),
-                prefs.getInt(KEY_HEAD_STYLE, defaultHead),
-                prefs.getInt(KEY_BACK_STYLE, defaultBack)
+                bgStyle,
+                headStyle,
+                backStyle
         );
     }
 
@@ -524,7 +570,7 @@ public final class EEPetManager {
                 .putInt(KEY_EYE_STYLE, clamp(eyeStyle, 0, EYE_STYLE_NAMES.length - 1))
                 .putInt(KEY_ACCESSORY_STYLE, clamp(accessoryStyle, 0, ACCESSORY_STYLE_NAMES.length - 1))
                 .putInt(KEY_EQUIPPED_FORM_LV, clamp(equippedFormLv, 0, MAX_LEVEL))
-                .putInt(KEY_BACKGROUND_STYLE, clamp(backgroundStyle, 0, MAX_LEVEL))
+                .putInt(KEY_BACKGROUND_STYLE, clamp(backgroundStyle, 0, MAX_BACKDROP_ID))
                 .putInt(KEY_HEAD_STYLE, clamp(headStyle, 0, HEAD_STYLE_NAMES.length - 1))
                 .putInt(KEY_BACK_STYLE, clamp(backStyle, 0, BACK_STYLE_NAMES.length - 1))
                 .apply();
@@ -540,7 +586,7 @@ public final class EEPetManager {
     public static synchronized void setBackgroundStyle(Context ctx, int backgroundStyle) {
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putInt(KEY_BACKGROUND_STYLE, clamp(backgroundStyle, 0, MAX_LEVEL))
+                .putInt(KEY_BACKGROUND_STYLE, clamp(backgroundStyle, 0, MAX_BACKDROP_ID))
                 .apply();
     }
 
@@ -706,12 +752,14 @@ public final class EEPetManager {
         String today = todayDateKey();
 
         int prevLevel = getState(ctx).level;
+        GamificationManager.ComboEventResult combo = GamificationManager.recordQuizAnswer(ctx, correct);
+
         String savedDate = prefs.getString(KEY_QUIZ_REWARD_DATE, "");
         int todayEarned = today.equals(savedDate) ? prefs.getInt(KEY_QUIZ_REWARD_EXP, 0) : 0;
         long lastQuizMs = prefs.getLong(KEY_LAST_QUIZ_REWARD_MS, 0L);
 
-        int desiredExp = correct ? 2 : 1;
-        int chargeGain = correct ? 2 : 1;
+        int desiredExp = correct ? (2 + combo.extraComboExp) : 1;
+        int chargeGain = correct ? (combo.comboTier >= 2 ? 4 : 2) : 1;
         int awarded = 0;
 
         boolean cooldownOk = (lastQuizMs == 0L) || (now - lastQuizMs >= QUIZ_ANSWER_COOLDOWN_MS);
@@ -731,18 +779,37 @@ public final class EEPetManager {
 
         PetState after = getState(ctx);
         boolean leveledUp = after.level > prevLevel;
-        String baseQuote = correct
-                ? QUOTES_QUIZ_CORRECT[RANDOM.nextInt(QUOTES_QUIZ_CORRECT.length)]
-                : QUOTES_QUIZ_WRONG[RANDOM.nextInt(QUOTES_QUIZ_WRONG.length)];
+        if (leveledUp) {
+            GamificationManager.evaluateAndUnlockAchievements(ctx);
+        }
+
+        String badgeLabel = "";
+        if (combo.newlyUnlockedBadges != null && !combo.newlyUnlockedBadges.isEmpty()) {
+            GamificationManager.BadgeDef b = combo.newlyUnlockedBadges.get(0);
+            badgeLabel = b.icon + " 解鎖成就「" + b.name + "」";
+        }
+
+        String baseQuote;
+        if (correct && combo.comboTier >= 1 && combo.comboHeadline != null && !combo.comboHeadline.isEmpty()) {
+            baseQuote = combo.comboHeadline;
+        } else {
+            baseQuote = correct
+                    ? QUOTES_QUIZ_CORRECT[RANDOM.nextInt(QUOTES_QUIZ_CORRECT.length)]
+                    : QUOTES_QUIZ_WRONG[RANDOM.nextInt(QUOTES_QUIZ_WRONG.length)];
+        }
+
         String msg;
         if (leveledUp) {
             msg = "🎉 進化解鎖！Lv." + after.level + " " + after.stageTitle + " ⚡";
+        } else if (!badgeLabel.isEmpty()) {
+            msg = "🏆 " + badgeLabel + (awarded > 0 ? " (+" + awarded + " EXP)" : "");
         } else if (awarded > 0) {
             msg = baseQuote + " (+" + awarded + " EXP)";
         } else {
             msg = baseQuote;
         }
-        return new QuizRewardResult(msg, awarded, leveledUp, after.level, after.stageTitle);
+        return new QuizRewardResult(msg, awarded, leveledUp, after.level, after.stageTitle,
+                combo.currentCombo, combo.comboTier, badgeLabel);
     }
 
     /**
@@ -758,6 +825,7 @@ public final class EEPetManager {
 
         int prevLevel = getState(ctx).level;
         int pats = prefs.getInt(KEY_PATS, 0) + 1;
+        GamificationManager.recordPetPat(ctx);
 
         long winStart = prefs.getLong(KEY_RECENT_TAP_WINDOW_MS, 0L);
         int burst = prefs.getInt(KEY_RECENT_TAP_BURST, 0);
@@ -795,6 +863,9 @@ public final class EEPetManager {
 
         PetState after = getState(ctx);
         boolean leveledUp = after.level > prevLevel;
+        if (leveledUp) {
+            GamificationManager.evaluateAndUnlockAchievements(ctx);
+        }
         int remainingToday = Math.max(0, MAX_DAILY_PAT_REWARDS - dailyUsed);
 
         String quote;

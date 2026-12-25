@@ -8,4 +8,5 @@
     <string name="shortcut_space_long">開啟版主小空間</string>
     <string name="shortcut_reminder_short">刷題提醒</string>
     <string name="shortcut_reminder_long">管理自訂刷題提醒</string>
+    <string name="widget_desc">段考倒數、連續刷題打卡與你的 EE 電子寵物桌面小工具</string>
 </resources>

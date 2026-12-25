@@ -23,6 +23,10 @@ public final class ApkFileProvider extends ContentProvider {
     private static final String UPDATE_FILE_NAME = "HYJ-Quiz-update.apk";
     private static final String APK_MIME = "application/vnd.android.package-archive";
 
+    private static final String SHARE_DIR_NAME = "share_cards";
+    private static final String SHARE_CARD_FILE_NAME = "HYJ-Study-Card.png";
+    private static final String PNG_MIME = "image/png";
+
     public static File getUpdateApkFile(Context context) {
         File dir = new File(context.getCacheDir(), UPDATE_DIR_NAME);
         if (!dir.exists()) {
@@ -37,6 +41,23 @@ public final class ApkFileProvider extends ContentProvider {
                 .scheme("content")
                 .authority(AUTHORITY)
                 .appendPath(UPDATE_FILE_NAME)
+                .build();
+    }
+
+    public static File getShareCardFile(Context context) {
+        File dir = new File(context.getCacheDir(), SHARE_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return new File(dir, SHARE_CARD_FILE_NAME);
+    }
+
+    public static Uri getShareCardUri(Context context) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath(SHARE_CARD_FILE_NAME)
                 .build();
     }
 
@@ -56,18 +77,24 @@ public final class ApkFileProvider extends ContentProvider {
         }
     }
 
-    private File resolveStrictApkFile(Uri uri) throws FileNotFoundException {
+    private File resolveStrictFile(Uri uri) throws FileNotFoundException {
         Context ctx = getContext();
         if (ctx == null || uri == null) {
             throw new FileNotFoundException("Invalid provider context or URI");
         }
         String lastSegment = uri.getLastPathSegment();
-        if (!UPDATE_FILE_NAME.equals(lastSegment)) {
+        final File dir;
+        final File file;
+        if (UPDATE_FILE_NAME.equals(lastSegment)) {
+            dir = new File(ctx.getCacheDir(), UPDATE_DIR_NAME);
+            file = getUpdateApkFile(ctx);
+        } else if (SHARE_CARD_FILE_NAME.equals(lastSegment)) {
+            dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
+            file = getShareCardFile(ctx);
+        } else {
             throw new FileNotFoundException("Disallowed file path");
         }
-        File file = getUpdateApkFile(ctx);
         try {
-            File dir = new File(ctx.getCacheDir(), UPDATE_DIR_NAME);
             String canonicalDir = dir.getCanonicalPath();
             String canonicalFile = file.getCanonicalPath();
             if (!canonicalFile.startsWith(canonicalDir + File.separator)) {
@@ -79,7 +106,7 @@ public final class ApkFileProvider extends ContentProvider {
             throw new FileNotFoundException("Canonical path check failed");
         }
         if (!file.exists() || !file.isFile() || file.length() <= 0L) {
-            throw new FileNotFoundException("Update APK not found");
+            throw new FileNotFoundException("Requested file not found");
         }
         return file;
     }
@@ -91,6 +118,9 @@ public final class ApkFileProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
+        if (uri != null && SHARE_CARD_FILE_NAME.equals(uri.getLastPathSegment())) {
+            return PNG_MIME;
+        }
         return APK_MIME;
     }
 
@@ -98,7 +128,8 @@ public final class ApkFileProvider extends ContentProvider {
     public Cursor query(Uri uri, String[] projection, String selection,
                         String[] selectionArgs, String sortOrder) {
         try {
-            File file = resolveStrictApkFile(uri);
+            File file = resolveStrictFile(uri);
+            String displayName = file.getName();
             String[] cols = (projection != null && projection.length > 0)
                     ? projection
                     : new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
@@ -106,7 +137,7 @@ public final class ApkFileProvider extends ContentProvider {
             Object[] row = new Object[cols.length];
             for (int i = 0; i < cols.length; i++) {
                 if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) {
-                    row[i] = UPDATE_FILE_NAME;
+                    row[i] = displayName;
                 } else if (OpenableColumns.SIZE.equals(cols[i])) {
                     row[i] = file.length();
                 } else {
@@ -125,7 +156,7 @@ public final class ApkFileProvider extends ContentProvider {
         if (mode == null || !"r".equals(mode)) {
             throw new SecurityException("Read-only provider");
         }
-        File file = resolveStrictApkFile(uri);
+        File file = resolveStrictFile(uri);
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
