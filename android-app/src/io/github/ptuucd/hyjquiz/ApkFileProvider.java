@@ -11,10 +11,13 @@ import android.provider.OpenableColumns;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Minimal, dependency-free, strictly scoped ContentProvider for handing a freshly downloaded
- * update APK from internal cache to Android's system PackageInstaller on API 24+.
+ * update APK or shareable study artifact from internal cache to Android apps on API 24+.
  */
 public final class ApkFileProvider extends ContentProvider {
 
@@ -29,8 +32,8 @@ public final class ApkFileProvider extends ContentProvider {
     private static final String PNG_MIME = "image/png";
 
     private static final String BACKUP_DIR_NAME = "backups";
-    private static final String BACKUP_FILE_NAME = "HYJ-Quiz-Backup.hyjbackup.json";
-    private static final String JSON_MIME = "application/json";
+    private static final String BACKUP_FILE_NAME = "HYJ-Quiz-Backup.hyjbackup";
+    private static final String BACKUP_MIME = "application/octet-stream";
 
     public static File getUpdateApkFile(Context context) {
         File dir = new File(context.getCacheDir(), UPDATE_DIR_NAME);
@@ -100,6 +103,59 @@ public final class ApkFileProvider extends ContentProvider {
                 .build();
     }
 
+    /**
+     * Creates a sibling temp file so callers can write & atomically swap cache files without
+     * corrupting an open ParcelFileDescriptor held by an external sharing app.
+     */
+    public static File createAtomicTempFile(File targetFile) {
+        File parent = targetFile.getParentFile();
+        if (parent != null && !parent.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+        return new File(parent, targetFile.getName() + "." + System.nanoTime() + ".tmp");
+    }
+
+    public static boolean commitAtomicTempFile(File tmpFile, File targetFile) {
+        if (tmpFile == null || targetFile == null || !tmpFile.exists() || tmpFile.length() <= 0L) {
+            if (tmpFile != null && tmpFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmpFile.delete();
+            }
+            return false;
+        }
+        if (tmpFile.renameTo(targetFile)) {
+            return true;
+        }
+        if (targetFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            targetFile.delete();
+        }
+        boolean ok = tmpFile.renameTo(targetFile);
+        if (!ok && tmpFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            tmpFile.delete();
+        }
+        return ok;
+    }
+
+    public static boolean writeAtomically(File targetFile, byte[] data) throws Exception {
+        if (targetFile == null || data == null || data.length == 0) return false;
+        File tmp = createAtomicTempFile(targetFile);
+        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+            fos.write(data);
+            fos.flush();
+        } catch (Throwable t) {
+            if (tmp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+            if (t instanceof Exception) throw (Exception) t;
+            throw new RuntimeException(t);
+        }
+        return commitAtomicTempFile(tmp, targetFile);
+    }
+
     public static void cleanupCachedApk(Context context) {
         try {
             File dir = new File(context.getCacheDir(), UPDATE_DIR_NAME);
@@ -116,24 +172,31 @@ public final class ApkFileProvider extends ContentProvider {
         }
     }
 
+    private static String extractSinglePathSegment(Uri uri) {
+        if (uri == null) return null;
+        List<String> segs = uri.getPathSegments();
+        if (segs == null || segs.size() != 1) return null;
+        return segs.get(0);
+    }
+
     private File resolveStrictFile(Uri uri) throws FileNotFoundException {
         Context ctx = getContext();
         if (ctx == null || uri == null) {
             throw new FileNotFoundException("Invalid provider context or URI");
         }
-        String lastSegment = uri.getLastPathSegment();
+        String singleSeg = extractSinglePathSegment(uri);
         final File dir;
         final File file;
-        if (UPDATE_FILE_NAME.equals(lastSegment)) {
+        if (UPDATE_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), UPDATE_DIR_NAME);
             file = getUpdateApkFile(ctx);
-        } else if (SHARE_CARD_FILE_NAME.equals(lastSegment)) {
+        } else if (SHARE_CARD_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
             file = getShareCardFile(ctx);
-        } else if (SCRATCHPAD_FILE_NAME.equals(lastSegment)) {
+        } else if (SCRATCHPAD_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
             file = getScratchpadShareFile(ctx);
-        } else if (BACKUP_FILE_NAME.equals(lastSegment)) {
+        } else if (BACKUP_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), BACKUP_DIR_NAME);
             file = getBackupShareFile(ctx);
         } else {
@@ -163,14 +226,17 @@ public final class ApkFileProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        String seg = uri != null ? uri.getLastPathSegment() : null;
+        String seg = extractSinglePathSegment(uri);
         if (SHARE_CARD_FILE_NAME.equals(seg) || SCRATCHPAD_FILE_NAME.equals(seg)) {
             return PNG_MIME;
         }
         if (BACKUP_FILE_NAME.equals(seg)) {
-            return JSON_MIME;
+            return BACKUP_MIME;
         }
-        return APK_MIME;
+        if (UPDATE_FILE_NAME.equals(seg)) {
+            return APK_MIME;
+        }
+        return null;
     }
 
     @Override
@@ -179,21 +245,27 @@ public final class ApkFileProvider extends ContentProvider {
         try {
             File file = resolveStrictFile(uri);
             String displayName = file.getName();
-            String[] cols = (projection != null && projection.length > 0)
+            String mimeType = getType(uri);
+            String[] requested = (projection != null && projection.length > 0)
                     ? projection
                     : new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
-            MatrixCursor cursor = new MatrixCursor(cols, 1);
-            Object[] row = new Object[cols.length];
-            for (int i = 0; i < cols.length; i++) {
-                if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) {
-                    row[i] = displayName;
-                } else if (OpenableColumns.SIZE.equals(cols[i])) {
-                    row[i] = file.length();
-                } else {
-                    row[i] = null;
+
+            List<String> validCols = new ArrayList<>();
+            List<Object> validVals = new ArrayList<>();
+            for (String col : requested) {
+                if (OpenableColumns.DISPLAY_NAME.equals(col)) {
+                    validCols.add(col);
+                    validVals.add(displayName);
+                } else if (OpenableColumns.SIZE.equals(col)) {
+                    validCols.add(col);
+                    validVals.add(file.length());
+                } else if ("mime_type".equals(col)) {
+                    validCols.add(col);
+                    validVals.add(mimeType);
                 }
             }
-            cursor.addRow(row);
+            MatrixCursor cursor = new MatrixCursor(validCols.toArray(new String[0]), 1);
+            cursor.addRow(validVals.toArray(new Object[0]));
             return cursor;
         } catch (Throwable ignored) {
             return null;

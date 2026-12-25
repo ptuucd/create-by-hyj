@@ -211,10 +211,17 @@ public final class SoundFxManager {
         return true;
     }
 
+    private static final java.util.concurrent.atomic.AtomicLong latestPlaySeq =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+
     private static void playAsync(Context ctx, final double[][] notes) {
         if (!shouldAudiblyPlay(ctx)) return;
+        final long mySeq = latestPlaySeq.incrementAndGet();
         try {
-            AUDIO_EXECUTOR.execute(() -> playPcmBlocking(synthesizeToneSequence(notes)));
+            AUDIO_EXECUTOR.execute(() -> {
+                if (latestPlaySeq.get() != mySeq) return; // drop stale queued sounds on rapid taps!
+                playPcmBlocking(synthesizeToneSequence(notes), mySeq);
+            });
         } catch (Throwable ignored) {
         }
     }
@@ -246,12 +253,13 @@ public final class SoundFxManager {
                 double env;
                 if (i < attack) {
                     env = i / (double) attack;
-                } else if (i > len - release) {
-                    env = Math.max(0.0, (len - i) / (double) release);
                 } else {
-                    // Gentle natural acoustic decay during sustain
+                    // Continuous gentle acoustic decay smoothly scaled by release ramp (zero click discontinuity)
                     double sustainFrac = (i - attack) / (double) Math.max(1, len - attack);
                     env = 1.0 - 0.30 * sustainFrac;
+                    if (i > len - release) {
+                        env *= Math.max(0.0, (len - i) / (double) release);
+                    }
                 }
                 // Warm fundamental sine + gentle 2nd & 3rd bell harmonics
                 double wave = Math.sin(2.0 * Math.PI * freq * t) * (1.0 - 0.25 * harm)
@@ -266,11 +274,18 @@ public final class SoundFxManager {
         return pcm;
     }
 
-    private static void playPcmBlocking(short[] pcm) {
+    private static void playPcmBlocking(short[] pcm, long seq) {
         if (pcm == null || pcm.length == 0) return;
         AudioTrack track = null;
         try {
-            int byteLen = pcm.length * 2;
+            int rawByteLen = pcm.length * 2;
+            int minBuf = AudioTrack.getMinBufferSize(
+                    SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            int bufBytes = (minBuf > 0) ? Math.max(rawByteLen, minBuf) : rawByteLen;
+            if ((bufBytes & 1) != 0) bufBytes++;
+            short[] writeBuf = (bufBytes > rawByteLen)
+                    ? java.util.Arrays.copyOf(pcm, bufBytes / 2) : pcm;
+
             AudioAttributes attrs = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_GAME)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -283,17 +298,37 @@ public final class SoundFxManager {
             track = new AudioTrack.Builder()
                     .setAudioAttributes(attrs)
                     .setAudioFormat(fmt)
-                    .setBufferSizeInBytes(byteLen)
+                    .setBufferSizeInBytes(bufBytes)
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build();
-            int written = track.write(pcm, 0, pcm.length);
+            if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                return;
+            }
+            int written = track.write(writeBuf, 0, writeBuf.length);
             if (written > 0) {
                 track.play();
-                long durMs = Math.max(40L, (pcm.length * 1000L) / SAMPLE_RATE + 35L);
-                try {
-                    Thread.sleep(durMs);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
+                long nominalMs = Math.max(40L, (pcm.length * 1000L) / SAMPLE_RATE);
+                long minWaitUntil = System.currentTimeMillis() + nominalMs + 15L;
+                long hardDeadline = System.currentTimeMillis() + nominalMs + 260L;
+                while (System.currentTimeMillis() < hardDeadline && latestPlaySeq.get() == seq) {
+                    long now = System.currentTimeMillis();
+                    if (now >= minWaitUntil) {
+                        try {
+                            if (track.getPlaybackHeadPosition() >= pcm.length) {
+                                break;
+                            }
+                        } catch (Throwable ignored) {
+                            break;
+                        }
+                    }
+                    long rem = hardDeadline - now;
+                    if (rem <= 0L) break;
+                    try {
+                        Thread.sleep(Math.min(18L, rem));
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
                 }
             }
         } catch (Throwable ignored) {
@@ -311,9 +346,21 @@ public final class SoundFxManager {
         }
     }
 
+    static boolean shouldVibrate(Context ctx) {
+        if (!isHapticsEnabled(ctx)) return false;
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
     @SuppressWarnings("deprecation")
     private static void vibrateOneShot(Context ctx, long ms, int amplitude) {
-        if (!isHapticsEnabled(ctx)) return;
+        if (!shouldVibrate(ctx)) return;
         try {
             Vibrator vib = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
             if (vib == null || !vib.hasVibrator()) return;
@@ -328,7 +375,7 @@ public final class SoundFxManager {
 
     @SuppressWarnings("deprecation")
     private static void vibratePattern(Context ctx, long[] timings, int[] amplitudes) {
-        if (!isHapticsEnabled(ctx)) return;
+        if (!shouldVibrate(ctx)) return;
         try {
             Vibrator vib = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
             if (vib == null || !vib.hasVibrator()) return;

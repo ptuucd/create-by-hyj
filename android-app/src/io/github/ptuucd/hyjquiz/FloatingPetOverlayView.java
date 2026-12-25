@@ -58,9 +58,11 @@ public class FloatingPetOverlayView extends FrameLayout {
     private final Runnable longPressRunnable = () -> {
         longPressTriggered = true;
         dragging = false;
-        try {
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-        } catch (Throwable ignored) {
+        if (SoundFxManager.shouldVibrate(getContext())) {
+            try {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            } catch (Throwable ignored) {
+            }
         }
         if (actionListener != null) {
             actionListener.onLongPressCompanion();
@@ -180,10 +182,6 @@ public class FloatingPetOverlayView extends FrameLayout {
 
         if (correct && res.comboTier >= 1) {
             petView.triggerReaction(EEPetView.REACTION_COMBO);
-            try {
-                petPod.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            } catch (Throwable ignored) {
-            }
         } else {
             petView.triggerReaction(correct ? EEPetView.REACTION_CORRECT : EEPetView.REACTION_WRONG);
         }
@@ -377,10 +375,6 @@ public class FloatingPetOverlayView extends FrameLayout {
     }
 
     private void handleShortTap() {
-        try {
-            petPod.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-        } catch (Throwable ignored) {
-        }
         EEPetManager.TapResult res = EEPetManager.onPetTappedDetailed(getContext());
         if (res.leveledUp) {
             SoundFxManager.playLevelUp(getContext());

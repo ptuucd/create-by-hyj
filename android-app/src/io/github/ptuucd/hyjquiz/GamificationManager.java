@@ -437,17 +437,19 @@ public final class GamificationManager {
 
     // ==================== Initialization & Daily Reset ====================
 
-    public static synchronized void ensureInitialized(Context ctx) {
-        if (ctx == null) return;
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        if (!prefs.getBoolean(KEY_WELCOME_GIFT_V160, false)) {
-            int curTickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
-            prefs.edit()
-                    .putBoolean(KEY_WELCOME_GIFT_V160, true)
-                    .putInt(KEY_GACHA_TICKETS, curTickets + 1) // 1 starter experience ticket
-                    .apply();
+    public static void ensureInitialized(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            if (!prefs.getBoolean(KEY_WELCOME_GIFT_V160, false)) {
+                int curTickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
+                prefs.edit()
+                        .putBoolean(KEY_WELCOME_GIFT_V160, true)
+                        .putInt(KEY_GACHA_TICKETS, curTickets + 1) // 1 starter experience ticket
+                        .apply();
+            }
+            ensureTodayQuests(prefs);
         }
-        ensureTodayQuests(prefs);
     }
 
     private static void ensureTodayQuests(SharedPreferences prefs) {
@@ -467,270 +469,320 @@ public final class GamificationManager {
 
     // ==================== Gameplay Event Recording ====================
 
-    public static synchronized int getCurrentSessionCombo() {
-        return sessionQuizCombo;
+    public static int getCurrentSessionCombo() {
+        synchronized (EEPetManager.STATE_LOCK) {
+            return sessionQuizCombo;
+        }
     }
 
-    public static synchronized int getBestCombo(Context ctx) {
-        if (ctx == null) return sessionQuizCombo;
-        return Math.max(sessionQuizCombo,
-                ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_BEST_COMBO, 0));
-    }
-
-    public static synchronized int getTotalQuizAnswered(Context ctx) {
-        if (ctx == null) return 0;
-        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_TOTAL_ANSWERED, 0);
-    }
-
-    public static synchronized int getTotalQuizCorrect(Context ctx) {
-        if (ctx == null) return 0;
-        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_TOTAL_CORRECT, 0);
-    }
-
-    public static synchronized ComboEventResult recordQuizAnswer(Context ctx, boolean correct) {
-        ensureInitialized(ctx);
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-
-        int totalAns = prefs.getInt(KEY_TOTAL_ANSWERED, 0) + 1;
-        int totalCor = prefs.getInt(KEY_TOTAL_CORRECT, 0) + (correct ? 1 : 0);
-        int dailyAns = prefs.getInt(KEY_DAILY_ANSWERS, 0) + 1;
-
-        if (correct) {
-            sessionQuizCombo++;
-        } else {
+    static void resetSessionCombo() {
+        synchronized (EEPetManager.STATE_LOCK) {
             sessionQuizCombo = 0;
         }
-        int bestCombo = Math.max(sessionQuizCombo, prefs.getInt(KEY_BEST_COMBO, 0));
-        int dailyBestCombo = Math.max(sessionQuizCombo, prefs.getInt(KEY_DAILY_BEST_COMBO, 0));
+    }
 
-        prefs.edit()
-                .putInt(KEY_TOTAL_ANSWERED, totalAns)
-                .putInt(KEY_TOTAL_CORRECT, totalCor)
-                .putInt(KEY_BEST_COMBO, bestCombo)
-                .putInt(KEY_DAILY_ANSWERS, dailyAns)
-                .putInt(KEY_DAILY_BEST_COMBO, dailyBestCombo)
-                .apply();
-
-        // Check time-of-day achievements on quiz answer
-        Calendar now = Calendar.getInstance();
-        int h = now.get(Calendar.HOUR_OF_DAY);
-        int m = now.get(Calendar.MINUTE);
-        List<BadgeDef> newly = new ArrayList<>();
-        if (isNightOwlHour(h)) {
-            maybeUnlockBadge(prefs, "night_owl", newly);
+    public static int getBestCombo(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return sessionQuizCombo;
+            return Math.max(sessionQuizCombo,
+                    ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_BEST_COMBO, 0));
         }
-        if (isEarlyBirdTime(h, m)) {
-            maybeUnlockBadge(prefs, "early_bird", newly);
+    }
+
+    public static int getTotalQuizAnswered(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return 0;
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_TOTAL_ANSWERED, 0);
         }
-        newly.addAll(evaluateAndUnlockAchievements(ctx));
-
-        int tier = computeComboTier(sessionQuizCombo);
-        int extraExp = correct ? computeExtraComboExp(sessionQuizCombo) : 0;
-        return new ComboEventResult(
-                sessionQuizCombo,
-                bestCombo,
-                tier,
-                extraExp,
-                correct ? formatComboHeadline(sessionQuizCombo) : "",
-                newly
-        );
     }
 
-    public static synchronized void recordPetPat(Context ctx) {
-        if (ctx == null) return;
-        ensureInitialized(ctx);
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        prefs.edit().putInt(KEY_DAILY_PATS, prefs.getInt(KEY_DAILY_PATS, 0) + 1).apply();
+    public static int getTotalQuizCorrect(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return 0;
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_TOTAL_CORRECT, 0);
+        }
     }
 
-    public static synchronized List<BadgeDef> recordScratchpadUsed(Context ctx) {
-        if (ctx == null) return Collections.emptyList();
-        ensureInitialized(ctx);
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        prefs.edit().putInt(KEY_SCRATCHPAD_USES, prefs.getInt(KEY_SCRATCHPAD_USES, 0) + 1).apply();
-        return evaluateAndUnlockAchievements(ctx);
+    public static ComboEventResult recordQuizAnswer(Context ctx, boolean correct) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+
+            int totalAns = prefs.getInt(KEY_TOTAL_ANSWERED, 0) + 1;
+            int totalCor = prefs.getInt(KEY_TOTAL_CORRECT, 0) + (correct ? 1 : 0);
+            int dailyAns = prefs.getInt(KEY_DAILY_ANSWERS, 0) + 1;
+
+            if (correct) {
+                sessionQuizCombo++;
+            } else {
+                sessionQuizCombo = 0;
+            }
+            int bestCombo = Math.max(sessionQuizCombo, prefs.getInt(KEY_BEST_COMBO, 0));
+            int dailyBestCombo = Math.max(sessionQuizCombo, prefs.getInt(KEY_DAILY_BEST_COMBO, 0));
+
+            prefs.edit()
+                    .putInt(KEY_TOTAL_ANSWERED, totalAns)
+                    .putInt(KEY_TOTAL_CORRECT, totalCor)
+                    .putInt(KEY_BEST_COMBO, bestCombo)
+                    .putInt(KEY_DAILY_ANSWERS, dailyAns)
+                    .putInt(KEY_DAILY_BEST_COMBO, dailyBestCombo)
+                    .apply();
+
+            // Check time-of-day achievements on quiz answer
+            Calendar now = Calendar.getInstance();
+            int h = now.get(Calendar.HOUR_OF_DAY);
+            int m = now.get(Calendar.MINUTE);
+            List<BadgeDef> newly = new ArrayList<>();
+            if (isNightOwlHour(h)) {
+                maybeUnlockBadge(prefs, "night_owl", newly);
+            }
+            if (isEarlyBirdTime(h, m)) {
+                maybeUnlockBadge(prefs, "early_bird", newly);
+            }
+            newly.addAll(evaluateAndUnlockAchievements(ctx));
+
+            int tier = computeComboTier(sessionQuizCombo);
+            int extraExp = correct ? computeExtraComboExp(sessionQuizCombo) : 0;
+            return new ComboEventResult(
+                    sessionQuizCombo,
+                    bestCombo,
+                    tier,
+                    extraExp,
+                    correct ? formatComboHeadline(sessionQuizCombo) : "",
+                    newly
+            );
+        }
     }
 
-    public static synchronized List<BadgeDef> recordMistakeCaptured(Context ctx) {
-        if (ctx == null) return Collections.emptyList();
-        ensureInitialized(ctx);
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        prefs.edit()
-                .putInt(KEY_MISTAKE_CAPTURES, prefs.getInt(KEY_MISTAKE_CAPTURES, 0) + 1)
-                .putInt(KEY_DAILY_NOTES_OR_PHOTOS, prefs.getInt(KEY_DAILY_NOTES_OR_PHOTOS, 0) + 1)
-                .apply();
-        return evaluateAndUnlockAchievements(ctx);
+    public static void recordPetPat(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return;
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putInt(KEY_DAILY_PATS, prefs.getInt(KEY_DAILY_PATS, 0) + 1).apply();
+        }
     }
 
-    public static synchronized List<BadgeDef> recordNoteCreated(Context ctx) {
-        if (ctx == null) return Collections.emptyList();
-        ensureInitialized(ctx);
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        prefs.edit()
-                .putInt(KEY_DAILY_NOTES_OR_PHOTOS, prefs.getInt(KEY_DAILY_NOTES_OR_PHOTOS, 0) + 1)
-                .apply();
-        return evaluateAndUnlockAchievements(ctx);
+    public static List<BadgeDef> recordScratchpadUsed(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return Collections.emptyList();
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putInt(KEY_SCRATCHPAD_USES, prefs.getInt(KEY_SCRATCHPAD_USES, 0) + 1).apply();
+            return evaluateAndUnlockAchievements(ctx);
+        }
     }
 
-    public static synchronized List<BadgeDef> recordChecklistCompleted(Context ctx) {
-        if (ctx == null) return Collections.emptyList();
-        ensureInitialized(ctx);
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        prefs.edit()
-                .putInt(KEY_CHECKLIST_COMPLETED, prefs.getInt(KEY_CHECKLIST_COMPLETED, 0) + 1)
-                .putInt(KEY_DAILY_CHECKLIST, prefs.getInt(KEY_DAILY_CHECKLIST, 0) + 1)
-                .apply();
-        return evaluateAndUnlockAchievements(ctx);
+    public static List<BadgeDef> recordMistakeCaptured(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return Collections.emptyList();
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putInt(KEY_MISTAKE_CAPTURES, prefs.getInt(KEY_MISTAKE_CAPTURES, 0) + 1)
+                    .putInt(KEY_DAILY_NOTES_OR_PHOTOS, prefs.getInt(KEY_DAILY_NOTES_OR_PHOTOS, 0) + 1)
+                    .apply();
+            return evaluateAndUnlockAchievements(ctx);
+        }
+    }
+
+    public static List<BadgeDef> recordNoteCreated(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return Collections.emptyList();
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putInt(KEY_DAILY_NOTES_OR_PHOTOS, prefs.getInt(KEY_DAILY_NOTES_OR_PHOTOS, 0) + 1)
+                    .apply();
+            return evaluateAndUnlockAchievements(ctx);
+        }
+    }
+
+    public static List<BadgeDef> recordChecklistCompleted(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return Collections.emptyList();
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putInt(KEY_CHECKLIST_COMPLETED, prefs.getInt(KEY_CHECKLIST_COMPLETED, 0) + 1)
+                    .putInt(KEY_DAILY_CHECKLIST, prefs.getInt(KEY_DAILY_CHECKLIST, 0) + 1)
+                    .apply();
+            return evaluateAndUnlockAchievements(ctx);
+        }
     }
 
     // ==================== Daily Quests ====================
 
-    public static synchronized List<DailyQuest> getDailyQuests(Context ctx) {
-        ensureInitialized(ctx);
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        int mask = prefs.getInt(KEY_CLAIMED_QUEST_MASK, 0);
-        int dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
-        StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(ctx);
+    public static List<DailyQuest> getDailyQuests(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int mask = prefs.getInt(KEY_CLAIMED_QUEST_MASK, 0);
+            int dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
+            StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(ctx);
 
-        List<DailyQuest> list = new ArrayList<>(3);
+            List<DailyQuest> list = new ArrayList<>(3);
 
-        // Slot 0: Quiz answering
-        list.add(new DailyQuest(
-                0, Q_ANSWERS, "✍️", "刷題實戰：今日答題 5 題",
-                prefs.getInt(KEY_DAILY_ANSWERS, 0), 5, 20, (mask & 1) != 0));
-
-        // Slot 1: Alternates between 3-combo and pet pats
-        if (dayOfYear % 2 == 0) {
+            // Slot 0: Quiz answering
             list.add(new DailyQuest(
-                    1, Q_COMBO, "🔥", "手感火熱：達成 3 題連勝 Combo",
-                    prefs.getInt(KEY_DAILY_BEST_COMBO, 0), 3, 20, (mask & 2) != 0));
-        } else {
-            list.add(new DailyQuest(
-                    1, Q_PATS, "🐾", "陪伴互動：拍拍 EE 寵物 3 次",
-                    prefs.getInt(KEY_DAILY_PATS, 0), 3, 15, (mask & 2) != 0));
+                    0, Q_ANSWERS, "✍️", "刷題實戰：今日答題 5 題",
+                    prefs.getInt(KEY_DAILY_ANSWERS, 0), 5, 20, (mask & 1) != 0));
+
+            // Slot 1: Alternates between 3-combo and pet pats
+            if (dayOfYear % 2 == 0) {
+                list.add(new DailyQuest(
+                        1, Q_COMBO, "🔥", "手感火熱：達成 3 題連勝 Combo",
+                        prefs.getInt(KEY_DAILY_BEST_COMBO, 0), 3, 20, (mask & 2) != 0));
+            } else {
+                list.add(new DailyQuest(
+                        1, Q_PATS, "🐾", "陪伴互動：拍拍 EE 寵物 3 次",
+                        prefs.getInt(KEY_DAILY_PATS, 0), 3, 15, (mask & 2) != 0));
+            }
+
+            // Slot 2: Rotates across study time / checklist / mistake capture or note
+            int mod = dayOfYear % 3;
+            if (mod == 0) {
+                list.add(new DailyQuest(
+                        2, Q_MINUTES, "⏱️", "專注時刻：今日學習滿 3 分鐘",
+                        stats.todayMinutes, 3, 20, (mask & 4) != 0));
+            } else if (mod == 1) {
+                list.add(new DailyQuest(
+                        2, Q_CHECKLIST, "✅", "考前進度：勾選完成 1 項複習清單",
+                        prefs.getInt(KEY_DAILY_CHECKLIST, 0), 1, 20, (mask & 4) != 0));
+            } else {
+                list.add(new DailyQuest(
+                        2, Q_NOTES_PHOTO, "📸", "整理重點：存 1 張錯題截圖或便利貼",
+                        prefs.getInt(KEY_DAILY_NOTES_OR_PHOTOS, 0), 1, 20, (mask & 4) != 0));
+            }
+
+            return list;
         }
+    }
 
-        // Slot 2: Rotates across study time / checklist / mistake capture or note
-        int mod = dayOfYear % 3;
-        if (mod == 0) {
-            list.add(new DailyQuest(
-                    2, Q_MINUTES, "⏱️", "專注時刻：今日學習滿 3 分鐘",
-                    stats.todayMinutes, 3, 20, (mask & 4) != 0));
-        } else if (mod == 1) {
-            list.add(new DailyQuest(
-                    2, Q_CHECKLIST, "✅", "考前進度：勾選完成 1 項複習清單",
-                    prefs.getInt(KEY_DAILY_CHECKLIST, 0), 1, 20, (mask & 4) != 0));
-        } else {
-            list.add(new DailyQuest(
-                    2, Q_NOTES_PHOTO, "📸", "整理重點：存 1 張錯題截圖或便利貼",
-                    prefs.getInt(KEY_DAILY_NOTES_OR_PHOTOS, 0), 1, 20, (mask & 4) != 0));
+    public static boolean isAllClearBonusClaimed(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            int mask = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getInt(KEY_CLAIMED_QUEST_MASK, 0);
+            return (mask & 8) != 0;
         }
-
-        return list;
     }
 
-    public static synchronized boolean isAllClearBonusClaimed(Context ctx) {
-        ensureInitialized(ctx);
-        int mask = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getInt(KEY_CLAIMED_QUEST_MASK, 0);
-        return (mask & 8) != 0;
-    }
-
-    public static synchronized boolean isAllClearBonusClaimable(Context ctx) {
-        if (isAllClearBonusClaimed(ctx)) return false;
-        List<DailyQuest> quests = getDailyQuests(ctx);
-        for (DailyQuest q : quests) {
-            if (!q.isCompleted()) return false;
+    public static boolean isAllClearBonusClaimable(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (isAllClearBonusClaimed(ctx)) return false;
+            List<DailyQuest> quests = getDailyQuests(ctx);
+            for (DailyQuest q : quests) {
+                if (!q.isCompleted()) return false;
+            }
+            return true;
         }
-        return true;
     }
 
-    public static synchronized int countClaimableQuestRewards(Context ctx) {
-        int count = 0;
-        for (DailyQuest q : getDailyQuests(ctx)) {
-            if (q.isClaimable()) count++;
+    public static int countClaimableQuestRewards(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            int count = 0;
+            for (DailyQuest q : getDailyQuests(ctx)) {
+                if (q.isClaimable()) count++;
+            }
+            if (isAllClearBonusClaimable(ctx)) count++;
+            return count;
         }
-        if (isAllClearBonusClaimable(ctx)) count++;
-        return count;
     }
 
-    public static synchronized boolean claimQuestReward(Context ctx, int slotIndex) {
-        if (ctx == null || slotIndex < 0 || slotIndex > 2) return false;
-        ensureInitialized(ctx);
-        List<DailyQuest> quests = getDailyQuests(ctx);
-        DailyQuest target = quests.get(slotIndex);
-        if (!target.isClaimable()) return false;
+    public static boolean claimQuestReward(Context ctx, int slotIndex) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null || slotIndex < 0 || slotIndex > 2) return false;
+            ensureInitialized(ctx);
+            List<DailyQuest> quests = getDailyQuests(ctx);
+            DailyQuest target = quests.get(slotIndex);
+            if (!target.isClaimable()) return false;
 
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        int mask = prefs.getInt(KEY_CLAIMED_QUEST_MASK, 0);
-        int bit = 1 << slotIndex;
-        prefs.edit()
-                .putInt(KEY_CLAIMED_QUEST_MASK, mask | bit)
-                .apply();
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int mask = prefs.getInt(KEY_CLAIMED_QUEST_MASK, 0);
+            int bit = 1 << slotIndex;
+            prefs.edit()
+                    .putInt(KEY_CLAIMED_QUEST_MASK, mask | bit)
+                    .apply();
 
-        EEPetManager.rewardStudyMilestone(ctx, target.expReward, 12);
-        evaluateAndUnlockAchievements(ctx);
-        return true;
+            EEPetManager.rewardStudyMilestone(ctx, target.expReward, 12);
+            evaluateAndUnlockAchievements(ctx);
+            return true;
+        }
     }
 
-    public static synchronized boolean claimAllClearBonus(Context ctx) {
-        if (ctx == null || !isAllClearBonusClaimable(ctx)) return false;
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        int mask = prefs.getInt(KEY_CLAIMED_QUEST_MASK, 0);
-        int tickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
-        prefs.edit()
-                .putInt(KEY_CLAIMED_QUEST_MASK, mask | 8)
-                .putInt(KEY_GACHA_TICKETS, tickets + 1)
-                .apply();
-        EEPetManager.rewardStudyMilestone(ctx, 30, 20);
-        evaluateAndUnlockAchievements(ctx);
-        return true;
+    public static boolean claimAllClearBonus(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null || !isAllClearBonusClaimable(ctx)) return false;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int mask = prefs.getInt(KEY_CLAIMED_QUEST_MASK, 0);
+            int tickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
+            prefs.edit()
+                    .putInt(KEY_CLAIMED_QUEST_MASK, mask | 8)
+                    .putInt(KEY_GACHA_TICKETS, tickets + 1)
+                    .apply();
+            EEPetManager.rewardStudyMilestone(ctx, 30, 20);
+            evaluateAndUnlockAchievements(ctx);
+            return true;
+        }
     }
 
     // ==================== Lightning Blind Box Gacha ====================
 
-    public static synchronized int getGachaTickets(Context ctx) {
-        if (ctx == null) return 0;
-        ensureInitialized(ctx);
-        return Math.max(0, ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getInt(KEY_GACHA_TICKETS, 0));
+    public static int getGachaTickets(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return 0;
+            ensureInitialized(ctx);
+            return Math.max(0, ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getInt(KEY_GACHA_TICKETS, 0));
+        }
     }
 
-    public static synchronized void grantGachaTickets(Context ctx, int delta) {
-        if (ctx == null || delta <= 0) return;
-        ensureInitialized(ctx);
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        int cur = prefs.getInt(KEY_GACHA_TICKETS, 0);
-        prefs.edit().putInt(KEY_GACHA_TICKETS, cur + delta).apply();
+    public static void grantGachaTickets(Context ctx, int delta) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null || delta <= 0) return;
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int cur = prefs.getInt(KEY_GACHA_TICKETS, 0);
+            prefs.edit().putInt(KEY_GACHA_TICKETS, cur + delta).apply();
+        }
     }
 
-    public static synchronized Set<String> getUnlockedLootIds(Context ctx) {
-        if (ctx == null) return Collections.emptySet();
-        return loadStringSet(ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), KEY_UNLOCKED_LOOT_JSON);
+    public static Set<String> getUnlockedLootIds(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return Collections.emptySet();
+            return loadStringSet(ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), KEY_UNLOCKED_LOOT_JSON);
+        }
     }
 
-    public static synchronized int getUnlockedLootCount(Context ctx) {
-        return getUnlockedLootIds(ctx).size();
+    public static int getUnlockedLootCount(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            return getUnlockedLootIds(ctx).size();
+        }
     }
 
-    public static synchronized boolean canOpenBlindBox(Context ctx) {
+    public static boolean canOpenBlindBox(Context ctx) {
         return canOpenBlindBoxCount(ctx, 1);
     }
 
-    public static synchronized boolean canOpenBlindBoxCount(Context ctx, int count) {
-        if (ctx == null || count < 1) return false;
-        return EEPetManager.isAdminSession(ctx) || getGachaTickets(ctx) >= count;
+    public static boolean canOpenBlindBoxCount(Context ctx, int count) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null || count < 1) return false;
+            return EEPetManager.isAdminSession(ctx) || getGachaTickets(ctx) >= count;
+        }
     }
 
-    public static synchronized GachaDrawResult openBlindBox(Context ctx) {
-        MultiGachaResult multi = openBlindBoxMulti(ctx, 1);
-        if (!multi.success || multi.rolls.isEmpty()) {
-            return new GachaDrawResult(false, OUTCOME_FAILED, null, "", 0, multi.remainingTickets,
-                    Collections.emptyList());
+    public static GachaDrawResult openBlindBox(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            MultiGachaResult multi = openBlindBoxMulti(ctx, 1);
+            if (!multi.success || multi.rolls.isEmpty()) {
+                return new GachaDrawResult(false, OUTCOME_FAILED, null, "", 0, multi.remainingTickets,
+                        Collections.emptyList());
+            }
+            GachaRoll first = multi.rolls.get(0);
+            return new GachaDrawResult(true, first.outcome, first.item, first.missHeadline,
+                    multi.totalBonusExp, multi.remainingTickets, multi.newlyUnlockedBadges);
         }
-        GachaRoll first = multi.rolls.get(0);
-        return new GachaDrawResult(true, first.outcome, first.item, first.missHeadline,
-                multi.totalBonusExp, multi.remainingTickets, multi.newlyUnlockedBadges);
     }
 
     /**
@@ -740,74 +792,76 @@ public final class GamificationManager {
      *   are accurately marked as DUPLICATE (+12 EXP)
      * - Awards combined EXP & pet charge and selects the rarest pulled highlight item for live preview
      */
-    public static synchronized MultiGachaResult openBlindBoxMulti(Context ctx, int count) {
-        ensureInitialized(ctx);
-        int safeCount = Math.max(1, Math.min(10, count));
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        boolean adminUnlimited = EEPetManager.isAdminSession(ctx);
-        int tickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
-        if (!adminUnlimited && tickets < safeCount) {
-            return new MultiGachaResult(false, safeCount, Collections.emptyList(),
-                    0, 0, 0, 0, null, false, tickets, Collections.emptyList());
-        }
-
-        Set<String> owned = loadStringSet(prefs, KEY_UNLOCKED_LOOT_JSON);
-        List<GachaRoll> rolls = rollGachaMulti(owned, safeCount, RANDOM);
-
-        int newCount = 0;
-        int dupCount = 0;
-        int missCount = 0;
-        int totalExp = 0;
-        int totalCharge = 0;
-        LootItem bestNew = null;
-        LootItem bestDup = null;
-
-        for (GachaRoll roll : rolls) {
-            if (roll.outcome == OUTCOME_NEW_ITEM && roll.item != null) {
-                owned.add(roll.item.id);
-                newCount++;
-                totalExp += 15;
-                totalCharge += 15;
-                if (bestNew == null || rarityRank(roll.item) > rarityRank(bestNew)) {
-                    bestNew = roll.item;
-                }
-            } else if (roll.outcome == OUTCOME_DUPLICATE && roll.item != null) {
-                dupCount++;
-                totalExp += 12;
-                totalCharge += 10;
-                if (bestDup == null || rarityRank(roll.item) > rarityRank(bestDup)) {
-                    bestDup = roll.item;
-                }
-            } else {
-                missCount++;
-                totalExp += 5;
-                totalCharge += 6;
+    public static MultiGachaResult openBlindBoxMulti(Context ctx, int count) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            int safeCount = Math.max(1, Math.min(10, count));
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            boolean adminUnlimited = EEPetManager.isAdminSession(ctx);
+            int tickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
+            if (!adminUnlimited && tickets < safeCount) {
+                return new MultiGachaResult(false, safeCount, Collections.emptyList(),
+                        0, 0, 0, 0, null, false, tickets, Collections.emptyList());
             }
+
+            Set<String> owned = loadStringSet(prefs, KEY_UNLOCKED_LOOT_JSON);
+            List<GachaRoll> rolls = rollGachaMulti(owned, safeCount, RANDOM);
+
+            int newCount = 0;
+            int dupCount = 0;
+            int missCount = 0;
+            int totalExp = 0;
+            int totalCharge = 0;
+            LootItem bestNew = null;
+            LootItem bestDup = null;
+
+            for (GachaRoll roll : rolls) {
+                if (roll.outcome == OUTCOME_NEW_ITEM && roll.item != null) {
+                    owned.add(roll.item.id);
+                    newCount++;
+                    totalExp += 15;
+                    totalCharge += 15;
+                    if (bestNew == null || rarityRank(roll.item) > rarityRank(bestNew)) {
+                        bestNew = roll.item;
+                    }
+                } else if (roll.outcome == OUTCOME_DUPLICATE && roll.item != null) {
+                    dupCount++;
+                    totalExp += 12;
+                    totalCharge += 10;
+                    if (bestDup == null || rarityRank(roll.item) > rarityRank(bestDup)) {
+                        bestDup = roll.item;
+                    }
+                } else {
+                    missCount++;
+                    totalExp += 5;
+                    totalCharge += 6;
+                }
+            }
+
+            int opens = prefs.getInt(KEY_GACHA_OPENS, 0) + safeCount;
+            int nextTickets = adminUnlimited ? tickets : Math.max(0, tickets - safeCount);
+
+            SharedPreferences.Editor ed = prefs.edit()
+                    .putInt(KEY_GACHA_TICKETS, nextTickets)
+                    .putInt(KEY_GACHA_OPENS, opens);
+            if (newCount > 0) {
+                ed.putString(KEY_UNLOCKED_LOOT_JSON, toJsonArrayString(owned));
+            }
+            ed.apply();
+
+            EEPetManager.rewardStudyMilestone(ctx, totalExp, Math.min(EEPetManager.MAX_BONUS_CHARGE, totalCharge));
+            List<BadgeDef> newly = evaluateAndUnlockAchievements(ctx);
+
+            LootItem highlight = (bestNew != null) ? bestNew : bestDup;
+            boolean highlightIsNew = (bestNew != null);
+
+            return new MultiGachaResult(
+                    true, safeCount, rolls,
+                    newCount, dupCount, missCount, totalExp,
+                    highlight, highlightIsNew,
+                    nextTickets, newly
+            );
         }
-
-        int opens = prefs.getInt(KEY_GACHA_OPENS, 0) + safeCount;
-        int nextTickets = adminUnlimited ? tickets : Math.max(0, tickets - safeCount);
-
-        SharedPreferences.Editor ed = prefs.edit()
-                .putInt(KEY_GACHA_TICKETS, nextTickets)
-                .putInt(KEY_GACHA_OPENS, opens);
-        if (newCount > 0) {
-            ed.putString(KEY_UNLOCKED_LOOT_JSON, toJsonArrayString(owned));
-        }
-        ed.apply();
-
-        EEPetManager.rewardStudyMilestone(ctx, totalExp, Math.min(EEPetManager.MAX_BONUS_CHARGE, totalCharge));
-        List<BadgeDef> newly = evaluateAndUnlockAchievements(ctx);
-
-        LootItem highlight = (bestNew != null) ? bestNew : bestDup;
-        boolean highlightIsNew = (bestNew != null);
-
-        return new MultiGachaResult(
-                true, safeCount, rolls,
-                newCount, dupCount, missCount, totalExp,
-                highlight, highlightIsNew,
-                nextTickets, newly
-        );
     }
 
     public static LootItem findLootBySlotAndStyle(int slotType, int styleIndex) {
@@ -863,87 +917,93 @@ public final class GamificationManager {
      * Immediately equips a freshly won blind-box cosmetic on the user's EE Pet.
      */
     public static void equipLootItem(Context ctx, LootItem item) {
-        if (ctx == null || item == null) return;
-        EEPetManager.PetState pet = EEPetManager.getState(ctx);
-        EEPetManager.PetAppearance ap = pet.appearance;
-        int color = ap.colorTheme;
-        int bg = ap.backgroundStyle;
-        int head = ap.headStyle;
-        int back = ap.backStyle;
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null || item == null) return;
+            EEPetManager.PetState pet = EEPetManager.getState(ctx);
+            EEPetManager.PetAppearance ap = pet.appearance;
+            int color = ap.colorTheme;
+            int bg = ap.backgroundStyle;
+            int head = ap.headStyle;
+            int back = ap.backStyle;
 
-        switch (item.slotType) {
-            case SLOT_HEAD:
-                head = item.styleIndex;
-                break;
-            case SLOT_BACK:
-                back = item.styleIndex;
-                break;
-            case SLOT_BACKDROP:
-                bg = item.styleIndex;
-                break;
-            case SLOT_COLOR:
-                color = item.styleIndex;
-                break;
+            switch (item.slotType) {
+                case SLOT_HEAD:
+                    head = item.styleIndex;
+                    break;
+                case SLOT_BACK:
+                    back = item.styleIndex;
+                    break;
+                case SLOT_BACKDROP:
+                    bg = item.styleIndex;
+                    break;
+                case SLOT_COLOR:
+                    color = item.styleIndex;
+                    break;
+            }
+            EEPetManager.saveAppearance(ctx, color, ap.bodyStyle, ap.eyeStyle, ap.accessoryStyle,
+                    ap.equippedFormLv, bg, head, back);
         }
-        EEPetManager.saveAppearance(ctx, color, ap.bodyStyle, ap.eyeStyle, ap.accessoryStyle,
-                ap.equippedFormLv, bg, head, back);
     }
 
     // ==================== Achievement Badges & Titles ====================
 
-    public static synchronized Set<String> getUnlockedBadgeIds(Context ctx) {
-        if (ctx == null) return Collections.emptySet();
-        return loadStringSet(ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), KEY_UNLOCKED_BADGES_JSON);
+    public static Set<String> getUnlockedBadgeIds(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return Collections.emptySet();
+            return loadStringSet(ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), KEY_UNLOCKED_BADGES_JSON);
+        }
     }
 
-    public static synchronized List<BadgeDef> evaluateAndUnlockAchievements(Context ctx) {
-        if (ctx == null) return Collections.emptyList();
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        List<BadgeDef> newly = new ArrayList<>();
+    public static List<BadgeDef> evaluateAndUnlockAchievements(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return Collections.emptyList();
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            List<BadgeDef> newly = new ArrayList<>();
 
-        StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(ctx);
-        EEPetManager.PetState pet = EEPetManager.getState(ctx);
-        int totalAns = prefs.getInt(KEY_TOTAL_ANSWERED, 0);
-        int bestCombo = prefs.getInt(KEY_BEST_COMBO, 0);
-        int scratchUses = prefs.getInt(KEY_SCRATCHPAD_USES, 0);
-        int captures = Math.max(prefs.getInt(KEY_MISTAKE_CAPTURES, 0),
-                StudyHubStore.loadPhotos(ctx).size());
-        int checklistDone = prefs.getInt(KEY_CHECKLIST_COMPLETED, 0);
-        int actualDoneInList = 0;
-        for (StudyHubStore.ChecklistItem c : StudyHubStore.loadChecklist(ctx)) {
-            if (c.done) actualDoneInList++;
-        }
-        checklistDone = Math.max(checklistDone, actualDoneInList);
-        int gachaOpens = prefs.getInt(KEY_GACHA_OPENS, 0);
-
-        Set<String> ownedLoot = loadStringSet(prefs, KEY_UNLOCKED_LOOT_JSON);
-        boolean hasXmasItem = false;
-        for (LootItem item : BLIND_BOX_POOL) {
-            if (item.rarity == RARITY_XMAS && ownedLoot.contains(item.id)) {
-                hasXmasItem = true;
-                break;
+            StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(ctx);
+            EEPetManager.PetState pet = EEPetManager.getState(ctx);
+            int totalAns = prefs.getInt(KEY_TOTAL_ANSWERED, 0);
+            int bestCombo = prefs.getInt(KEY_BEST_COMBO, 0);
+            int scratchUses = prefs.getInt(KEY_SCRATCHPAD_USES, 0);
+            int captures = Math.max(prefs.getInt(KEY_MISTAKE_CAPTURES, 0),
+                    StudyHubStore.loadPhotos(ctx).size());
+            int checklistDone = prefs.getInt(KEY_CHECKLIST_COMPLETED, 0);
+            int actualDoneInList = 0;
+            for (StudyHubStore.ChecklistItem c : StudyHubStore.loadChecklist(ctx)) {
+                if (c.done) actualDoneInList++;
             }
-        }
+            checklistDone = Math.max(checklistDone, actualDoneInList);
+            int gachaOpens = prefs.getInt(KEY_GACHA_OPENS, 0);
 
-        if (totalAns >= 1) maybeUnlockBadge(prefs, "first_spark", newly);
-        if (stats.bestStreak >= 3) maybeUnlockBadge(prefs, "streak_3", newly);
-        if (stats.bestStreak >= 7) maybeUnlockBadge(prefs, "streak_7", newly);
-        if (bestCombo >= 5) maybeUnlockBadge(prefs, "combo_5", newly);
-        if (bestCombo >= 10) maybeUnlockBadge(prefs, "combo_10", newly);
-        if (scratchUses >= 5) maybeUnlockBadge(prefs, "scratch_master", newly);
-        if (captures >= 3) maybeUnlockBadge(prefs, "mistake_hunter", newly);
-        if (checklistDone >= 5) maybeUnlockBadge(prefs, "checklist_pro", newly);
-        if (gachaOpens >= 3) maybeUnlockBadge(prefs, "gacha_lucky", newly);
-        if (hasXmasItem) maybeUnlockBadge(prefs, "xmas_spirit", newly);
-        if (pet.level >= 5) maybeUnlockBadge(prefs, "pet_lv5", newly);
-        if (pet.level >= 10) maybeUnlockBadge(prefs, "pet_lv10", newly);
+            Set<String> ownedLoot = loadStringSet(prefs, KEY_UNLOCKED_LOOT_JSON);
+            boolean hasXmasItem = false;
+            for (LootItem item : BLIND_BOX_POOL) {
+                if (item.rarity == RARITY_XMAS && ownedLoot.contains(item.id)) {
+                    hasXmasItem = true;
+                    break;
+                }
+            }
 
-        // Auto-equip first unlocked title if user has none equipped yet
-        String equipped = prefs.getString(KEY_EQUIPPED_TITLE_BADGE, "");
-        if ((equipped == null || equipped.isEmpty()) && !newly.isEmpty()) {
-            prefs.edit().putString(KEY_EQUIPPED_TITLE_BADGE, newly.get(0).id).apply();
+            if (totalAns >= 1) maybeUnlockBadge(prefs, "first_spark", newly);
+            if (stats.bestStreak >= 3) maybeUnlockBadge(prefs, "streak_3", newly);
+            if (stats.bestStreak >= 7) maybeUnlockBadge(prefs, "streak_7", newly);
+            if (bestCombo >= 5) maybeUnlockBadge(prefs, "combo_5", newly);
+            if (bestCombo >= 10) maybeUnlockBadge(prefs, "combo_10", newly);
+            if (scratchUses >= 5) maybeUnlockBadge(prefs, "scratch_master", newly);
+            if (captures >= 3) maybeUnlockBadge(prefs, "mistake_hunter", newly);
+            if (checklistDone >= 5) maybeUnlockBadge(prefs, "checklist_pro", newly);
+            if (gachaOpens >= 3) maybeUnlockBadge(prefs, "gacha_lucky", newly);
+            if (hasXmasItem) maybeUnlockBadge(prefs, "xmas_spirit", newly);
+            if (pet.level >= 5) maybeUnlockBadge(prefs, "pet_lv5", newly);
+            if (pet.level >= 10) maybeUnlockBadge(prefs, "pet_lv10", newly);
+
+            // Auto-equip first unlocked title if user has none equipped yet
+            String equipped = prefs.getString(KEY_EQUIPPED_TITLE_BADGE, "");
+            if ((equipped == null || equipped.isEmpty()) && !newly.isEmpty()) {
+                prefs.edit().putString(KEY_EQUIPPED_TITLE_BADGE, newly.get(0).id).apply();
+            }
+            return newly;
         }
-        return newly;
     }
 
     private static void maybeUnlockBadge(SharedPreferences prefs, String badgeId, List<BadgeDef> newly) {
@@ -964,34 +1024,42 @@ public final class GamificationManager {
         return null;
     }
 
-    public static synchronized String getEquippedTitleBadgeId(Context ctx) {
-        if (ctx == null) return "";
-        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_EQUIPPED_TITLE_BADGE, "");
+    public static String getEquippedTitleBadgeId(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return "";
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_EQUIPPED_TITLE_BADGE, "");
+        }
     }
 
-    public static synchronized BadgeDef getEquippedTitleBadge(Context ctx) {
-        String id = getEquippedTitleBadgeId(ctx);
-        if (id == null || id.isEmpty()) return null;
-        if (!getUnlockedBadgeIds(ctx).contains(id)) return null;
-        return findBadgeById(id);
+    public static BadgeDef getEquippedTitleBadge(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            String id = getEquippedTitleBadgeId(ctx);
+            if (id == null || id.isEmpty()) return null;
+            if (!getUnlockedBadgeIds(ctx).contains(id)) return null;
+            return findBadgeById(id);
+        }
     }
 
-    public static synchronized String getEquippedTitleLabel(Context ctx) {
-        BadgeDef b = getEquippedTitleBadge(ctx);
-        return b != null ? (b.icon + " " + b.titleReward) : "";
+    public static String getEquippedTitleLabel(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            BadgeDef b = getEquippedTitleBadge(ctx);
+            return b != null ? (b.icon + " " + b.titleReward) : "";
+        }
     }
 
-    public static synchronized boolean setEquippedTitleBadge(Context ctx, String badgeId) {
-        if (ctx == null) return false;
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        if (badgeId == null || badgeId.isEmpty()) {
-            prefs.edit().putString(KEY_EQUIPPED_TITLE_BADGE, "").apply();
+    public static boolean setEquippedTitleBadge(Context ctx, String badgeId) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return false;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            if (badgeId == null || badgeId.isEmpty()) {
+                prefs.edit().putString(KEY_EQUIPPED_TITLE_BADGE, "").apply();
+                return true;
+            }
+            if (!getUnlockedBadgeIds(ctx).contains(badgeId)) return false;
+            prefs.edit().putString(KEY_EQUIPPED_TITLE_BADGE, badgeId).apply();
             return true;
         }
-        if (!getUnlockedBadgeIds(ctx).contains(badgeId)) return false;
-        prefs.edit().putString(KEY_EQUIPPED_TITLE_BADGE, badgeId).apply();
-        return true;
     }
 
     // ==================== Internal Helpers ====================

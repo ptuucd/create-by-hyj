@@ -611,10 +611,12 @@ public final class StudyCardGenerator {
         String ellipsis = "…";
         float ellW = paint.measureText(ellipsis);
         int end = text.length();
-        while (end > 1 && paint.measureText(text, 0, end) + ellW > maxWidth) {
-            end--;
+        while (end > 0 && paint.measureText(text, 0, end) + ellW > maxWidth) {
+            int cp = Character.codePointBefore(text, end);
+            end -= Character.charCount(cp);
         }
-        return text.substring(0, Math.max(1, end)) + ellipsis;
+        if (end <= 0) return ellipsis;
+        return text.substring(0, end) + ellipsis;
     }
 
     private static void drawStatTile(Canvas c, float x, float y, float w, float h, CardPalette pal,
@@ -652,10 +654,11 @@ public final class StudyCardGenerator {
      */
     public static void showShareCardSheet(Activity activity, boolean darkMode) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        final Bitmap[] cardBmpRef = {null};
         try {
             final int[] selectedTheme = {loadSavedTheme(activity)};
             final boolean[] includeQr = {loadSavedIncludeQr(activity)};
-            final Bitmap[] cardBmpRef = {generateBattleCard(activity, selectedTheme[0], includeQr[0])};
+            cardBmpRef[0] = generateBattleCard(activity, selectedTheme[0], includeQr[0]);
 
             Dialog sheet = new Dialog(activity,
                     darkMode ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
@@ -749,12 +752,16 @@ public final class StudyCardGenerator {
             };
 
             final Runnable regenerateBitmap = () -> {
-                Bitmap old = cardBmpRef[0];
-                Bitmap next = generateBattleCard(activity, selectedTheme[0], includeQr[0]);
-                cardBmpRef[0] = next;
-                preview.setImageBitmap(next);
-                if (old != null && old != next && !old.isRecycled()) {
-                    old.recycle();
+                try {
+                    Bitmap old = cardBmpRef[0];
+                    Bitmap next = generateBattleCard(activity, selectedTheme[0], includeQr[0]);
+                    cardBmpRef[0] = next;
+                    preview.setImageBitmap(next);
+                    if (old != null && old != next && !old.isRecycled()) {
+                        old.recycle();
+                    }
+                } catch (Throwable ignored) {
+                    Toast.makeText(activity, "記憶體不足，切換海報風格失敗，請稍後再試", Toast.LENGTH_SHORT).show();
                 }
             };
 
@@ -793,8 +800,11 @@ public final class StudyCardGenerator {
             });
             refreshPreviewAndChips.run();
 
+            int screenH = activity.getResources().getDisplayMetrics().heightPixels;
+            int maxPreviewH = Math.max(dp(activity, 130),
+                    Math.min(dp(activity, 370), Math.round(screenH * 0.44f)));
             LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 370));
+                    ViewGroup.LayoutParams.MATCH_PARENT, maxPreviewH);
             scLp.bottomMargin = dp(activity, 12);
             root.addView(scroll, scLp);
 
@@ -868,6 +878,9 @@ public final class StudyCardGenerator {
             }
             sheet.show();
         } catch (Throwable ignored) {
+            if (cardBmpRef[0] != null && !cardBmpRef[0].isRecycled()) {
+                cardBmpRef[0].recycle();
+            }
             Toast.makeText(activity, "產生戰績圖卡時發生錯誤，請稍後再試", Toast.LENGTH_SHORT).show();
         }
     }
@@ -881,12 +894,20 @@ public final class StudyCardGenerator {
         }
         try {
             File outFile = ApkFileProvider.getShareCardFile(activity);
+            File tmpFile = ApkFileProvider.createAtomicTempFile(outFile);
             boolean compressed;
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
                 compressed = bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
                 fos.flush();
+            } catch (Throwable t) {
+                if (tmpFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmpFile.delete();
+                }
+                throw t;
             }
-            if (!compressed || !outFile.exists() || outFile.length() <= 0L) {
+            if (!compressed || !ApkFileProvider.commitAtomicTempFile(tmpFile, outFile)
+                    || !outFile.exists() || outFile.length() <= 0L) {
                 Toast.makeText(activity, "輸出分享圖片失敗", Toast.LENGTH_SHORT).show();
                 return;
             }

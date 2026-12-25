@@ -177,6 +177,24 @@ public final class StudyStatsManager {
         }
     }
 
+    /**
+     * Flushes elapsed foreground seconds immediately while keeping the foreground session timer active.
+     */
+    static synchronized void flushActiveSession(Context context) {
+        if (activeSessionStartElapsedMs <= 0L) return;
+        onSessionPause(context);
+        activeSessionStartElapsedMs = SystemClock.elapsedRealtime();
+    }
+
+    /**
+     * Re-anchors the foreground timer after a backup restore so pre-restore elapsed time is not added onto restored data.
+     */
+    static synchronized void resetActiveSessionTimer() {
+        if (activeSessionStartElapsedMs > 0L) {
+            activeSessionStartElapsedMs = SystemClock.elapsedRealtime();
+        }
+    }
+
     public static synchronized StatsSnapshot getSnapshot(Context context) {
         Calendar nowCal = Calendar.getInstance();
         String todayKey = formatDateKey(nowCal);

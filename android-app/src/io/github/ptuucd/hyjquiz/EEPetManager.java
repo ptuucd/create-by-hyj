@@ -476,50 +476,55 @@ public final class EEPetManager {
         return new TapRewardDecision(true, PAT_EXP_REWARD, PAT_CHARGE_REWARD, 0, false, false);
     }
 
-    public static synchronized PetState getState(Context ctx) {
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String name = prefs.getString(KEY_NAME, "EE 電寶");
-        int bonusExp = prefs.getInt(KEY_BONUS_EXP, 0);
-        int bonusCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
-        int pats = prefs.getInt(KEY_PATS, 0);
+    /** Shared reentrant monitor for EEPetManager & GamificationManager to prevent AB-BA lock inversion deadlocks. */
+    static final Object STATE_LOCK = new Object();
 
-        String today = todayDateKey();
-        int dailyPatUsed = today.equals(prefs.getString(KEY_PAT_REWARD_DATE, ""))
-                ? prefs.getInt(KEY_PAT_REWARD_COUNT, 0) : 0;
-        int dailyQuizExp = today.equals(prefs.getString(KEY_QUIZ_REWARD_DATE, ""))
-                ? prefs.getInt(KEY_QUIZ_REWARD_EXP, 0) : 0;
+    public static PetState getState(Context ctx) {
+        synchronized (STATE_LOCK) {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String name = prefs.getString(KEY_NAME, "EE 電寶");
+            int bonusExp = prefs.getInt(KEY_BONUS_EXP, 0);
+            int bonusCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
+            int pats = prefs.getInt(KEY_PATS, 0);
 
-        StudyStatsManager.StatsSnapshot study = StudyStatsManager.getSnapshot(ctx);
-        int totalExp = Math.max(0, study.totalMinutes * 3 + study.totalCheckInDays * 15 + bonusExp);
+            String today = todayDateKey();
+            int dailyPatUsed = today.equals(prefs.getString(KEY_PAT_REWARD_DATE, ""))
+                    ? prefs.getInt(KEY_PAT_REWARD_COUNT, 0) : 0;
+            int dailyQuizExp = today.equals(prefs.getString(KEY_QUIZ_REWARD_DATE, ""))
+                    ? prefs.getInt(KEY_QUIZ_REWARD_EXP, 0) : 0;
 
-        int level = computeLevel(totalExp);
-        int curBase = LEVEL_EXP_THRESHOLDS[level - 1];
-        int nextTarget = level < LEVEL_EXP_THRESHOLDS.length
-                ? LEVEL_EXP_THRESHOLDS[level]
-                : (curBase + 1000);
+            StudyStatsManager.StatsSnapshot study = StudyStatsManager.getSnapshot(ctx);
+            int totalExp = Math.max(0, study.totalMinutes * 3 + study.totalCheckInDays * 15 + bonusExp);
 
-        long lastInteract = prefs.getLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis());
-        long idleHours = Math.max(0L, (System.currentTimeMillis() - lastInteract) / 3_600_000L);
-        int decay = (int) Math.min(35L, idleHours / 4L);
-        int rawBattery = 38 + Math.min(45, study.todayMinutes * 3) + Math.min(25, study.currentStreak * 5)
-                + Math.min(MAX_BONUS_CHARGE, bonusCharge) - decay;
-        int battery = Math.max(15, Math.min(100, rawBattery));
+            int level = computeLevel(totalExp);
+            int curBase = LEVEL_EXP_THRESHOLDS[level - 1];
+            int nextTarget = level < LEVEL_EXP_THRESHOLDS.length
+                    ? LEVEL_EXP_THRESHOLDS[level]
+                    : (curBase + 1000);
 
-        PetAppearance appearance = loadAppearance(ctx, prefs, level);
+            long lastInteract = prefs.getLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis());
+            long idleHours = Math.max(0L, (System.currentTimeMillis() - lastInteract) / 3_600_000L);
+            int decay = (int) Math.min(35L, idleHours / 4L);
+            int rawBattery = 38 + Math.min(45, study.todayMinutes * 3) + Math.min(25, study.currentStreak * 5)
+                    + Math.min(MAX_BONUS_CHARGE, bonusCharge) - decay;
+            int battery = Math.max(15, Math.min(100, rawBattery));
 
-        return new PetState(
-                name,
-                level,
-                STAGE_TITLES[level - 1],
-                totalExp,
-                Math.max(0, totalExp - curBase),
-                Math.max(1, nextTarget - curBase),
-                battery,
-                pats,
-                Math.min(MAX_DAILY_PAT_REWARDS, Math.max(0, dailyPatUsed)),
-                Math.min(MAX_DAILY_QUIZ_EXP, Math.max(0, dailyQuizExp)),
-                appearance
-        );
+            PetAppearance appearance = loadAppearance(ctx, prefs, level);
+
+            return new PetState(
+                    name,
+                    level,
+                    STAGE_TITLES[level - 1],
+                    totalExp,
+                    Math.max(0, totalExp - curBase),
+                    Math.max(1, nextTarget - curBase),
+                    battery,
+                    pats,
+                    Math.min(MAX_DAILY_PAT_REWARDS, Math.max(0, dailyPatUsed)),
+                    Math.min(MAX_DAILY_QUIZ_EXP, Math.max(0, dailyQuizExp)),
+                    appearance
+            );
+        }
     }
 
     private static PetAppearance loadAppearance(Context ctx, SharedPreferences prefs, int level) {
@@ -559,44 +564,52 @@ public final class EEPetManager {
         );
     }
 
-    public static synchronized void saveAppearance(Context ctx, int colorTheme, int bodyStyle,
-                                                   int eyeStyle, int accessoryStyle, int equippedFormLv) {
-        SharedPreferences p = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        saveAppearance(ctx, colorTheme, bodyStyle, eyeStyle, accessoryStyle, equippedFormLv,
-                p.getInt(KEY_BACKGROUND_STYLE, 0),
-                p.getInt(KEY_HEAD_STYLE, 0),
-                p.getInt(KEY_BACK_STYLE, 0));
+    public static void saveAppearance(Context ctx, int colorTheme, int bodyStyle,
+                                      int eyeStyle, int accessoryStyle, int equippedFormLv) {
+        synchronized (STATE_LOCK) {
+            SharedPreferences p = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            saveAppearance(ctx, colorTheme, bodyStyle, eyeStyle, accessoryStyle, equippedFormLv,
+                    p.getInt(KEY_BACKGROUND_STYLE, 0),
+                    p.getInt(KEY_HEAD_STYLE, 0),
+                    p.getInt(KEY_BACK_STYLE, 0));
+        }
     }
 
-    public static synchronized void saveAppearance(Context ctx, int colorTheme, int bodyStyle,
-                                                   int eyeStyle, int accessoryStyle,
-                                                   int equippedFormLv, int backgroundStyle,
-                                                   int headStyle, int backStyle) {
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putInt(KEY_COLOR_THEME, clamp(colorTheme, 0, COLOR_THEME_NAMES.length - 1))
-                .putInt(KEY_BODY_STYLE, clamp(bodyStyle, 0, BODY_STYLE_NAMES.length - 1))
-                .putInt(KEY_EYE_STYLE, clamp(eyeStyle, 0, EYE_STYLE_NAMES.length - 1))
-                .putInt(KEY_ACCESSORY_STYLE, clamp(accessoryStyle, 0, ACCESSORY_STYLE_NAMES.length - 1))
-                .putInt(KEY_EQUIPPED_FORM_LV, clamp(equippedFormLv, 0, MAX_LEVEL))
-                .putInt(KEY_BACKGROUND_STYLE, clamp(backgroundStyle, 0, MAX_BACKDROP_ID))
-                .putInt(KEY_HEAD_STYLE, clamp(headStyle, 0, HEAD_STYLE_NAMES.length - 1))
-                .putInt(KEY_BACK_STYLE, clamp(backStyle, 0, BACK_STYLE_NAMES.length - 1))
-                .apply();
+    public static void saveAppearance(Context ctx, int colorTheme, int bodyStyle,
+                                      int eyeStyle, int accessoryStyle,
+                                      int equippedFormLv, int backgroundStyle,
+                                      int headStyle, int backStyle) {
+        synchronized (STATE_LOCK) {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(KEY_COLOR_THEME, clamp(colorTheme, 0, COLOR_THEME_NAMES.length - 1))
+                    .putInt(KEY_BODY_STYLE, clamp(bodyStyle, 0, BODY_STYLE_NAMES.length - 1))
+                    .putInt(KEY_EYE_STYLE, clamp(eyeStyle, 0, EYE_STYLE_NAMES.length - 1))
+                    .putInt(KEY_ACCESSORY_STYLE, clamp(accessoryStyle, 0, ACCESSORY_STYLE_NAMES.length - 1))
+                    .putInt(KEY_EQUIPPED_FORM_LV, clamp(equippedFormLv, 0, MAX_LEVEL))
+                    .putInt(KEY_BACKGROUND_STYLE, clamp(backgroundStyle, 0, MAX_BACKDROP_ID))
+                    .putInt(KEY_HEAD_STYLE, clamp(headStyle, 0, HEAD_STYLE_NAMES.length - 1))
+                    .putInt(KEY_BACK_STYLE, clamp(backStyle, 0, BACK_STYLE_NAMES.length - 1))
+                    .apply();
+        }
     }
 
-    public static synchronized void setEquippedFormLevel(Context ctx, int formLv) {
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putInt(KEY_EQUIPPED_FORM_LV, clamp(formLv, 0, MAX_LEVEL))
-                .apply();
+    public static void setEquippedFormLevel(Context ctx, int formLv) {
+        synchronized (STATE_LOCK) {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(KEY_EQUIPPED_FORM_LV, clamp(formLv, 0, MAX_LEVEL))
+                    .apply();
+        }
     }
 
-    public static synchronized void setBackgroundStyle(Context ctx, int backgroundStyle) {
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putInt(KEY_BACKGROUND_STYLE, clamp(backgroundStyle, 0, MAX_BACKDROP_ID))
-                .apply();
+    public static void setBackgroundStyle(Context ctx, int backgroundStyle) {
+        synchronized (STATE_LOCK) {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(KEY_BACKGROUND_STYLE, clamp(backgroundStyle, 0, MAX_BACKDROP_ID))
+                    .apply();
+        }
     }
 
     public static boolean isCompanionEnabled(Context ctx) {
@@ -659,62 +672,72 @@ public final class EEPetManager {
         return lv;
     }
 
-    public static synchronized void renamePet(Context ctx, String newName) {
-        if (newName == null || newName.trim().isEmpty()) return;
-        String clean = newName.trim();
-        if (clean.length() > 14) clean = clean.substring(0, 14);
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_NAME, clean)
-                .apply();
+    public static void renamePet(Context ctx, String newName) {
+        synchronized (STATE_LOCK) {
+            if (newName == null || newName.trim().isEmpty()) return;
+            String clean = newName.trim();
+            if (clean.length() > 14) clean = clean.substring(0, 14);
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_NAME, clean)
+                    .apply();
+        }
     }
 
     /**
      * Awards bonus EXP & battery when user completes a checklist task or study milestone.
      */
-    public static synchronized void rewardStudyMilestone(Context ctx, int expGain, int chargeGain) {
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
-        int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
-        prefs.edit()
-                .putInt(KEY_BONUS_EXP, curExp + Math.max(0, expGain))
-                .putInt(KEY_BONUS_CHARGE, Math.min(MAX_BONUS_CHARGE, curCharge + Math.max(0, chargeGain)))
-                .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis())
-                .apply();
+    public static void rewardStudyMilestone(Context ctx, int expGain, int chargeGain) {
+        synchronized (STATE_LOCK) {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
+            int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
+            prefs.edit()
+                    .putInt(KEY_BONUS_EXP, curExp + Math.max(0, expGain))
+                    .putInt(KEY_BONUS_CHARGE, Math.min(MAX_BONUS_CHARGE, curCharge + Math.max(0, chargeGain)))
+                    .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis())
+                    .apply();
+        }
     }
 
     /**
      * Syncs verified website admin login status from https://ptuucd.github.io/* WebView.
      */
-    public static synchronized void setAdminSession(Context ctx, boolean active, String label) {
-        if (ctx == null) return;
-        String cleanLabel = (active && label != null) ? label.trim() : "";
-        if (cleanLabel.length() > 24) cleanLabel = cleanLabel.substring(0, 24);
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_ADMIN_ACTIVE, active)
-                .putString(KEY_ADMIN_LABEL, cleanLabel)
-                .apply();
-    }
-
-    public static synchronized boolean isAdminSession(Context ctx) {
-        if (ctx == null) return false;
-        try {
-            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .getBoolean(KEY_ADMIN_ACTIVE, false);
-        } catch (Throwable ignored) {
-            return false;
+    public static void setAdminSession(Context ctx, boolean active, String label) {
+        synchronized (STATE_LOCK) {
+            if (ctx == null) return;
+            String cleanLabel = (active && label != null) ? label.trim() : "";
+            if (cleanLabel.length() > 24) cleanLabel = cleanLabel.substring(0, 24);
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_ADMIN_ACTIVE, active)
+                    .putString(KEY_ADMIN_LABEL, cleanLabel)
+                    .apply();
         }
     }
 
-    public static synchronized String getAdminLabel(Context ctx) {
-        if (ctx == null) return "";
-        try {
-            String lbl = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .getString(KEY_ADMIN_LABEL, "");
-            return (lbl == null || lbl.trim().isEmpty()) ? "管理員" : lbl.trim();
-        } catch (Throwable ignored) {
-            return "管理員";
+    public static boolean isAdminSession(Context ctx) {
+        synchronized (STATE_LOCK) {
+            if (ctx == null) return false;
+            try {
+                return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getBoolean(KEY_ADMIN_ACTIVE, false);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+    }
+
+    public static String getAdminLabel(Context ctx) {
+        synchronized (STATE_LOCK) {
+            if (ctx == null) return "";
+            try {
+                String lbl = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getString(KEY_ADMIN_LABEL, "");
+                return (lbl == null || lbl.trim().isEmpty()) ? "管理員" : lbl.trim();
+            } catch (Throwable ignored) {
+                return "管理員";
+            }
         }
     }
 
@@ -733,92 +756,96 @@ public final class EEPetManager {
      * Allows a logged-in website administrator to add or deduct pet EXP directly.
      * Returns new total EXP, or -1 if the current session is not an admin.
      */
-    public static synchronized int adminAdjustExp(Context ctx, int deltaExp) {
-        if (ctx == null || !isAdminSession(ctx)) return -1;
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        StudyStatsManager.StatsSnapshot study = StudyStatsManager.getSnapshot(ctx);
-        int studyBaseExp = Math.max(0, study.totalMinutes * 3 + study.totalCheckInDays * 15);
-        int curBonus = prefs.getInt(KEY_BONUS_EXP, 0);
-        int nextBonus = clampAdminBonusExp(curBonus, studyBaseExp, deltaExp);
+    public static int adminAdjustExp(Context ctx, int deltaExp) {
+        synchronized (STATE_LOCK) {
+            if (ctx == null || !isAdminSession(ctx)) return -1;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            StudyStatsManager.StatsSnapshot study = StudyStatsManager.getSnapshot(ctx);
+            int studyBaseExp = Math.max(0, study.totalMinutes * 3 + study.totalCheckInDays * 15);
+            int curBonus = prefs.getInt(KEY_BONUS_EXP, 0);
+            int nextBonus = clampAdminBonusExp(curBonus, studyBaseExp, deltaExp);
 
-        SharedPreferences.Editor ed = prefs.edit()
-                .putInt(KEY_BONUS_EXP, nextBonus)
-                .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis());
-        if (deltaExp > 0) {
-            ed.putInt(KEY_BONUS_CHARGE, MAX_BONUS_CHARGE);
+            SharedPreferences.Editor ed = prefs.edit()
+                    .putInt(KEY_BONUS_EXP, nextBonus)
+                    .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis());
+            if (deltaExp > 0) {
+                ed.putInt(KEY_BONUS_CHARGE, MAX_BONUS_CHARGE);
+            }
+            ed.apply();
+            return Math.max(0, studyBaseExp + nextBonus);
         }
-        ed.apply();
-        return Math.max(0, studyBaseExp + nextBonus);
     }
 
     /**
      * Awards real quiz-answering EXP when the user answers a question on a quiz page
      * (4-second anti-spam cooldown + 500 EXP/day cap).
      */
-    public static synchronized QuizRewardResult rewardQuizAnswer(Context ctx, boolean correct) {
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        long now = System.currentTimeMillis();
-        String today = todayDateKey();
+    public static QuizRewardResult rewardQuizAnswer(Context ctx, boolean correct) {
+        synchronized (STATE_LOCK) {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            String today = todayDateKey();
 
-        int prevLevel = getState(ctx).level;
-        GamificationManager.ComboEventResult combo = GamificationManager.recordQuizAnswer(ctx, correct);
+            int prevLevel = getState(ctx).level;
+            GamificationManager.ComboEventResult combo = GamificationManager.recordQuizAnswer(ctx, correct);
 
-        String savedDate = prefs.getString(KEY_QUIZ_REWARD_DATE, "");
-        int todayEarned = today.equals(savedDate) ? prefs.getInt(KEY_QUIZ_REWARD_EXP, 0) : 0;
-        long lastQuizMs = prefs.getLong(KEY_LAST_QUIZ_REWARD_MS, 0L);
+            String savedDate = prefs.getString(KEY_QUIZ_REWARD_DATE, "");
+            int todayEarned = today.equals(savedDate) ? prefs.getInt(KEY_QUIZ_REWARD_EXP, 0) : 0;
+            long lastQuizMs = prefs.getLong(KEY_LAST_QUIZ_REWARD_MS, 0L);
 
-        int desiredExp = correct ? (2 + combo.extraComboExp) : 1;
-        int chargeGain = correct ? (combo.comboTier >= 2 ? 4 : 2) : 1;
-        int awarded = 0;
+            int desiredExp = correct ? (2 + combo.extraComboExp) : 1;
+            int chargeGain = correct ? (combo.comboTier >= 2 ? 4 : 2) : 1;
+            int awarded = 0;
 
-        boolean cooldownOk = (lastQuizMs == 0L) || (now - lastQuizMs >= QUIZ_ANSWER_COOLDOWN_MS);
-        if (cooldownOk && todayEarned < MAX_DAILY_QUIZ_EXP) {
-            awarded = Math.min(desiredExp, MAX_DAILY_QUIZ_EXP - todayEarned);
-            int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
-            int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
-            prefs.edit()
-                    .putInt(KEY_BONUS_EXP, curExp + awarded)
-                    .putInt(KEY_BONUS_CHARGE, Math.min(MAX_BONUS_CHARGE, curCharge + chargeGain))
-                    .putString(KEY_QUIZ_REWARD_DATE, today)
-                    .putInt(KEY_QUIZ_REWARD_EXP, todayEarned + awarded)
-                    .putLong(KEY_LAST_QUIZ_REWARD_MS, now)
-                    .putLong(KEY_LAST_INTERACT_MS, now)
-                    .apply();
+            boolean cooldownOk = (lastQuizMs == 0L) || (now - lastQuizMs >= QUIZ_ANSWER_COOLDOWN_MS);
+            if (cooldownOk && todayEarned < MAX_DAILY_QUIZ_EXP) {
+                awarded = Math.min(desiredExp, MAX_DAILY_QUIZ_EXP - todayEarned);
+                int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
+                int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
+                prefs.edit()
+                        .putInt(KEY_BONUS_EXP, curExp + awarded)
+                        .putInt(KEY_BONUS_CHARGE, Math.min(MAX_BONUS_CHARGE, curCharge + chargeGain))
+                        .putString(KEY_QUIZ_REWARD_DATE, today)
+                        .putInt(KEY_QUIZ_REWARD_EXP, todayEarned + awarded)
+                        .putLong(KEY_LAST_QUIZ_REWARD_MS, now)
+                        .putLong(KEY_LAST_INTERACT_MS, now)
+                        .apply();
+            }
+
+            PetState after = getState(ctx);
+            boolean leveledUp = after.level > prevLevel;
+            if (leveledUp) {
+                GamificationManager.evaluateAndUnlockAchievements(ctx);
+            }
+
+            String badgeLabel = "";
+            if (combo.newlyUnlockedBadges != null && !combo.newlyUnlockedBadges.isEmpty()) {
+                GamificationManager.BadgeDef b = combo.newlyUnlockedBadges.get(0);
+                badgeLabel = b.icon + " 解鎖成就「" + b.name + "」";
+            }
+
+            String baseQuote;
+            if (correct && combo.comboTier >= 1 && combo.comboHeadline != null && !combo.comboHeadline.isEmpty()) {
+                baseQuote = combo.comboHeadline;
+            } else {
+                baseQuote = correct
+                        ? QUOTES_QUIZ_CORRECT[RANDOM.nextInt(QUOTES_QUIZ_CORRECT.length)]
+                        : QUOTES_QUIZ_WRONG[RANDOM.nextInt(QUOTES_QUIZ_WRONG.length)];
+            }
+
+            String msg;
+            if (leveledUp) {
+                msg = "🎉 進化解鎖！Lv." + after.level + " " + after.stageTitle + " ⚡";
+            } else if (!badgeLabel.isEmpty()) {
+                msg = "🏆 " + badgeLabel + (awarded > 0 ? " (+" + awarded + " EXP)" : "");
+            } else if (awarded > 0) {
+                msg = baseQuote + " (+" + awarded + " EXP)";
+            } else {
+                msg = baseQuote;
+            }
+            return new QuizRewardResult(msg, awarded, leveledUp, after.level, after.stageTitle,
+                    combo.currentCombo, combo.comboTier, badgeLabel);
         }
-
-        PetState after = getState(ctx);
-        boolean leveledUp = after.level > prevLevel;
-        if (leveledUp) {
-            GamificationManager.evaluateAndUnlockAchievements(ctx);
-        }
-
-        String badgeLabel = "";
-        if (combo.newlyUnlockedBadges != null && !combo.newlyUnlockedBadges.isEmpty()) {
-            GamificationManager.BadgeDef b = combo.newlyUnlockedBadges.get(0);
-            badgeLabel = b.icon + " 解鎖成就「" + b.name + "」";
-        }
-
-        String baseQuote;
-        if (correct && combo.comboTier >= 1 && combo.comboHeadline != null && !combo.comboHeadline.isEmpty()) {
-            baseQuote = combo.comboHeadline;
-        } else {
-            baseQuote = correct
-                    ? QUOTES_QUIZ_CORRECT[RANDOM.nextInt(QUOTES_QUIZ_CORRECT.length)]
-                    : QUOTES_QUIZ_WRONG[RANDOM.nextInt(QUOTES_QUIZ_WRONG.length)];
-        }
-
-        String msg;
-        if (leveledUp) {
-            msg = "🎉 進化解鎖！Lv." + after.level + " " + after.stageTitle + " ⚡";
-        } else if (!badgeLabel.isEmpty()) {
-            msg = "🏆 " + badgeLabel + (awarded > 0 ? " (+" + awarded + " EXP)" : "");
-        } else if (awarded > 0) {
-            msg = baseQuote + " (+" + awarded + " EXP)";
-        } else {
-            msg = baseQuote;
-        }
-        return new QuizRewardResult(msg, awarded, leveledUp, after.level, after.stageTitle,
-                combo.currentCombo, combo.comboTier, badgeLabel);
     }
 
     /**
@@ -827,89 +854,91 @@ public final class EEPetManager {
      * - Max 5 rewarded taps per day (+2 EXP & +4% charge each = max +10 EXP/day)
      * - Rapid tapping still animates & responds playfully, but awards ZERO EXP/charge.
      */
-    public static synchronized TapResult onPetTappedDetailed(Context ctx) {
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        long now = System.currentTimeMillis();
-        String today = todayDateKey();
+    public static TapResult onPetTappedDetailed(Context ctx) {
+        synchronized (STATE_LOCK) {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            String today = todayDateKey();
 
-        int prevLevel = getState(ctx).level;
-        int pats = prefs.getInt(KEY_PATS, 0) + 1;
-        GamificationManager.recordPetPat(ctx);
+            int prevLevel = getState(ctx).level;
+            int pats = prefs.getInt(KEY_PATS, 0) + 1;
+            GamificationManager.recordPetPat(ctx);
 
-        long winStart = prefs.getLong(KEY_RECENT_TAP_WINDOW_MS, 0L);
-        int burst = prefs.getInt(KEY_RECENT_TAP_BURST, 0);
-        if (now - winStart > 6_000L) {
-            winStart = now;
-            burst = 1;
-        } else {
-            burst++;
+            long winStart = prefs.getLong(KEY_RECENT_TAP_WINDOW_MS, 0L);
+            int burst = prefs.getInt(KEY_RECENT_TAP_BURST, 0);
+            if (now - winStart > 6_000L) {
+                winStart = now;
+                burst = 1;
+            } else {
+                burst++;
+            }
+
+            String savedDate = prefs.getString(KEY_PAT_REWARD_DATE, "");
+            boolean isNewDay = !today.equals(savedDate);
+            int dailyUsed = isNewDay ? 0 : prefs.getInt(KEY_PAT_REWARD_COUNT, 0);
+            long lastRewardMs = prefs.getLong(KEY_LAST_PAT_REWARD_MS, 0L);
+
+            TapRewardDecision decision = evaluateTapReward(now, lastRewardMs, dailyUsed, burst);
+
+            SharedPreferences.Editor ed = prefs.edit()
+                    .putInt(KEY_PATS, pats)
+                    .putLong(KEY_RECENT_TAP_WINDOW_MS, winStart)
+                    .putInt(KEY_RECENT_TAP_BURST, burst)
+                    .putString(KEY_PAT_REWARD_DATE, today);
+            if (isNewDay) {
+                ed.putInt(KEY_PAT_REWARD_COUNT, 0);
+            }
+
+            if (decision.granted) {
+                int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
+                int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
+                int nextCharge = Math.max(curCharge, Math.min(MAX_BONUS_CHARGE, curCharge + decision.chargeGain));
+                dailyUsed++;
+                ed.putInt(KEY_BONUS_EXP, curExp + decision.expGain)
+                  .putInt(KEY_BONUS_CHARGE, nextCharge)
+                  .putInt(KEY_PAT_REWARD_COUNT, dailyUsed)
+                  .putLong(KEY_LAST_PAT_REWARD_MS, now)
+                  .putLong(KEY_LAST_INTERACT_MS, now);
+            }
+            ed.apply();
+
+            PetState after = getState(ctx);
+            boolean leveledUp = after.level > prevLevel;
+            if (leveledUp) {
+                GamificationManager.evaluateAndUnlockAchievements(ctx);
+            }
+            int remainingToday = Math.max(0, MAX_DAILY_PAT_REWARDS - dailyUsed);
+
+            String quote;
+            if (leveledUp) {
+                quote = "🎉 進化解鎖！Lv." + after.level + " " + after.stageTitle + " ⚡";
+            } else if (decision.granted) {
+                String[] pool = after.sleepy ? QUOTES_LOW : (after.supercharged ? QUOTES_HIGH : QUOTES_MID);
+                quote = pool[RANDOM.nextInt(pool.length)]
+                        + " (+" + decision.expGain + " EXP・今日剩 " + remainingToday + " 次)";
+            } else if (decision.rapidSpam) {
+                quote = QUOTES_SPAM_BLOCKED[RANDOM.nextInt(QUOTES_SPAM_BLOCKED.length)];
+            } else if (decision.dailyCapReached) {
+                quote = "✨ 今日摸摸獎勵已領滿 (5/5)！寫題目或完成複習清單可拿大量經驗喔 ⚡";
+            } else {
+                quote = "⏳ 摸摸充能冷卻中（剩 " + decision.cooldownRemainingSec + " 秒），去寫題目升級更快喔！";
+            }
+
+            return new TapResult(
+                    quote,
+                    decision.expGain,
+                    decision.chargeGain,
+                    decision.cooldownRemainingSec,
+                    remainingToday,
+                    decision.rapidSpam,
+                    decision.dailyCapReached,
+                    leveledUp,
+                    after.level
+            );
         }
-
-        String savedDate = prefs.getString(KEY_PAT_REWARD_DATE, "");
-        boolean isNewDay = !today.equals(savedDate);
-        int dailyUsed = isNewDay ? 0 : prefs.getInt(KEY_PAT_REWARD_COUNT, 0);
-        long lastRewardMs = prefs.getLong(KEY_LAST_PAT_REWARD_MS, 0L);
-
-        TapRewardDecision decision = evaluateTapReward(now, lastRewardMs, dailyUsed, burst);
-
-        SharedPreferences.Editor ed = prefs.edit()
-                .putInt(KEY_PATS, pats)
-                .putLong(KEY_RECENT_TAP_WINDOW_MS, winStart)
-                .putInt(KEY_RECENT_TAP_BURST, burst)
-                .putString(KEY_PAT_REWARD_DATE, today);
-        if (isNewDay) {
-            ed.putInt(KEY_PAT_REWARD_COUNT, 0);
-        }
-
-        if (decision.granted) {
-            int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
-            int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
-            int nextCharge = Math.max(curCharge, Math.min(MAX_BONUS_CHARGE, curCharge + decision.chargeGain));
-            dailyUsed++;
-            ed.putInt(KEY_BONUS_EXP, curExp + decision.expGain)
-              .putInt(KEY_BONUS_CHARGE, nextCharge)
-              .putInt(KEY_PAT_REWARD_COUNT, dailyUsed)
-              .putLong(KEY_LAST_PAT_REWARD_MS, now)
-              .putLong(KEY_LAST_INTERACT_MS, now);
-        }
-        ed.apply();
-
-        PetState after = getState(ctx);
-        boolean leveledUp = after.level > prevLevel;
-        if (leveledUp) {
-            GamificationManager.evaluateAndUnlockAchievements(ctx);
-        }
-        int remainingToday = Math.max(0, MAX_DAILY_PAT_REWARDS - dailyUsed);
-
-        String quote;
-        if (leveledUp) {
-            quote = "🎉 進化解鎖！Lv." + after.level + " " + after.stageTitle + " ⚡";
-        } else if (decision.granted) {
-            String[] pool = after.sleepy ? QUOTES_LOW : (after.supercharged ? QUOTES_HIGH : QUOTES_MID);
-            quote = pool[RANDOM.nextInt(pool.length)]
-                    + " (+" + decision.expGain + " EXP・今日剩 " + remainingToday + " 次)";
-        } else if (decision.rapidSpam) {
-            quote = QUOTES_SPAM_BLOCKED[RANDOM.nextInt(QUOTES_SPAM_BLOCKED.length)];
-        } else if (decision.dailyCapReached) {
-            quote = "✨ 今日摸摸獎勵已領滿 (5/5)！寫題目或完成複習清單可拿大量經驗喔 ⚡";
-        } else {
-            quote = "⏳ 摸摸充能冷卻中（剩 " + decision.cooldownRemainingSec + " 秒），去寫題目升級更快喔！";
-        }
-
-        return new TapResult(
-                quote,
-                decision.expGain,
-                decision.chargeGain,
-                decision.cooldownRemainingSec,
-                remainingToday,
-                decision.rapidSpam,
-                decision.dailyCapReached,
-                leveledUp,
-                after.level
-        );
     }
 
-    public static synchronized String onPetTapped(Context ctx) {
+    public static String onPetTapped(Context ctx) {
         return onPetTappedDetailed(ctx).quote;
     }
 

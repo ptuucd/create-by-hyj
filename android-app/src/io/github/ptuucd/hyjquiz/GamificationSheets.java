@@ -401,9 +401,11 @@ public final class GamificationSheets {
                     : "⚡ 高壓能量充能開箱中…");
             revealDescTv.setText("正在解鎖限定電能膠囊！");
 
-            try {
-                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            } catch (Throwable ignored) {
+            if (SoundFxManager.shouldVibrate(activity)) {
+                try {
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                } catch (Throwable ignored) {
+                }
             }
 
             // Exciting shake animation on mystery box

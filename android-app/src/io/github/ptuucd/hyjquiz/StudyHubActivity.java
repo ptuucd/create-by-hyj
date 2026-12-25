@@ -50,8 +50,11 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Unified native Exam Command Center ("考前衝刺中心") & EE Lightning Pet activity:
@@ -123,8 +126,22 @@ public class StudyHubActivity extends Activity {
     private LinearLayout petEvoRowsContainer;
     private int lastKnownPetLevel = 0;
 
-    // Lightweight thumbnail cache (~6MB cap) for photo grid
+    // Lightweight thumbnail cache (~6MB cap) & background decode pool for photo grid
     private LruCache<String, Bitmap> thumbCache;
+    private ExecutorService thumbExecutor;
+    private final List<Dialog> openDialogs = new ArrayList<>();
+
+    private void trackDialog(Dialog d) {
+        if (d == null) return;
+        Iterator<Dialog> it = openDialogs.iterator();
+        while (it.hasNext()) {
+            Dialog cur = it.next();
+            if (cur == null || !cur.isShowing()) {
+                it.remove();
+            }
+        }
+        openDialogs.add(d);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -140,6 +157,11 @@ public class StudyHubActivity extends Activity {
                     return value != null ? Math.max(1, value.getByteCount() / 1024) : 1;
                 }
             };
+            thumbExecutor = Executors.newFixedThreadPool(2, r -> {
+                Thread t = new Thread(r, "hyj-thumb-decode");
+                t.setDaemon(true);
+                return t;
+            });
 
             buildUi();
             configureSystemBars();
@@ -162,6 +184,19 @@ public class StudyHubActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        for (Dialog d : new ArrayList<>(openDialogs)) {
+            try {
+                if (d != null && d.isShowing()) {
+                    d.dismiss();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        openDialogs.clear();
+        if (thumbExecutor != null) {
+            thumbExecutor.shutdownNow();
+            thumbExecutor = null;
+        }
         if (thumbCache != null) {
             thumbCache.evictAll();
         }
@@ -2799,9 +2834,28 @@ public class StudyHubActivity extends Activity {
         ImageView thumb = new ImageView(this);
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
         thumb.setBackgroundColor(Color.parseColor(darkMode ? "#1E293B" : "#E2E8F0"));
-        Bitmap bmp = loadThumbnailCached(item.fileName);
-        if (bmp != null) {
-            thumb.setImageBitmap(bmp);
+        thumb.setTag(item.fileName);
+        Bitmap cached = (thumbCache != null && item.fileName != null) ? thumbCache.get(item.fileName) : null;
+        if (cached != null && !cached.isRecycled()) {
+            thumb.setImageBitmap(cached);
+        } else if (item.fileName != null && !item.fileName.isEmpty() && thumbExecutor != null && !thumbExecutor.isShutdown()) {
+            final String targetFile = item.fileName;
+            final Context appCtx = getApplicationContext();
+            try {
+                thumbExecutor.execute(() -> {
+                    Bitmap decoded = loadThumbnailOffThread(appCtx, targetFile);
+                    if (decoded != null) {
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()
+                                    && targetFile.equals(thumb.getTag())
+                                    && !decoded.isRecycled()) {
+                                thumb.setImageBitmap(decoded);
+                            }
+                        });
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
         }
         card.addView(thumb, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(138)));
@@ -2907,7 +2961,8 @@ public class StudyHubActivity extends Activity {
 
             Toast.makeText(this, "正在壓縮並儲存照片...", Toast.LENGTH_SHORT).show();
             new Thread(() -> {
-                String savedFile = saveDownsampledPhotoToVault(sourceUri);
+                String savedFile = saveDownsampledPhotoToVault(appCtx, sourceUri);
+                List<GamificationManager.BadgeDef> unlockedBadges = null;
                 if (savedFile != null) {
                     StudyHubStore.PhotoNoteItem item = new StudyHubStore.PhotoNoteItem();
                     item.title = finalTitle;
@@ -2916,8 +2971,10 @@ public class StudyHubActivity extends Activity {
                     item.fileName = savedFile;
                     StudyHubStore.savePhoto(appCtx, item);
                     EEPetManager.rewardStudyMilestone(appCtx, 10, 5);
+                    unlockedBadges = GamificationManager.recordMistakeCaptured(appCtx);
                     HYJHomeWidgetProvider.requestUpdate(appCtx);
                 }
+                final List<GamificationManager.BadgeDef> finalBadges = unlockedBadges;
                 runOnUiThread(() -> {
                     saving[0] = false;
                     if (isFinishing() || isDestroyed()) return;
@@ -2927,7 +2984,13 @@ public class StudyHubActivity extends Activity {
                     }
                     if (sheet.isShowing()) sheet.dismiss();
                     renderActiveTab();
-                    Toast.makeText(this, "📷 已儲存重點照片！電寶充電 +5% ⚡", Toast.LENGTH_SHORT).show();
+                    if (finalBadges != null && !finalBadges.isEmpty()) {
+                        GamificationManager.BadgeDef b = finalBadges.get(0);
+                        Toast.makeText(this, "📷 已儲存重點照片並解鎖成就「" + b.icon + " " + b.name + "」！",
+                                Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(this, "📷 已儲存重點照片！電寶充電 +5% ⚡", Toast.LENGTH_SHORT).show();
+                    }
                 });
             }).start();
         }));
@@ -2935,6 +2998,7 @@ public class StudyHubActivity extends Activity {
     }
 
     private void showPhotoZoomViewer(StudyHubStore.PhotoNoteItem item) {
+        if (isFinishing() || isDestroyed() || item == null) return;
         Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
@@ -3054,6 +3118,7 @@ public class StudyHubActivity extends Activity {
 
         dlg.setOnDismissListener(d -> zoomView.setImageBitmap(null));
         dlg.setContentView(frame);
+        trackDialog(dlg);
         dlg.show();
     }
 
@@ -3086,12 +3151,12 @@ public class StudyHubActivity extends Activity {
         finishBottomSheet(sheet, root);
     }
 
-    private Bitmap loadThumbnailCached(String fileName) {
-        if (fileName == null || fileName.isEmpty()) return null;
+    private Bitmap loadThumbnailOffThread(Context appCtx, String fileName) {
+        if (appCtx == null || fileName == null || fileName.isEmpty()) return null;
         Bitmap cached = thumbCache != null ? thumbCache.get(fileName) : null;
         if (cached != null && !cached.isRecycled()) return cached;
 
-        File f = StudyHubStore.resolvePhotoFile(this, fileName);
+        File f = StudyHubStore.resolvePhotoFile(appCtx, fileName);
         if (f == null || !f.exists()) return null;
         Bitmap bmp = decodeDownsampledFromFile(f, 420);
         if (bmp != null && thumbCache != null) {
@@ -3100,24 +3165,30 @@ public class StudyHubActivity extends Activity {
         return bmp;
     }
 
-    private String saveDownsampledPhotoToVault(Uri uri) {
+    private String saveDownsampledPhotoToVault(Context appCtx, Uri uri) {
         Bitmap bmp = null;
         FileOutputStream fos = null;
+        File outFile = null;
+        boolean ok = false;
         try {
             bmp = decodeDownsampledFromUri(uri, 1600);
             if (bmp == null) return null;
             String fileName = "photo_" + System.currentTimeMillis() + ".jpg";
-            File outFile = new File(StudyHubStore.getPhotosDir(this), fileName);
+            outFile = new File(StudyHubStore.getPhotosDir(appCtx), fileName);
             fos = new FileOutputStream(outFile);
-            boolean ok = bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos);
+            ok = bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos);
             fos.flush();
-            return ok ? fileName : null;
+            return (ok && outFile.exists() && outFile.length() > 0L) ? fileName : null;
         } catch (Throwable ignored) {
             return null;
         } finally {
             try {
                 if (fos != null) fos.close();
             } catch (Throwable ignored) {
+            }
+            if ((!ok || (outFile != null && outFile.length() <= 0L)) && outFile != null && outFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                outFile.delete();
             }
             if (bmp != null && !bmp.isRecycled()) {
                 bmp.recycle();
@@ -3690,6 +3761,7 @@ public class StudyHubActivity extends Activity {
     }
 
     private void finishBottomSheet(Dialog sheet, LinearLayout root) {
+        if (isFinishing() || isDestroyed() || sheet == null) return;
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         sheet.setContentView(BottomSheetDragHelper.wrap(sheet, scroll, false));
@@ -3700,6 +3772,7 @@ public class StudyHubActivity extends Activity {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
+        trackDialog(sheet);
         sheet.show();
     }
 
@@ -3816,7 +3889,9 @@ public class StudyHubActivity extends Activity {
 
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             window.setStatusBarColor(Color.parseColor(darkMode ? "#0E1525" : "#0B132B"));
-            window.setNavigationBarColor(Color.parseColor(darkMode ? "#0B0F1A" : "#F1F5F9"));
+            window.setNavigationBarColor(Color.parseColor(darkMode
+                    ? "#0B0F1A"
+                    : (Build.VERSION.SDK_INT >= 26 ? "#F1F5F9" : "#0B132B")));
 
             if (Build.VERSION.SDK_INT >= 30) {
                 Api30Helper.configureSystemBars(window, decorView, !darkMode);
@@ -3872,6 +3947,9 @@ public class StudyHubActivity extends Activity {
                 int top = sys.top;
                 int bottom = Math.max(sys.bottom, ime.bottom);
 
+                if (rootLayout.getPaddingLeft() != sys.left || rootLayout.getPaddingRight() != sys.right) {
+                    rootLayout.setPadding(sys.left, 0, sys.right, 0);
+                }
                 ViewGroup.LayoutParams topLp = topSpacer.getLayoutParams();
                 if (topLp != null && topLp.height != top) {
                     topLp.height = top;

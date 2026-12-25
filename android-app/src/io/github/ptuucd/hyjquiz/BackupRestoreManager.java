@@ -22,16 +22,15 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Collections;
@@ -40,25 +39,37 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
 /**
- * Local 1-Tap Backup & Restore Manager (.hyjbackup.json):
- * - Exports & restores EE Pet level/EXP/styles, 20 blind-box cosmetics, 14 badges,
- *   study streak & heatmap history, exam countdowns, checklists, exam schedules,
- *   sticky notes, reminders, and UI preferences.
- * - Uses Android SAF (ACTION_CREATE_DOCUMENT / ACTION_OPEN_DOCUMENT) — zero storage permissions!
- * - Verifies SHA-256 integrity checksum and previews backup summary before overwriting local data.
- * - Never exports or imports admin session flags or sensitive auth tokens.
+ * Account-Bound Encrypted Local Backup & Restore Manager (Schema v2):
+ * - Strictly binds every backup file to the currently logged-in HYJ website account
+ *   using AES-256-GCM authenticated encryption with a salted account-derived key + AAD.
+ * - Prevents save-file sharing / progress cloning between classmates: another account
+ *   cannot decrypt the payload, and any manual JSON editing invalidates the GCM auth tag.
+ * - Rejects legacy unbound v1 backups so nobody can bypass account binding.
+ * - Cancels old reminder/countdown alarms before overwriting local prefs, then reschedules cleanly.
  */
 public final class BackupRestoreManager {
 
     public static final String FORMAT_ID = "hyj_quiz_backup";
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     private static final int MAX_BACKUP_BYTES = 4 * 1024 * 1024; // 4 MB safety cap
+    private static final int KDF_ROUNDS = 2048;
+    private static final int GCM_TAG_BITS = 128;
+    private static final String APP_KDF_PEPPER = "HYJ_QUIZ_ACCT_BIND_V2::io.github.ptuucd.hyjquiz::2026";
+
+    private static final String PREFS_ACCOUNT = "hyj_backup_owner_prefs";
+    private static final String KEY_ACTIVE_ACCOUNT_ID = "active_account_id";
+    private static final String KEY_ACTIVE_ACCOUNT_LABEL = "active_account_label";
 
     static final String[] BACKUP_PREF_FILES = {
             "hyj_ee_pet_prefs",
@@ -73,11 +84,11 @@ public final class BackupRestoreManager {
     private static final Map<String, Set<String>> EXCLUDED_KEYS = new HashMap<>();
     static {
         EXCLUDED_KEYS.put("hyj_ee_pet_prefs", new HashSet<>(Arrays.asList(
-                "admin_session_active",
-                "admin_session_label"
+                "pet_admin_session_active",
+                "pet_admin_session_label"
         )));
         EXCLUDED_KEYS.put("hyj_study_hub_prefs", new HashSet<>(Collections.singletonList(
-                "hub_photos_json"
+                "photo_vault_json"
         )));
     }
 
@@ -89,6 +100,7 @@ public final class BackupRestoreManager {
     public static final class ParsedBackup {
         public final String appVersion;
         public final long exportedAtMs;
+        public final String ownerHint;
         public final String petName;
         public final int petLevel;
         public final int unlockedLootCount;
@@ -99,12 +111,14 @@ public final class BackupRestoreManager {
         public final int reminderCount;
         public final Map<String, Map<String, Object>> prefsByFile;
 
-        ParsedBackup(String appVersion, long exportedAtMs, String petName, int petLevel,
+        ParsedBackup(String appVersion, long exportedAtMs, String ownerHint,
+                     String petName, int petLevel,
                      int unlockedLootCount, int unlockedBadgeCount, int bestStreak,
                      int countdownCount, int noteCount, int reminderCount,
                      Map<String, Map<String, Object>> prefsByFile) {
             this.appVersion = appVersion;
             this.exportedAtMs = exportedAtMs;
+            this.ownerHint = ownerHint;
             this.petName = petName;
             this.petLevel = petLevel;
             this.unlockedLootCount = unlockedLootCount;
@@ -120,15 +134,82 @@ public final class BackupRestoreManager {
     private BackupRestoreManager() {
     }
 
+    /**
+     * Updated live by MainActivity whenever the website HYJ_SYNC account logs in or logs out.
+     */
+    public static synchronized void setActiveAccountIdentity(Context ctx, String accountId, String accountLabel) {
+        if (ctx == null) return;
+        try {
+            String cleanId = normalizeAccountId(accountId);
+            String cleanLabel = accountLabel != null ? accountLabel.trim() : "";
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS_ACCOUNT, Context.MODE_PRIVATE);
+            if (cleanId.isEmpty()) {
+                sp.edit().remove(KEY_ACTIVE_ACCOUNT_ID).remove(KEY_ACTIVE_ACCOUNT_LABEL).apply();
+            } else {
+                sp.edit()
+                        .putString(KEY_ACTIVE_ACCOUNT_ID, cleanId)
+                        .putString(KEY_ACTIVE_ACCOUNT_LABEL, cleanLabel.isEmpty() ? cleanId : cleanLabel)
+                        .apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static synchronized String getActiveAccountId(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            return normalizeAccountId(ctx.getSharedPreferences(PREFS_ACCOUNT, Context.MODE_PRIVATE)
+                    .getString(KEY_ACTIVE_ACCOUNT_ID, ""));
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public static synchronized String getActiveAccountLabel(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            String lbl = ctx.getSharedPreferences(PREFS_ACCOUNT, Context.MODE_PRIVATE)
+                    .getString(KEY_ACTIVE_ACCOUNT_LABEL, "");
+            return lbl != null ? lbl.trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    static String normalizeAccountId(String raw) {
+        if (raw == null) return "";
+        return raw.trim().toLowerCase(Locale.US);
+    }
+
+    static String maskAccountHint(String label) {
+        if (label == null || label.trim().isEmpty()) return "已綁定帳號";
+        String s = label.trim();
+        int at = s.indexOf('@');
+        if (at > 2) {
+            return s.substring(0, 2) + "***" + s.substring(at);
+        }
+        if (s.length() <= 2) return s.charAt(0) + "*";
+        return s.substring(0, 1) + "***" + s.substring(s.length() - 1);
+    }
+
     public static String buildSuggestedFileName() {
         String stamp = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
-        return "HYJ_Backup_" + stamp + ".hyjbackup.json";
+        return "HYJ_Backup_" + stamp + ".hyjbackup";
     }
 
     /**
-     * Collects all supported user SharedPreferences and produces a checksum-verified JSON string.
+     * Collects all supported user SharedPreferences and encrypts them bound to the logged-in account.
      */
     public static String exportLocalBackupJson(Context ctx) throws Exception {
+        String accountId = getActiveAccountId(ctx);
+        if (accountId.isEmpty()) {
+            throw new IllegalStateException("請先在首頁登入你的 HYJ 帳號，才能匯出專屬加密備份檔");
+        }
+        String accountLabel = getActiveAccountLabel(ctx);
+
+        // Flush live foreground study time before snapshotting prefs so prefs & summary stay 100% consistent
+        StudyStatsManager.flushActiveSession(ctx);
+
         Map<String, Map<String, Object>> allPrefs = new LinkedHashMap<>();
         for (String prefName : BACKUP_PREF_FILES) {
             SharedPreferences sp = ctx.getSharedPreferences(prefName, Context.MODE_PRIVATE);
@@ -141,6 +222,7 @@ public final class BackupRestoreManager {
                     Object v = e.getValue();
                     if (k == null || v == null) continue;
                     if (blocked != null && blocked.contains(k)) continue;
+                    if (v instanceof Float && !Float.isFinite((Float) v)) continue;
                     if (v instanceof String || v instanceof Integer || v instanceof Long
                             || v instanceof Boolean || v instanceof Float) {
                         filtered.put(k, v);
@@ -162,20 +244,26 @@ public final class BackupRestoreManager {
         summary.put("noteCount", StudyHubStore.loadNotes(ctx).size());
         summary.put("reminderCount", ReminderManager.loadReminders(ctx).size());
 
-        return encodeBackupJson(allPrefs, summary, UpdateChecker.getCurrentVersionName(ctx), System.currentTimeMillis());
+        return encodeEncryptedBackup(
+                allPrefs, summary, accountId, maskAccountHint(accountLabel),
+                UpdateChecker.getCurrentVersionName(ctx), System.currentTimeMillis());
     }
 
     /**
-     * Pure-JVM testable backup JSON encoder with typed values and SHA-256 integrity digest.
+     * Pure-JVM testable AES-256-GCM account-bound backup encoder (Schema v2).
      */
-    static String encodeBackupJson(Map<String, Map<String, Object>> allPrefs,
-                                   JSONObject summary,
-                                   String appVersion,
-                                   long exportedAtMs) throws Exception {
-        JSONObject prefsObj = new JSONObject();
-        StringBuilder canonical = new StringBuilder();
+    static String encodeEncryptedBackup(Map<String, Map<String, Object>> allPrefs,
+                                        JSONObject summary,
+                                        String ownerAccountId,
+                                        String ownerHint,
+                                        String appVersion,
+                                        long exportedAtMs) throws Exception {
+        String cleanOwner = normalizeAccountId(ownerAccountId);
+        if (cleanOwner.isEmpty()) {
+            throw new IllegalArgumentException("未登入 HYJ 帳號，無法建立加密備份");
+        }
 
-        // Sort file names and keys for deterministic SHA-256 digest across runtimes
+        JSONObject prefsObj = new JSONObject();
         TreeMap<String, Map<String, Object>> sortedFiles = new TreeMap<>();
         if (allPrefs != null) {
             sortedFiles.putAll(allPrefs);
@@ -190,61 +278,82 @@ public final class BackupRestoreManager {
             if (fileEntry.getValue() != null) {
                 sortedKeys.putAll(fileEntry.getValue());
             }
-            canonical.append('[').append(prefName).append(']');
             for (Map.Entry<String, Object> kv : sortedKeys.entrySet()) {
                 String k = kv.getKey();
                 Object v = kv.getValue();
                 if (k == null || v == null) continue;
                 if (blocked != null && blocked.contains(k)) continue;
                 JSONObject typed = new JSONObject();
-                String typeTag;
                 if (v instanceof String) {
-                    typeTag = "s";
-                    typed.put("t", typeTag);
+                    typed.put("t", "s");
                     typed.put("v", v);
                 } else if (v instanceof Integer) {
-                    typeTag = "i";
-                    typed.put("t", typeTag);
+                    typed.put("t", "i");
                     typed.put("v", ((Integer) v).intValue());
                 } else if (v instanceof Long) {
-                    typeTag = "l";
-                    typed.put("t", typeTag);
+                    typed.put("t", "l");
                     typed.put("v", ((Long) v).longValue());
                 } else if (v instanceof Boolean) {
-                    typeTag = "b";
-                    typed.put("t", typeTag);
+                    typed.put("t", "b");
                     typed.put("v", ((Boolean) v).booleanValue());
                 } else if (v instanceof Float) {
-                    typeTag = "f";
-                    typed.put("t", typeTag);
+                    if (!Float.isFinite((Float) v)) continue;
+                    typed.put("t", "f");
                     typed.put("v", ((Float) v).doubleValue());
                 } else {
                     continue;
                 }
                 fileJson.put(k, typed);
-                canonical.append(k).append('=').append(typeTag).append(':').append(String.valueOf(v)).append('\n');
             }
             prefsObj.put(prefName, fileJson);
         }
 
-        String checksum = sha256Hex(canonical.toString());
+        JSONObject innerPayload = new JSONObject();
+        innerPayload.put("summary", summary != null ? summary : new JSONObject());
+        innerPayload.put("prefs", prefsObj);
+        byte[] plainBytes = innerPayload.toString().getBytes(StandardCharsets.UTF_8);
+
+        SecureRandom rng = new SecureRandom();
+        byte[] salt = new byte[16];
+        byte[] iv = new byte[12];
+        rng.nextBytes(salt);
+        rng.nextBytes(iv);
+
+        String ownerTag = computeOwnerTag(cleanOwner, salt);
+        byte[] aesKey = deriveAccountAesKey(cleanOwner, salt);
+        byte[] aad = buildAad(ownerTag, exportedAtMs);
+
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(aesKey, "AES"), new GCMParameterSpec(GCM_TAG_BITS, iv));
+        cipher.updateAAD(aad);
+        byte[] cipherBytes = cipher.doFinal(plainBytes);
 
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.6.4");
+        root.put("appVersion", appVersion != null ? appVersion : "1.6.5");
         root.put("exportedAt", exportedAtMs);
-        root.put("checksum", checksum);
-        root.put("summary", summary != null ? summary : new JSONObject());
-        root.put("prefs", prefsObj);
+        root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
+        root.put("ownerTag", ownerTag);
+        root.put("salt", bytesToHex(salt));
+        root.put("iv", bytesToHex(iv));
+        root.put("cipher", bytesToHex(cipherBytes));
         return root.toString(2);
     }
 
     /**
-     * Pure-JVM testable backup JSON parser & SHA-256 integrity verifier.
-     * Throws IllegalArgumentException with user-readable Chinese message on invalid/tampered files.
+     * Pure-JVM testable AES-256-GCM account-bound backup decoder & verifier.
+     * Strictly rejects:
+     * - Unlogged-in users
+     * - Legacy v1 plaintext unbound backups
+     * - Backups exported by a different HYJ account
+     * - Corrupted or manually tampered files (GCM auth failure)
      */
-    static ParsedBackup parseAndValidateBackup(String rawJson) throws Exception {
+    static ParsedBackup parseAndDecryptBackup(String rawJson, String currentAccountId) throws Exception {
+        String cleanCurrent = normalizeAccountId(currentAccountId);
+        if (cleanCurrent.isEmpty()) {
+            throw new IllegalArgumentException("請先在首頁登入當初匯出備份的 HYJ 帳號，才能還原");
+        }
         if (rawJson == null || rawJson.trim().isEmpty()) {
             throw new IllegalArgumentException("備份檔案內容是空的");
         }
@@ -256,24 +365,60 @@ public final class BackupRestoreManager {
         try {
             root = new JSONObject(rawJson);
         } catch (Throwable t) {
-            throw new IllegalArgumentException("檔案格式錯誤，這不是有效的 HYJ 備份檔");
+            throw new IllegalArgumentException("檔案格式錯誤，這不是有效的 HYJ 加密備份檔");
         }
 
         if (!FORMAT_ID.equals(root.optString("format", ""))) {
             throw new IllegalArgumentException("檔案標頭不符，請選擇 HYJ 刷題 App 匯出的備份檔");
         }
         int schema = root.optInt("schemaVersion", 0);
-        if (schema < 1 || schema > SCHEMA_VERSION) {
+        if (schema < SCHEMA_VERSION) {
+            throw new IllegalArgumentException("此為舊版未綁定帳號的備份檔，為防止跨帳號複製進度已停用匯入，請使用新版重新匯出");
+        }
+        if (schema > SCHEMA_VERSION) {
             throw new IllegalArgumentException("此備份檔版本（v" + schema + "）較新，請先更新 App 後再還原");
         }
-        JSONObject prefsObj = root.optJSONObject("prefs");
+
+        String saltHex = root.optString("salt", "").trim();
+        String ivHex = root.optString("iv", "").trim();
+        String cipherHex = root.optString("cipher", "").trim();
+        String expectedOwnerTag = root.optString("ownerTag", "").trim().toLowerCase(Locale.US);
+        long exportedAtMs = root.optLong("exportedAt", 0L);
+        String ownerHint = root.optString("ownerHint", "已綁定帳號");
+
+        byte[] salt = hexToBytes(saltHex);
+        byte[] iv = hexToBytes(ivHex);
+        byte[] cipherBytes = hexToBytes(cipherHex);
+        if (salt == null || salt.length != 16 || iv == null || iv.length != 12
+                || cipherBytes == null || cipherBytes.length < 17 || expectedOwnerTag.isEmpty()) {
+            throw new IllegalArgumentException("備份檔結構損毀，無法還原");
+        }
+
+        // Strict account ownership check BEFORE decryption
+        String currentOwnerTag = computeOwnerTag(cleanCurrent, salt);
+        if (!constantTimeEquals(expectedOwnerTag, currentOwnerTag)) {
+            throw new IllegalArgumentException("🔒 此備份檔綁定於其他 HYJ 帳號（" + ownerHint + "），無法匯入別人的進度！");
+        }
+
+        byte[] plainBytes;
+        try {
+            byte[] aesKey = deriveAccountAesKey(cleanCurrent, salt);
+            byte[] aad = buildAad(expectedOwnerTag, exportedAtMs);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(aesKey, "AES"), new GCMParameterSpec(GCM_TAG_BITS, iv));
+            cipher.updateAAD(aad);
+            plainBytes = cipher.doFinal(cipherBytes);
+        } catch (Throwable t) {
+            throw new IllegalArgumentException("備份檔解密或完整性驗證失敗（檔案可能已損毀或被修改）");
+        }
+
+        JSONObject inner = new JSONObject(new String(plainBytes, StandardCharsets.UTF_8));
+        JSONObject prefsObj = inner.optJSONObject("prefs");
         if (prefsObj == null) {
             throw new IllegalArgumentException("備份檔缺少資料區塊");
         }
 
         Map<String, Map<String, Object>> parsedPrefs = new LinkedHashMap<>();
-        TreeMap<String, TreeMap<String, Object>> canonicalMap = new TreeMap<>();
-
         Iterator<String> fileIter = prefsObj.keys();
         while (fileIter.hasNext()) {
             String prefName = fileIter.next();
@@ -283,7 +428,6 @@ public final class BackupRestoreManager {
 
             Set<String> blocked = EXCLUDED_KEYS.get(prefName);
             Map<String, Object> entries = new LinkedHashMap<>();
-            TreeMap<String, Object> canonEntries = new TreeMap<>();
 
             Iterator<String> keyIter = fileJson.keys();
             while (keyIter.hasNext()) {
@@ -302,42 +446,24 @@ public final class BackupRestoreManager {
                 } else if ("b".equals(t)) {
                     val = typed.optBoolean("v", false);
                 } else if ("f".equals(t)) {
-                    val = (float) typed.optDouble("v", 0.0);
+                    float f = (float) typed.optDouble("v", 0.0);
+                    if (!Float.isFinite(f)) continue;
+                    val = f;
                 } else {
                     continue;
                 }
                 entries.put(k, val);
-                canonEntries.put(k, val);
             }
             parsedPrefs.put(prefName, entries);
-            canonicalMap.put(prefName, canonEntries);
         }
 
-        // Verify SHA-256 checksum
-        String expectedChecksum = root.optString("checksum", "").trim().toLowerCase(Locale.US);
-        StringBuilder canonical = new StringBuilder();
-        for (Map.Entry<String, TreeMap<String, Object>> fe : canonicalMap.entrySet()) {
-            canonical.append('[').append(fe.getKey()).append(']');
-            for (Map.Entry<String, Object> kv : fe.getValue().entrySet()) {
-                Object v = kv.getValue();
-                String tag = (v instanceof String) ? "s"
-                        : (v instanceof Integer) ? "i"
-                        : (v instanceof Long) ? "l"
-                        : (v instanceof Boolean) ? "b" : "f";
-                canonical.append(kv.getKey()).append('=').append(tag).append(':').append(String.valueOf(v)).append('\n');
-            }
-        }
-        String actualChecksum = sha256Hex(canonical.toString());
-        if (expectedChecksum.isEmpty() || !expectedChecksum.equals(actualChecksum)) {
-            throw new IllegalArgumentException("備份檔完整性驗證失敗（檔案可能已損毀或被修改）");
-        }
-
-        JSONObject summary = root.optJSONObject("summary");
+        JSONObject summary = inner.optJSONObject("summary");
         if (summary == null) summary = new JSONObject();
 
         return new ParsedBackup(
                 root.optString("appVersion", "未知"),
-                root.optLong("exportedAt", 0L),
+                exportedAtMs,
+                ownerHint,
                 summary.optString("petName", "EE 電寶"),
                 summary.optInt("petLevel", 1),
                 summary.optInt("unlockedLootCount", 0),
@@ -351,17 +477,42 @@ public final class BackupRestoreManager {
     }
 
     /**
-     * Applies a validated ParsedBackup into local SharedPreferences, preserving excluded keys
-     * (like current admin session or existing local photo vault files) and rescheduling alarms/widgets.
+     * Cancels stale local alarms before overwriting SharedPreferences, applies the decrypted backup,
+     * preserves excluded local keys, and reschedules all restored alarms & widgets.
      */
     public static void applyBackup(Context ctx, ParsedBackup backup) {
         if (ctx == null || backup == null || backup.prefsByFile == null) return;
+
+        // 1. Cancel existing scheduled alarms & notifications before replacing reminder/countdown prefs
+        if (backup.prefsByFile.containsKey("hyj_reminders_prefs")) {
+            try {
+                List<ReminderManager.ReminderItem> oldReminders = ReminderManager.loadReminders(ctx);
+                for (ReminderManager.ReminderItem r : oldReminders) {
+                    if (r != null && r.id > 0) {
+                        ReminderManager.deleteReminder(ctx, r.id);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (backup.prefsByFile.containsKey("hyj_study_hub_prefs")) {
+            try {
+                List<StudyHubStore.CountdownItem> oldCountdowns = StudyHubStore.loadCountdowns(ctx);
+                for (StudyHubStore.CountdownItem c : oldCountdowns) {
+                    if (c != null && c.id > 0) {
+                        CountdownAlertManager.cancelForItem(ctx, c.id);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 2. Atomically restore all whitelisted preference files
         for (String prefName : BACKUP_PREF_FILES) {
             if (!backup.prefsByFile.containsKey(prefName)) continue;
             SharedPreferences sp = ctx.getSharedPreferences(prefName, Context.MODE_PRIVATE);
             Set<String> blocked = EXCLUDED_KEYS.get(prefName);
 
-            // Preserve excluded keys that already exist locally (e.g. photo vault refs or active admin flag)
             Map<String, Object> preserved = new HashMap<>();
             if (blocked != null) {
                 Map<String, ?> existing = sp.getAll();
@@ -390,7 +541,9 @@ public final class BackupRestoreManager {
             ed.commit();
         }
 
-        // Reschedule all alarms & refresh home screen widget immediately
+        // 3. Invalidate in-memory session caches, reschedule restored alarms & refresh widget immediately
+        GamificationManager.resetSessionCombo();
+        StudyStatsManager.resetActiveSessionTimer();
         ReminderManager.rescheduleAll(ctx);
         CountdownAlertManager.rescheduleAll(ctx);
         HYJHomeWidgetProvider.requestUpdate(ctx);
@@ -410,16 +563,30 @@ public final class BackupRestoreManager {
         }
     }
 
-    public static boolean writeBackupToUri(Context ctx, Uri targetUri) {
-        if (ctx == null || targetUri == null) return false;
+    public static void writeBackupToUriOrThrow(Context ctx, Uri targetUri) throws Exception {
+        if (ctx == null || targetUri == null) {
+            throw new IllegalArgumentException("找不到儲存路徑");
+        }
+        String json = exportLocalBackupJson(ctx);
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        OutputStream rawOut = null;
         try {
-            String json = exportLocalBackupJson(ctx);
-            byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-            try (OutputStream out = ctx.getContentResolver().openOutputStream(targetUri)) {
-                if (out == null) return false;
-                out.write(bytes);
-                out.flush();
-            }
+            rawOut = ctx.getContentResolver().openOutputStream(targetUri, "wt");
+        } catch (Throwable ignored) {
+            rawOut = ctx.getContentResolver().openOutputStream(targetUri);
+        }
+        if (rawOut == null) {
+            throw new IllegalStateException("無法開啟目標檔案寫入串流");
+        }
+        try (OutputStream out = rawOut) {
+            out.write(bytes);
+            out.flush();
+        }
+    }
+
+    public static boolean writeBackupToUri(Context ctx, Uri targetUri) {
+        try {
+            writeBackupToUriOrThrow(ctx, targetUri);
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -429,6 +596,10 @@ public final class BackupRestoreManager {
     public static ParsedBackup readBackupFromUri(Context ctx, Uri sourceUri) throws Exception {
         if (ctx == null || sourceUri == null) {
             throw new IllegalArgumentException("找不到選擇的備份檔案");
+        }
+        String currentAccountId = getActiveAccountId(ctx);
+        if (currentAccountId.isEmpty()) {
+            throw new IllegalArgumentException("請先在首頁登入當初匯出備份的 HYJ 帳號，才能還原");
         }
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (InputStream in = ctx.getContentResolver().openInputStream(sourceUri)) {
@@ -447,40 +618,63 @@ public final class BackupRestoreManager {
             }
         }
         String raw = new String(baos.toByteArray(), StandardCharsets.UTF_8);
-        return parseAndValidateBackup(raw);
+        return parseAndDecryptBackup(raw, currentAccountId);
     }
 
-    public static void shareBackupFile(Activity activity) {
+    public static void shareBackupFile(final Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        try {
-            String json = exportLocalBackupJson(activity);
-            File outFile = ApkFileProvider.getBackupShareFile(activity);
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                fos.write(json.getBytes(StandardCharsets.UTF_8));
-                fos.flush();
-            }
-            Uri uri = ApkFileProvider.getBackupShareUri(activity);
-            Intent intent = new Intent(Intent.ACTION_SEND);
-            intent.setType("application/json");
-            intent.putExtra(Intent.EXTRA_STREAM, uri);
-            intent.putExtra(Intent.EXTRA_SUBJECT, "HYJ 刷題 App 學習進度備份檔");
-            intent.putExtra(Intent.EXTRA_TEXT, "💾 我的 HYJ 刷題 App 本地進度備份檔（可存在 LINE Keep 或雲端硬碟，換機時一鍵匯入還原！）");
-            intent.setClipData(ClipData.newRawUri("HYJ 刷題進度備份", uri));
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            Intent chooser = Intent.createChooser(intent, "分享備份檔（可傳至 LINE Keep / 雲端）");
-            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            activity.startActivity(chooser);
-        } catch (Throwable ignored) {
-            Toast.makeText(activity, "產生分享備份檔失敗，請改用儲存到手機", Toast.LENGTH_SHORT).show();
+        if (getActiveAccountId(activity).isEmpty()) {
+            Toast.makeText(activity, "🔒 請先在首頁登入你的 HYJ 帳號，才能匯出專屬加密備份", Toast.LENGTH_LONG).show();
+            return;
         }
+        final Context appCtx = activity.getApplicationContext();
+        Thread t = new Thread(() -> {
+            try {
+                String json = exportLocalBackupJson(appCtx);
+                File outFile = ApkFileProvider.getBackupShareFile(appCtx);
+                if (!ApkFileProvider.writeAtomically(outFile, json.getBytes(StandardCharsets.UTF_8))) {
+                    throw new IllegalStateException("寫入暫存加密備份檔失敗");
+                }
+                final Uri uri = ApkFileProvider.getBackupShareUri(appCtx);
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_SEND);
+                        intent.setType("application/octet-stream");
+                        intent.putExtra(Intent.EXTRA_STREAM, uri);
+                        intent.putExtra(Intent.EXTRA_SUBJECT, "HYJ 刷題 App 專屬加密備份檔");
+                        intent.putExtra(Intent.EXTRA_TEXT, "🔒 我的 HYJ 刷題 App 專屬加密備份檔（已綁定本人 HYJ 帳號，其他帳號無法匯入）");
+                        intent.setClipData(ClipData.newRawUri("HYJ 刷題加密備份", uri));
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(intent, "傳送到個人備份空間（僅本人帳號可解密）");
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        activity.startActivity(chooser);
+                    } catch (Throwable ignored) {
+                        Toast.makeText(activity, "找不到可傳送的應用程式，請改用儲存到手機", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (final Throwable err) {
+                final String msg = err.getMessage() != null ? err.getMessage() : "產生加密備份檔失敗，請改用儲存到手機";
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    Toast.makeText(activity, "⚠️ " + msg, Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "hyj-backup-share");
+        t.setDaemon(true);
+        t.start();
     }
 
     /**
-     * Opens the sleek theme-aware Backup & Restore Bottom Sheet.
+     * Opens the sleek theme-aware Account-Bound Encrypted Backup & Restore Bottom Sheet.
      */
     public static void showBackupRestoreSheet(Activity activity, boolean dark, BackupHostCallbacks callbacks) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         try {
+            final String activeId = getActiveAccountId(activity);
+            final String activeLabel = getActiveAccountLabel(activity);
+            final boolean isLoggedIn = !activeId.isEmpty();
+
             final Dialog sheet = new Dialog(activity,
                     dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
             sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -508,22 +702,46 @@ public final class BackupRestoreManager {
             root.addView(handle, hLp);
 
             TextView title = new TextView(activity);
-            title.setText("💾 本地進度備份與還原");
+            title.setText("🔒 帳號專屬加密備份與還原");
             title.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
             title.setTypeface(Typeface.DEFAULT_BOLD);
             root.addView(title);
 
             TextView sub = new TextView(activity);
-            sub.setText("換手機或重裝 App 前一鍵備份，所有寵物養成、盲盒圖鑑、成就與學習資料都能完整帶走！");
+            sub.setText("備份檔採用 AES-256 加密並嚴格綁定本人 HYJ 帳號，他人拿到檔案也無法匯入或竄改，本人換機登入同帳號即可無痛還原！");
             sub.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
             sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             sub.setLineSpacing(dp(activity, 3), 1f);
             LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             sLp.topMargin = dp(activity, 4);
-            sLp.bottomMargin = dp(activity, 14);
+            sLp.bottomMargin = dp(activity, 12);
             root.addView(sub, sLp);
+
+            // Account Binding Status Pill
+            TextView acctBadge = new TextView(activity);
+            acctBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            acctBadge.setTypeface(Typeface.DEFAULT_BOLD);
+            acctBadge.setPadding(dp(activity, 12), dp(activity, 9), dp(activity, 12), dp(activity, 9));
+            GradientDrawable abBg = new GradientDrawable();
+            abBg.setCornerRadius(dp(activity, 12));
+            if (isLoggedIn) {
+                acctBadge.setText("🛡️ 已綁定目前登入帳號：" + (activeLabel.isEmpty() ? activeId : activeLabel));
+                acctBadge.setTextColor(Color.parseColor(dark ? "#6EE7B7" : "#047857"));
+                abBg.setColor(dark ? Color.argb(46, 16, 185, 129) : Color.parseColor("#ECFDF5"));
+                abBg.setStroke(dp(activity, 1), Color.parseColor(dark ? "#10B981" : "#6EE7B7"));
+            } else {
+                acctBadge.setText("⚠️ 尚未登入 HYJ 帳號 — 請先回首頁登入後再匯出或還原備份");
+                acctBadge.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#B45309"));
+                abBg.setColor(dark ? Color.argb(50, 245, 158, 11) : Color.parseColor("#FFFBEB"));
+                abBg.setStroke(dp(activity, 1), Color.parseColor(dark ? "#F59E0B" : "#FCD34D"));
+            }
+            acctBadge.setBackground(abBg);
+            LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            abLp.bottomMargin = dp(activity, 12);
+            root.addView(acctBadge, abLp);
 
             // Live Current Data Summary Card
             EEPetManager.PetState pet = EEPetManager.getState(activity);
@@ -566,7 +784,7 @@ public final class BackupRestoreManager {
             card.addView(cardInfo, ciLp);
 
             TextView noteHint = new TextView(activity);
-            noteHint.setText("※ 內含 SHA-256 完整性驗證碼；重點圖庫原圖體積較大保留於本機相簿不列入文字備份。");
+            noteHint.setText("※ 採用 AES-256-GCM 帳號加密，防跨帳號複製與竄改；重點圖庫原圖保留於本機相簿。");
             noteHint.setTextColor(Color.parseColor(dark ? "#64748B" : "#94A3B8"));
             noteHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             LinearLayout.LayoutParams nhLp = new LinearLayout.LayoutParams(
@@ -579,9 +797,13 @@ public final class BackupRestoreManager {
             cLp.bottomMargin = dp(activity, 14);
             root.addView(card, cLp);
 
-            // Export Row: Save to Device + Share to LINE Keep / Drive
-            Button saveFileBtn = createPrimaryButton(activity, "💾 匯出並儲存備份檔到手機", "#2563EB", "#4F46E5");
+            Button saveFileBtn = createPrimaryButton(activity, "💾 匯出加密備份檔到手機", "#2563EB", "#4F46E5");
+            saveFileBtn.setAlpha(isLoggedIn ? 1f : 0.5f);
             saveFileBtn.setOnClickListener(v -> {
+                if (!isLoggedIn) {
+                    Toast.makeText(activity, "🔒 請先在首頁登入你的 HYJ 帳號，才能匯出專屬加密備份檔", Toast.LENGTH_LONG).show();
+                    return;
+                }
                 sheet.dismiss();
                 if (callbacks != null) {
                     callbacks.onRequestSaveBackupFile(buildSuggestedFileName());
@@ -595,8 +817,13 @@ public final class BackupRestoreManager {
             LinearLayout secondRow = new LinearLayout(activity);
             secondRow.setOrientation(LinearLayout.HORIZONTAL);
 
-            Button shareBtn = createSecondaryButton(activity, "📤 分享存雲端 / LINE", dark);
+            Button shareBtn = createSecondaryButton(activity, "☁️ 傳到個人備份空間", dark);
+            shareBtn.setAlpha(isLoggedIn ? 1f : 0.5f);
             shareBtn.setOnClickListener(v -> {
+                if (!isLoggedIn) {
+                    Toast.makeText(activity, "🔒 請先在首頁登入你的 HYJ 帳號", Toast.LENGTH_LONG).show();
+                    return;
+                }
                 sheet.dismiss();
                 shareBackupFile(activity);
             });
@@ -604,8 +831,13 @@ public final class BackupRestoreManager {
             shLp.rightMargin = dp(activity, 8);
             secondRow.addView(shareBtn, shLp);
 
-            Button restoreBtn = createSecondaryButton(activity, "📥 匯入備份檔還原", dark);
+            Button restoreBtn = createSecondaryButton(activity, "📥 匯入我的備份檔", dark);
+            restoreBtn.setAlpha(isLoggedIn ? 1f : 0.5f);
             restoreBtn.setOnClickListener(v -> {
+                if (!isLoggedIn) {
+                    Toast.makeText(activity, "🔒 請先在首頁登入原本的 HYJ 帳號，才能解密還原", Toast.LENGTH_LONG).show();
+                    return;
+                }
                 sheet.dismiss();
                 if (callbacks != null) {
                     callbacks.onRequestPickRestoreFile();
@@ -630,7 +862,7 @@ public final class BackupRestoreManager {
     }
 
     /**
-     * Displays a confirmation sheet showing the validated backup's details before overwriting local state.
+     * Displays a confirmation sheet showing the decrypted backup's details before overwriting local state.
      */
     public static void showRestoreConfirmSheet(Activity activity, boolean dark,
                                                ParsedBackup backup, Runnable onRestored) {
@@ -653,7 +885,7 @@ public final class BackupRestoreManager {
             root.setBackground(bg);
 
             TextView title = new TextView(activity);
-            title.setText("✅ 備份檔驗證通過！確定還原？");
+            title.setText("✅ 帳號解密驗證通過！確定還原？");
             title.setTextColor(Color.parseColor(dark ? "#34D399" : "#059669"));
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
             title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -663,6 +895,7 @@ public final class BackupRestoreManager {
                     ? new SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(new Date(backup.exportedAtMs))
                     : "未知時間";
             String detail = "備份時間：" + exportTime + "（v" + backup.appVersion + "）\n"
+                    + "綁定帳號：" + backup.ownerHint + "\n"
                     + "• 🐾 EE 寵物：" + backup.petName + "（Lv." + backup.petLevel + "）\n"
                     + "• 🎁 盲盒造型：" + backup.unlockedLootCount + " 款 ｜ 🏆 成就：" + backup.unlockedBadgeCount + " 枚\n"
                     + "• 🔥 最高連續打卡：" + backup.bestStreak + " 天\n"
@@ -689,15 +922,21 @@ public final class BackupRestoreManager {
             clp.rightMargin = dp(activity, 10);
             btnRow.addView(cancelBtn, clp);
 
+            final boolean[] restoring = {false};
             Button confirmBtn = createPrimaryButton(activity, "✓ 立即還原全部資料", "#059669", "#0D9488");
             confirmBtn.setOnClickListener(v -> {
+                if (restoring[0]) return;
+                restoring[0] = true;
+                confirmBtn.setEnabled(false);
                 try {
                     applyBackup(activity.getApplicationContext(), backup);
                     sheet.dismiss();
                     SoundFxManager.playLevelUp(activity);
-                    Toast.makeText(activity, "✅ 已成功還原所有學習紀錄與 EE 寵物進度！", Toast.LENGTH_LONG).show();
+                    Toast.makeText(activity, "✅ 已成功還原屬於你帳號的全部學習紀錄！", Toast.LENGTH_LONG).show();
                     if (onRestored != null) onRestored.run();
                 } catch (Throwable t) {
+                    restoring[0] = false;
+                    confirmBtn.setEnabled(true);
                     Toast.makeText(activity, "還原過程發生錯誤，請稍後再試", Toast.LENGTH_LONG).show();
                 }
             });
@@ -714,6 +953,73 @@ public final class BackupRestoreManager {
             sheet.show();
         } catch (Throwable ignored) {
         }
+    }
+
+    // ==================== Cryptography & KDF Helpers (100% API 24-35 & Pure-JVM safe) ====================
+
+    private static String computeOwnerTag(String normalizedAccountId, byte[] salt) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        md.update("OWNER_TAG_V2|".getBytes(StandardCharsets.UTF_8));
+        md.update(salt);
+        md.update(normalizedAccountId.getBytes(StandardCharsets.UTF_8));
+        md.update(APP_KDF_PEPPER.getBytes(StandardCharsets.UTF_8));
+        return bytesToHex(md.digest());
+    }
+
+    private static byte[] deriveAccountAesKey(String normalizedAccountId, byte[] salt) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] acc = normalizedAccountId.getBytes(StandardCharsets.UTF_8);
+        byte[] pep = APP_KDF_PEPPER.getBytes(StandardCharsets.UTF_8);
+        md.update(salt);
+        md.update(acc);
+        md.update(pep);
+        byte[] key = md.digest();
+        for (int i = 0; i < KDF_ROUNDS; i++) {
+            md.reset();
+            md.update(key);
+            md.update(salt);
+            md.update((byte) (i & 0xFF));
+            key = md.digest();
+        }
+        return key; // 32 bytes = AES-256
+    }
+
+    private static byte[] buildAad(String ownerTag, long exportedAtMs) {
+        return (FORMAT_ID + "|" + SCHEMA_VERSION + "|" + ownerTag + "|" + exportedAtMs)
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static boolean constantTimeEquals(String a, String b) {
+        if (a == null || b == null || a.length() != b.length()) return false;
+        int diff = 0;
+        for (int i = 0; i < a.length(); i++) {
+            diff |= (a.charAt(i) ^ b.charAt(i));
+        }
+        return diff == 0;
+    }
+
+    private static String bytesToHex(byte[] bytes) {
+        char[] hex = new char[bytes.length * 2];
+        final char[] digits = "0123456789abcdef".toCharArray();
+        for (int i = 0; i < bytes.length; i++) {
+            int v = bytes[i] & 0xFF;
+            hex[i * 2] = digits[v >>> 4];
+            hex[i * 2 + 1] = digits[v & 0x0F];
+        }
+        return new String(hex);
+    }
+
+    private static byte[] hexToBytes(String s) {
+        if (s == null || (s.length() & 1) != 0 || s.isEmpty()) return null;
+        int len = s.length() / 2;
+        byte[] out = new byte[len];
+        for (int i = 0; i < len; i++) {
+            int hi = Character.digit(s.charAt(i * 2), 16);
+            int lo = Character.digit(s.charAt(i * 2 + 1), 16);
+            if (hi < 0 || lo < 0) return null;
+            out[i] = (byte) ((hi << 4) | lo);
+        }
+        return out;
     }
 
     private static Button createPrimaryButton(Context ctx, String text, String startHex, String endHex) {
@@ -761,17 +1067,6 @@ public final class BackupRestoreManager {
             if (allowed.equals(name)) return true;
         }
         return false;
-    }
-
-    private static String sha256Hex(String input) throws Exception {
-        MessageDigest md = MessageDigest.getInstance("SHA-256");
-        byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
-        StringBuilder sb = new StringBuilder(digest.length * 2);
-        for (byte b : digest) {
-            sb.append(Character.forDigit((b >> 4) & 0xF, 16));
-            sb.append(Character.forDigit(b & 0xF, 16));
-        }
-        return sb.toString();
     }
 
     private static int dp(Context ctx, int value) {

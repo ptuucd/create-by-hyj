@@ -29,6 +29,7 @@ import android.os.Message;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -70,6 +71,7 @@ import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 
@@ -91,6 +93,19 @@ public class MainActivity extends Activity {
     private static final String KEY_NOTIF_GUIDE_DISMISSED = "notif_guide_dismissed_v1";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final List<Dialog> openDialogs = new ArrayList<>();
+
+    private void trackDialog(Dialog d) {
+        if (d == null) return;
+        Iterator<Dialog> it = openDialogs.iterator();
+        while (it.hasNext()) {
+            Dialog cur = it.next();
+            if (cur == null || !cur.isShowing()) {
+                it.remove();
+            }
+        }
+        openDialogs.add(d);
+    }
 
     private LinearLayout rootLayout;
     private View topInsetSpacer;
@@ -317,7 +332,9 @@ public class MainActivity extends Activity {
             View decorView = window.getDecorView();
             if (decorView == null) return;
 
-            int navBg = Color.parseColor(darkModeEnabled ? "#0B0F1A" : "#EEF2F7");
+            int navBg = Color.parseColor(darkModeEnabled
+                    ? "#0B0F1A"
+                    : (Build.VERSION.SDK_INT >= 26 ? "#EEF2F7" : "#0B132B"));
             int statusBg = Color.parseColor(darkModeEnabled ? "#0E1525" : "#090F24");
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             window.setStatusBarColor(statusBg);
@@ -593,6 +610,8 @@ public class MainActivity extends Activity {
                 w.setGravity(Gravity.BOTTOM);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             }
+            if (isFinishing() || isDestroyed()) return;
+            trackDialog(sheet);
             sheet.show();
         } catch (Throwable ignored) {
         }
@@ -965,8 +984,8 @@ public class MainActivity extends Activity {
             });
 
             // Quick Actions
-            addQuickToolItem(root, "💾 本地進度備份與還原（換機不怕遺失）",
-                    "把 EE 寵物、20 款盲盒圖鑑、成就、倒數與筆記匯出成備份檔隨時還原",
+            addQuickToolItem(root, "🔒 帳號專屬加密備份與還原（防他人匯入）",
+                    "AES-256 加密綁定本人 HYJ 帳號，換機安全還原且無法跨帳號複製進度",
                     dark, v -> {
                         sheet.dismiss();
                         openBackupRestoreSheet();
@@ -1019,6 +1038,8 @@ public class MainActivity extends Activity {
                 w.setGravity(Gravity.BOTTOM);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             }
+            if (isFinishing() || isDestroyed()) return;
+            trackDialog(sheet);
             sheet.show();
         } catch (Throwable ignored) {
         }
@@ -1065,12 +1086,20 @@ public class MainActivity extends Activity {
             }
 
             File outFile = ApkFileProvider.getScratchpadShareFile(this);
+            File tmpFile = ApkFileProvider.createAtomicTempFile(outFile);
             boolean compressed;
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
                 compressed = bmp.compress(Bitmap.CompressFormat.PNG, 95, fos);
                 fos.flush();
+            } catch (Throwable t) {
+                if (tmpFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmpFile.delete();
+                }
+                throw t;
             }
-            if (!compressed || !outFile.exists() || outFile.length() <= 0L) {
+            if (!compressed || !ApkFileProvider.commitAtomicTempFile(tmpFile, outFile)
+                    || !outFile.exists() || outFile.length() <= 0L) {
                 Toast.makeText(this, "產生算式圖片失敗，請稍後再試", Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -1392,6 +1421,9 @@ public class MainActivity extends Activity {
                 EEPetManager.rewardStudyMilestone(this, 6, 4);
                 List<GamificationManager.BadgeDef> badges = GamificationManager.recordMistakeCaptured(this);
                 HYJHomeWidgetProvider.requestUpdate(this);
+                if (floatingPetOverlay != null) {
+                    floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                }
                 sheet.dismiss();
                 if (!badges.isEmpty()) {
                     GamificationManager.BadgeDef b = badges.get(0);
@@ -1425,6 +1457,11 @@ public class MainActivity extends Activity {
             w.setGravity(Gravity.BOTTOM);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+        if (isFinishing() || isDestroyed()) {
+            if (!capturedBmp.isRecycled()) capturedBmp.recycle();
+            return;
+        }
+        trackDialog(sheet);
         sheet.show();
     }
 
@@ -2106,6 +2143,14 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setAccountIdentity(String accountId, String accountLabel) {
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
+                BackupRestoreManager.setActiveAccountIdentity(MainActivity.this, accountId, accountLabel);
+            });
+        }
+
+        @JavascriptInterface
         public void showBroadcastNotification(String noticeId, String title, String message,
                                               String targetType, long createdAt) {
             mainHandler.post(() -> {
@@ -2211,24 +2256,30 @@ public class MainActivity extends Activity {
                    .append(".modal-backdrop{backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);}");
             }
 
-            // Live admin session & GAS credential detector (syncs admin role + background broadcast poll credentials)
+            // Live admin session, logged-in account identity & GAS credential detector
             String adminSyncJs =
                     "window.__hyjSyncAdmin=function(){"
                     + "try{"
-                    + "var isAdm=false,lbl='',syncToken='',syncUrl='';"
+                    + "var isAdm=false,lbl='',syncToken='',syncUrl='',acctId='',acctLbl='';"
                     + "if(window.HYJ_SYNC&&window.HYJ_SYNC.getUser){"
                     + "var u=window.HYJ_SYNC.getUser();"
                     + "var tk=window.HYJ_SYNC.getToken?window.HYJ_SYNC.getToken():'';"
                     + "if(tk)syncToken=String(tk);"
-                    + "var r=u&&u.role?String(u.role).toLowerCase():'';"
-                    + "if(u&&tk&&(r==='admin'||r==='owner'||(window.HYJ_SYNC.canManageOwnerSpace&&window.HYJ_SYNC.canManageOwnerSpace()))){"
-                    + "isAdm=true;lbl=u.nickname||u.email||'管理員';}}"
+                    + "if(u&&tk){"
+                    + "acctId=String(u.userId||u.email||'').trim();"
+                    + "acctLbl=String(u.nickname||u.email||u.userId||'').trim();"
+                    + "var r=u.role?String(u.role).toLowerCase():'';"
+                    + "if(r==='admin'||r==='owner'||(window.HYJ_SYNC.canManageOwnerSpace&&window.HYJ_SYNC.canManageOwnerSpace())){"
+                    + "isAdm=true;lbl=u.nickname||u.email||'管理員';}}}"
                     + "var raw=localStorage.getItem('hyj_user_session_v1');"
                     + "if(raw){var s=JSON.parse(raw);"
                     + "if(s&&s.token&&(!s.expiresAt||Date.now()<=Number(s.expiresAt))){"
                     + "if(!syncToken)syncToken=String(s.token);"
-                    + "if(!isAdm&&s.user){var sr=s.user.role?String(s.user.role).toLowerCase():'';"
-                    + "if(sr==='admin'||sr==='owner'){isAdm=true;lbl=s.user.nickname||s.user.email||'管理員';}}}}"
+                    + "if(s.user){"
+                    + "if(!acctId)acctId=String(s.user.userId||s.user.email||'').trim();"
+                    + "if(!acctLbl)acctLbl=String(s.user.nickname||s.user.email||s.user.userId||'').trim();"
+                    + "if(!isAdm){var sr=s.user.role?String(s.user.role).toLowerCase():'';"
+                    + "if(sr==='admin'||sr==='owner'){isAdm=true;lbl=s.user.nickname||s.user.email||'管理員';}}}}}"
                     + "var epRaw=localStorage.getItem('hyj_sync_endpoint_v1');"
                     + "if(epRaw){try{var ep=JSON.parse(epRaw);if(ep&&ep.userSyncApiUrl)syncUrl=String(ep.userSyncApiUrl);}catch(_){}}"
                     + "if(!isAdm&&sessionStorage.getItem('hyj_admin_logged_out')!=='1'){"
@@ -2236,6 +2287,8 @@ public class MainActivity extends Activity {
                     + "isAdm=true;lbl='版主管理員';}}"
                     + "if(window.HYJAppBridge&&window.HYJAppBridge.setAdminAccountState){"
                     + "window.HYJAppBridge.setAdminAccountState(!!isAdm,String(lbl||''));}"
+                    + "if(window.HYJAppBridge&&window.HYJAppBridge.setAccountIdentity){"
+                    + "window.HYJAppBridge.setAccountIdentity(String(acctId||''),String(acctLbl||''));}"
                     + "if(window.HYJAppBridge&&window.HYJAppBridge.setSyncCredentials){"
                     + "window.HYJAppBridge.setSyncCredentials(String(syncUrl||''),String(syncToken||''));}"
                     + "}catch(_){}};"
@@ -2929,6 +2982,12 @@ public class MainActivity extends Activity {
     }
 
     private boolean openPopupTransportWebView(Message resultMsg) {
+        if (resultMsg == null || !(resultMsg.obj instanceof WebView.WebViewTransport)) {
+            return false;
+        }
+        if (isFinishing() || isDestroyed()) {
+            return false;
+        }
         dismissPopupDialog();
 
         final WebView childWebView = new WebView(this);
@@ -2948,7 +3007,7 @@ public class MainActivity extends Activity {
                         applyNetworkCacheMode(false);
                         webView.loadUrl(uri.toString());
                     }
-                    dismissPopupDialog();
+                    mainHandler.post(MainActivity.this::dismissPopupDialog);
                     return true;
                 }
 
@@ -2958,7 +3017,7 @@ public class MainActivity extends Activity {
                 }
 
                 openExternalUri(uri);
-                dismissPopupDialog();
+                mainHandler.post(MainActivity.this::dismissPopupDialog);
                 return true;
             }
 
@@ -2973,7 +3032,7 @@ public class MainActivity extends Activity {
                         applyNetworkCacheMode(false);
                         webView.loadUrl(url);
                     }
-                    dismissPopupDialog();
+                    mainHandler.post(MainActivity.this::dismissPopupDialog);
                 } else if (isAuthHost(host)) {
                     ensurePopupDialogVisible(childWebView);
                 }
@@ -2983,7 +3042,7 @@ public class MainActivity extends Activity {
         childWebView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onCloseWindow(WebView window) {
-                dismissPopupDialog();
+                mainHandler.post(MainActivity.this::dismissPopupDialog);
             }
         });
 
@@ -2994,51 +3053,67 @@ public class MainActivity extends Activity {
     }
 
     private void ensurePopupDialogVisible(WebView childWebView) {
+        if (isFinishing() || isDestroyed() || childWebView == null) return;
         if (popupDialog != null && popupDialog.isShowing()) {
             return;
         }
-        Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
-        LinearLayout wrapper = new LinearLayout(this);
-        wrapper.setOrientation(LinearLayout.VERTICAL);
-        wrapper.setBackgroundColor(Color.parseColor("#0B132B"));
-        if (Build.VERSION.SDK_INT >= 30) {
-            Api30Helper.attachPaddingInsets(wrapper);
-        }
+        try {
+            Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
+            LinearLayout wrapper = new LinearLayout(this);
+            wrapper.setOrientation(LinearLayout.VERTICAL);
+            wrapper.setBackgroundColor(Color.parseColor("#0B132B"));
+            if (Build.VERSION.SDK_INT >= 30) {
+                Api30Helper.attachPaddingInsets(wrapper);
+            }
 
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(Color.parseColor("#0B132B"));
-        header.setPadding(dp(16), dp(12), dp(12), dp(12));
+            LinearLayout header = new LinearLayout(this);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setBackgroundColor(Color.parseColor("#0B132B"));
+            header.setPadding(dp(16), dp(12), dp(12), dp(12));
 
-        TextView title = new TextView(this);
-        title.setText("帳號登入驗證");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+            TextView title = new TextView(this);
+            title.setText("帳號登入驗證");
+            title.setTextColor(Color.WHITE);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
-        Button closeBtn = createStyledButton("關閉", "#334155", "#FFFFFF");
-        closeBtn.setOnClickListener(v -> dismissPopupDialog());
-        header.addView(closeBtn);
+            Button closeBtn = createStyledButton("關閉", "#334155", "#FFFFFF");
+            closeBtn.setOnClickListener(v -> dismissPopupDialog());
+            header.addView(closeBtn);
 
-        wrapper.addView(header, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            wrapper.addView(header, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        if (childWebView.getParent() instanceof ViewGroup) {
-            ((ViewGroup) childWebView.getParent()).removeView(childWebView);
-        }
-        wrapper.addView(childWebView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+            if (childWebView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) childWebView.getParent()).removeView(childWebView);
+            }
+            wrapper.addView(childWebView, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
-        dialog.setContentView(wrapper);
-        dialog.setOnDismissListener(d -> {
-            destroyPopupWebView();
+            dialog.setContentView(wrapper);
+            dialog.setOnKeyListener((d, keyCode, event) -> {
+                if (keyCode == KeyEvent.KEYCODE_BACK && event != null
+                        && event.getAction() == KeyEvent.ACTION_UP) {
+                    if (popupWebView != null && popupWebView.canGoBack()) {
+                        popupWebView.goBack();
+                        return true;
+                    }
+                }
+                return false;
+            });
+            dialog.setOnDismissListener(d -> {
+                destroyPopupWebView();
+                popupDialog = null;
+            });
+
+            popupDialog = dialog;
+            dialog.show();
+        } catch (Throwable ignored) {
             popupDialog = null;
-        });
-
-        popupDialog = dialog;
-        dialog.show();
+            destroyPopupWebView();
+        }
     }
 
     private void destroyPopupWebView() {
@@ -3525,6 +3600,11 @@ public class MainActivity extends Activity {
                 w.setGravity(Gravity.BOTTOM);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             }
+            if (isFinishing() || isDestroyed()) {
+                broadcastSheetShowing = false;
+                return;
+            }
+            trackDialog(sheet);
             sheet.show();
         } catch (Throwable ignored) {
             broadcastSheetShowing = false;
@@ -3713,6 +3793,8 @@ public class MainActivity extends Activity {
                 w.setGravity(Gravity.BOTTOM);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             }
+            if (isFinishing() || isDestroyed()) return;
+            trackDialog(sheet);
             sheet.show();
         } catch (Throwable ignored) {
         }
@@ -3821,36 +3903,49 @@ public class MainActivity extends Activity {
     }
 
     private void openBackupRestoreSheet() {
-        BackupRestoreManager.showBackupRestoreSheet(this, darkModeEnabled,
-                new BackupRestoreManager.BackupHostCallbacks() {
-                    @Override
-                    public void onRequestSaveBackupFile(String suggestedFileName) {
-                        try {
-                            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                            intent.addCategory(Intent.CATEGORY_OPENABLE);
-                            intent.setType("application/json");
-                            intent.putExtra(Intent.EXTRA_TITLE, suggestedFileName);
-                            startActivityForResult(intent, BACKUP_SAVE_REQUEST_CODE);
-                        } catch (Throwable ignored) {
-                            Toast.makeText(MainActivity.this,
-                                    "找不到系統檔案儲存介面，請改用「分享存雲端 / LINE」", Toast.LENGTH_LONG).show();
+        final Runnable showSheet = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            BackupRestoreManager.showBackupRestoreSheet(this, darkModeEnabled,
+                    new BackupRestoreManager.BackupHostCallbacks() {
+                        @Override
+                        public void onRequestSaveBackupFile(String suggestedFileName) {
+                            try {
+                                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                                intent.setType("application/octet-stream");
+                                intent.putExtra(Intent.EXTRA_TITLE, suggestedFileName);
+                                startActivityForResult(intent, BACKUP_SAVE_REQUEST_CODE);
+                            } catch (Throwable ignored) {
+                                Toast.makeText(MainActivity.this,
+                                        "找不到系統檔案儲存介面，請改用「傳到個人備份空間」", Toast.LENGTH_LONG).show();
+                            }
                         }
-                    }
 
-                    @Override
-                    public void onRequestPickRestoreFile() {
-                        try {
-                            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                            intent.addCategory(Intent.CATEGORY_OPENABLE);
-                            intent.setType("*/*");
-                            intent.putExtra(Intent.EXTRA_MIME_TYPES,
-                                    new String[]{"application/json", "text/plain", "application/octet-stream"});
-                            startActivityForResult(intent, BACKUP_RESTORE_REQUEST_CODE);
-                        } catch (Throwable ignored) {
-                            Toast.makeText(MainActivity.this, "找不到系統檔案選擇器", Toast.LENGTH_SHORT).show();
+                        @Override
+                        public void onRequestPickRestoreFile() {
+                            try {
+                                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                                // Keep */* without restrictive EXTRA_MIME_TYPES so .hyjbackup files are selectable across all OEM file pickers
+                                intent.setType("*/*");
+                                startActivityForResult(intent, BACKUP_RESTORE_REQUEST_CODE);
+                            } catch (Throwable ignored) {
+                                Toast.makeText(MainActivity.this, "找不到系統檔案選擇器", Toast.LENGTH_SHORT).show();
+                            }
                         }
-                    }
-                });
+                    });
+        };
+        try {
+            if (webView != null && isCurrentWebViewInternal()) {
+                webView.evaluateJavascript(
+                        "if(window.__hyjSyncAdmin)window.__hyjSyncAdmin();",
+                        v -> mainHandler.postDelayed(showSheet, 40L)
+                );
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        showSheet.run();
     }
 
     @Override
@@ -3877,18 +3972,22 @@ public class MainActivity extends Activity {
             final Uri targetUri = data.getData();
             final Context appCtx = getApplicationContext();
             Thread t = new Thread(() -> {
-                boolean ok = BackupRestoreManager.writeBackupToUri(appCtx, targetUri);
-                mainHandler.post(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (ok) {
+                try {
+                    BackupRestoreManager.writeBackupToUriOrThrow(appCtx, targetUri);
+                    mainHandler.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
                         SoundFxManager.playQuizCorrect(MainActivity.this, 3);
                         Toast.makeText(MainActivity.this,
-                                "✅ 學習進度備份檔已成功儲存！（建議可同步備份一份到 LINE Keep 或雲端）",
+                                "✅ 帳號專屬加密備份檔已成功儲存！（僅限目前登入的 HYJ 帳號可解密還原）",
                                 Toast.LENGTH_LONG).show();
-                    } else {
-                        Toast.makeText(MainActivity.this, "儲存備份檔失敗，請再試一次", Toast.LENGTH_LONG).show();
-                    }
-                });
+                    });
+                } catch (final Throwable err) {
+                    final String msg = err.getMessage() != null ? err.getMessage() : "儲存備份檔失敗，請再試一次";
+                    mainHandler.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Toast.makeText(MainActivity.this, "⚠️ " + msg, Toast.LENGTH_LONG).show();
+                    });
+                }
             }, "hyj-backup-export");
             t.setDaemon(true);
             t.start();
@@ -4005,6 +4104,15 @@ public class MainActivity extends Activity {
             backInvokedCallback = null;
         }
         dismissPopupDialog();
+        for (Dialog d : new ArrayList<>(openDialogs)) {
+            try {
+                if (d != null && d.isShowing()) {
+                    d.dismiss();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        openDialogs.clear();
         if (filePathCallback != null) {
             filePathCallback.onReceiveValue(null);
             filePathCallback = null;

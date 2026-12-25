@@ -197,6 +197,7 @@ public class ScratchpadOverlayView extends FrameLayout {
         super(context);
         setClickable(true);
         setFocusable(true);
+        setMotionEventSplittingEnabled(false);
 
         // 1. Fullscreen drawing canvas
         canvasView = new DrawingCanvasView(context);
@@ -225,6 +226,7 @@ public class ScratchpadOverlayView extends FrameLayout {
         topCloseBtn.setTypeface(Typeface.DEFAULT_BOLD);
         topCloseBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
         topCloseBtn.setOnClickListener(v -> {
+            canvasView.finishActiveGesture();
             if (closeListener != null) closeListener.onClose();
         });
         topPill.addView(topCloseBtn);
@@ -251,6 +253,7 @@ public class ScratchpadOverlayView extends FrameLayout {
             final int idx = i;
             View swatch = new View(context);
             swatch.setOnClickListener(v -> {
+                canvasView.finishActiveGesture();
                 selectedColorIndex = idx;
                 if (activeTool == TOOL_ERASER) {
                     activeTool = TOOL_PEN;
@@ -268,6 +271,7 @@ public class ScratchpadOverlayView extends FrameLayout {
 
         penSizeBtn = createToolChip(context);
         penSizeBtn.setOnClickListener(v -> {
+            canvasView.finishActiveGesture();
             thickPen = !thickPen;
             if (activeTool == TOOL_ERASER) {
                 activeTool = TOOL_PEN;
@@ -307,6 +311,7 @@ public class ScratchpadOverlayView extends FrameLayout {
             tb.setGravity(Gravity.CENTER);
             tb.setSingleLine(true);
             tb.setOnClickListener(v -> {
+                canvasView.finishActiveGesture();
                 activeTool = toolIdx;
                 refreshToolbarStyle();
             });
@@ -348,6 +353,7 @@ public class ScratchpadOverlayView extends FrameLayout {
         shareBtn.setText("📤 分享");
         shareBtn.setGravity(Gravity.CENTER);
         shareBtn.setOnClickListener(v -> {
+            canvasView.finishActiveGesture();
             if (shareListener != null) shareListener.onShareScratchpad();
         });
         LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
@@ -358,6 +364,7 @@ public class ScratchpadOverlayView extends FrameLayout {
         captureBtn.setText("📸 存錯題");
         captureBtn.setGravity(Gravity.CENTER);
         captureBtn.setOnClickListener(v -> {
+            canvasView.finishActiveGesture();
             if (captureListener != null) captureListener.onCaptureMistake();
         });
         row3.addView(captureBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
@@ -393,6 +400,7 @@ public class ScratchpadOverlayView extends FrameLayout {
      */
     public void drawCanvasOnly(Canvas canvas) {
         if (canvas == null || canvasView == null) return;
+        canvasView.finishActiveGesture();
         canvasView.draw(canvas);
     }
 
@@ -538,6 +546,7 @@ public class ScratchpadOverlayView extends FrameLayout {
     }
 
     private final class DrawingCanvasView extends View {
+        private static final int MAX_UNDO_STEPS = 50;
         private final List<Stroke> strokes = new ArrayList<>();
         private final List<UndoAction> undoStack = new ArrayList<>();
         private final Paint inkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -549,6 +558,7 @@ public class ScratchpadOverlayView extends FrameLayout {
         private Path currentPath;
         private Stroke currentStroke;
         private UndoAction activeEraseAction;
+        private int gestureTool = TOOL_PEN;
         private boolean showEraserCursor = false;
         private float eraserX;
         private float eraserY;
@@ -572,11 +582,29 @@ public class ScratchpadOverlayView extends FrameLayout {
             eraserRingPaint.setColor(0xCCEF4444);
         }
 
+        private void pushUndo(UndoAction act) {
+            if (act == null) return;
+            undoStack.add(act);
+            while (undoStack.size() > MAX_UNDO_STEPS) {
+                undoStack.remove(0);
+            }
+        }
+
+        void finishActiveGesture() {
+            if (activePointerId != MotionEvent.INVALID_POINTER_ID
+                    || currentStroke != null
+                    || activeEraseAction != null
+                    || showEraserCursor) {
+                finishActiveTouch(lastX, lastY, false, false);
+            }
+        }
+
         boolean hasStrokes() {
             return !strokes.isEmpty();
         }
 
         void undo() {
+            finishActiveGesture();
             if (undoStack.isEmpty()) {
                 if (!strokes.isEmpty()) {
                     strokes.remove(strokes.size() - 1);
@@ -600,13 +628,14 @@ public class ScratchpadOverlayView extends FrameLayout {
         }
 
         void clear() {
+            finishActiveGesture();
             if (!strokes.isEmpty()) {
                 UndoAction clearAct = new UndoAction(true);
                 for (int i = strokes.size() - 1; i >= 0; i--) {
                     clearAct.strokes.add(strokes.get(i));
                     clearAct.indices.add(i);
                 }
-                undoStack.add(clearAct);
+                pushUndo(clearAct);
                 strokes.clear();
             }
             currentPath = null;
@@ -653,10 +682,14 @@ public class ScratchpadOverlayView extends FrameLayout {
         public boolean onTouchEvent(MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: {
+                    finishActiveGesture();
                     activePointerId = event.getPointerId(0);
+                    gestureTool = activeTool;
                     float x = event.getX(0);
                     float y = event.getY(0);
-                    if (activeTool == TOOL_ERASER) {
+                    lastX = x;
+                    lastY = y;
+                    if (gestureTool == TOOL_ERASER) {
                         showEraserCursor = true;
                         eraserX = x;
                         eraserY = y;
@@ -668,18 +701,18 @@ public class ScratchpadOverlayView extends FrameLayout {
                     currentPath = new Path();
                     float width;
                     int alpha;
-                    if (activeTool == TOOL_HIGHLIGHTER) {
+                    if (gestureTool == TOOL_HIGHLIGHTER) {
                         width = dpf(thickPen ? 24f : 16f);
                         alpha = 96;
-                    } else if (activeTool == TOOL_LINE || activeTool == TOOL_BOX) {
+                    } else if (gestureTool == TOOL_LINE || gestureTool == TOOL_BOX) {
                         width = dpf(thickPen ? 4.8f : 2.8f);
                         alpha = 255;
                     } else {
                         width = dpf(thickPen ? 5.0f : 2.6f);
                         alpha = 255;
                     }
-                    currentStroke = new Stroke(activeTool, currentPath, selectedColorIndex, width, alpha, x, y);
-                    if (activeTool == TOOL_PEN || activeTool == TOOL_HIGHLIGHTER) {
+                    currentStroke = new Stroke(gestureTool, currentPath, selectedColorIndex, width, alpha, x, y);
+                    if (gestureTool == TOOL_PEN || gestureTool == TOOL_HIGHLIGHTER) {
                         currentPath.moveTo(x, y);
                         currentPath.lineTo(x + 0.5f, y + 0.5f);
                     } else {
@@ -688,9 +721,7 @@ public class ScratchpadOverlayView extends FrameLayout {
                     strokes.add(currentStroke);
                     UndoAction addAct = new UndoAction(false);
                     addAct.strokes.add(currentStroke);
-                    undoStack.add(addAct);
-                    lastX = x;
-                    lastY = y;
+                    pushUndo(addAct);
                     invalidate();
                     return true;
                 }
@@ -701,9 +732,11 @@ public class ScratchpadOverlayView extends FrameLayout {
                         if (idx >= 0) {
                             float x = event.getX(idx);
                             float y = event.getY(idx);
-                            if (activeTool == TOOL_ERASER) {
+                            if (gestureTool == TOOL_ERASER) {
                                 eraserX = x;
                                 eraserY = y;
+                                lastX = x;
+                                lastY = y;
                                 eraseAt(x, y);
                                 invalidate();
                             } else if (currentStroke != null && currentPath != null) {
@@ -729,39 +762,64 @@ public class ScratchpadOverlayView extends FrameLayout {
                 case MotionEvent.ACTION_POINTER_UP: {
                     int pointerIdx = event.getActionIndex();
                     if (event.getPointerId(pointerIdx) == activePointerId) {
-                        finishActiveTouch(event.getX(pointerIdx), event.getY(pointerIdx), true);
+                        finishActiveTouch(event.getX(pointerIdx), event.getY(pointerIdx), true, false);
                     }
                     return true;
                 }
 
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL: {
+                    boolean isCancel = (event.getActionMasked() == MotionEvent.ACTION_CANCEL);
                     int idx = activePointerId != MotionEvent.INVALID_POINTER_ID
                             ? event.findPointerIndex(activePointerId) : -1;
                     float ex = idx >= 0 ? event.getX(idx) : lastX;
                     float ey = idx >= 0 ? event.getY(idx) : lastY;
-                    finishActiveTouch(ex, ey, idx >= 0);
+                    finishActiveTouch(ex, ey, idx >= 0, isCancel);
                     return true;
                 }
             }
             return super.onTouchEvent(event);
         }
 
-        private void finishActiveTouch(float x, float y, boolean hasCoords) {
-            if (activeTool == TOOL_ERASER) {
+        private void discardStrokeIfPresent(Stroke st) {
+            if (st == null) return;
+            strokes.remove(st);
+            for (int i = undoStack.size() - 1; i >= 0; i--) {
+                UndoAction act = undoStack.get(i);
+                if (!act.isErase && act.strokes.size() == 1 && act.strokes.get(0) == st) {
+                    undoStack.remove(i);
+                    break;
+                }
+            }
+        }
+
+        private void finishActiveTouch(float x, float y, boolean hasCoords, boolean isCancel) {
+            if (gestureTool == TOOL_ERASER || activeEraseAction != null || showEraserCursor) {
                 if (activeEraseAction != null && !activeEraseAction.strokes.isEmpty()) {
-                    undoStack.add(activeEraseAction);
+                    pushUndo(activeEraseAction);
                 }
                 activeEraseAction = null;
                 showEraserCursor = false;
-            } else if (currentStroke != null && currentPath != null && hasCoords) {
+            }
+            if (currentStroke != null && currentPath != null) {
                 if (currentStroke.toolType == TOOL_LINE || currentStroke.toolType == TOOL_BOX) {
-                    currentStroke.x1 = x;
-                    currentStroke.y1 = y;
-                    rebuildShapePath(currentStroke);
+                    if (hasCoords) {
+                        currentStroke.x1 = x;
+                        currentStroke.y1 = y;
+                        rebuildShapePath(currentStroke);
+                    }
+                    double span = Math.hypot(currentStroke.x1 - currentStroke.x0, currentStroke.y1 - currentStroke.y0);
+                    if (span < dpf(3f) || (isCancel && span < dpf(8f))) {
+                        discardStrokeIfPresent(currentStroke);
+                    }
                 } else {
-                    currentPath.lineTo(x, y);
-                    currentStroke.addPoint(x, y);
+                    if (hasCoords && !isCancel) {
+                        currentPath.lineTo(x, y);
+                        currentStroke.addPoint(x, y);
+                    }
+                    if (isCancel && currentStroke.pts.size() <= 4) {
+                        discardStrokeIfPresent(currentStroke);
+                    }
                 }
             }
             currentPath = null;

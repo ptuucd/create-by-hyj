@@ -194,10 +194,6 @@ public class EEPetView extends View {
 
         setOnClickListener(v -> {
             triggerReaction(REACTION_NORMAL);
-            try {
-                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            } catch (Throwable ignored) {
-            }
             if (tapListener != null) {
                 tapListener.onPetTapped();
             }
@@ -322,13 +318,36 @@ public class EEPetView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        startIdleAnimation();
+        syncIdleAnimation();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         stopIdleAnimation();
         super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        syncIdleAnimation();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        syncIdleAnimation();
+    }
+
+    private void syncIdleAnimation() {
+        boolean shouldAnimate = isAttachedToWindow() && getWindowVisibility() == VISIBLE && isShown();
+        if (shouldAnimate) {
+            if (idleAnim == null || !idleAnim.isRunning()) {
+                startIdleAnimation();
+            }
+        } else {
+            stopIdleAnimation();
+        }
     }
 
     private void startIdleAnimation() {
