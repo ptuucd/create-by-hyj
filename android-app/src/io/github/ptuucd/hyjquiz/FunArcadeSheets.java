@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.Application;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.Context;
@@ -25,8 +26,10 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -35,7 +38,6 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -50,22 +52,27 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
- * Native Material Glass Bottom Sheets for HYJ Quiz v1.7.0 Fun Arcade:
- * 1. Daily EE Exam Fortune Slip (with Accelerometer Shake-to-Draw + Canvas Poster PNG Share)
- *    & 8-Slice Animated Lucky Spin Wheel (unlocks 4 exclusive Home Screen Widget skins!)
+ * Native Material Glass Bottom Sheets for HYJ Quiz v1.7.1 Fun Arcade:
+ * 1. Daily EE Exam Fortune Slip (with lifecycle-safe ShakeDetector + async atomic Poster PNG Share)
+ *    & 8-Slice Animated Lucky Spin Wheel (spoiler-free spin, unlocks 4 exclusive Widget Skins!)
  * 2. Pet Snack Shop (Energy Coins -> virtual treats -> EXP + battery + Boss crit buff)
- * 3. Weekly EE Boss Raid Arena (animated HP bar, daily free ultimate, overdrive strikes)
+ * 3. Weekly EE Boss Raid Arena (smooth weight-based animated HP bar, daily free ultimate,
+ *    overdrive strikes, and verified-admin direct boss attack controls)
  * 4. EE Pet Secret Room Decor Studio (live EEPetView preview + 6 toggleable Canvas furniture items)
- * 5. Home Screen Widget Customizer (5 Skins + Live Animated Pet toggle + Fortune ticker toggle)
+ * 5. Home Screen Widget Customizer (5 Skins + 12-frame Live Animated Pet toggle + Fortune ticker)
  */
 public final class FunArcadeSheets {
 
     public static final int TAB_FORTUNE = 0;
     public static final int TAB_WHEEL = 1;
+
+    private static final Map<Activity, Dialog> ACTIVE_SHEETS = new WeakHashMap<>();
 
     public interface OnSnackFedListener {
         void onSnackFed(String petQuote, boolean leveledUp);
@@ -84,7 +91,7 @@ public final class FunArcadeSheets {
         private final Sensor accelerometer;
         private final Runnable onShake;
         private boolean started = false;
-        private long lastShakeMs = 0L;
+        private long lastShakeElapsedMs = 0L;
 
         public ShakeDetector(Context ctx, Runnable onShake) {
             this.onShake = onShake;
@@ -130,9 +137,9 @@ public final class FunArcadeSheets {
             float gz = event.values[2] / SensorManager.GRAVITY_EARTH;
             double gForce = Math.sqrt(gx * gx + gy * gy + gz * gz);
             if (gForce >= SHAKE_THRESHOLD_G) {
-                long now = System.currentTimeMillis();
-                if (now - lastShakeMs >= COOLDOWN_MS) {
-                    lastShakeMs = now;
+                long now = SystemClock.elapsedRealtime();
+                if (lastShakeElapsedMs == 0L || (now - lastShakeElapsedMs) >= COOLDOWN_MS) {
+                    lastShakeElapsedMs = now;
                     if (onShake != null) onShake.run();
                 }
             }
@@ -193,6 +200,12 @@ public final class FunArcadeSheets {
             spinning = false;
         }
 
+        @Override
+        protected void onDetachedFromWindow() {
+            cancelAnimation();
+            super.onDetachedFromWindow();
+        }
+
         /**
          * Smoothly spins the 8-slice wheel for ~3.2s so the top 12-o'clock pointer lands squarely
          * inside targetSliceIndex (0..7).
@@ -250,6 +263,7 @@ public final class FunArcadeSheets {
             float maxR = Math.min(w, h - topOffset) * 0.46f;
             float rimWidth = Math.max(8f * d, maxR * 0.095f);
             float wheelR = maxR - rimWidth * 0.55f;
+            float hubR = wheelR * 0.20f;
 
             // 1. Soft Outer Shadow & Golden Rim Ring
             centerPaint.setStyle(Paint.Style.FILL);
@@ -277,7 +291,7 @@ public final class FunArcadeSheets {
                 canvas.drawCircle(bx, by, bulbR, bulbPaint);
             }
 
-            // 2. Rotating 8 Colored Prize Slices
+            // 2. Rotating 8 Colored Prize Slices (auto-fit label text so it NEVER overlaps center hub!)
             FunArcadeManager.WheelSlice[] slices = FunArcadeManager.WHEEL_SLICES;
             float sweep = 360f / slices.length;
             wheelOval.set(cx - wheelR, cy - wheelR, cx + wheelR, cy + wheelR);
@@ -287,9 +301,8 @@ public final class FunArcadeSheets {
 
             strokePaint.setStrokeWidth(1.6f * d);
             strokePaint.setColor(Color.argb(170, 255, 255, 255));
-            textPaint.setTextSize(Math.max(10.5f * d, wheelR * 0.118f));
-            Paint.FontMetrics fm = textPaint.getFontMetrics();
-            float textCenterOffset = -(fm.ascent + fm.descent) * 0.5f;
+            float baseTextSize = Math.max(9.5f * d, wheelR * 0.108f);
+            float maxLabelW = Math.max(24f * d, (wheelR * 0.89f) - (hubR + 7f * d));
 
             for (int i = 0; i < slices.length; i++) {
                 FunArcadeManager.WheelSlice s = slices[i];
@@ -299,16 +312,22 @@ public final class FunArcadeSheets {
                 canvas.drawArc(wheelOval, startDeg, sweep, true, slicePaint);
                 canvas.drawArc(wheelOval, startDeg, sweep, true, strokePaint);
 
-                // Radial label inside wedge
+                textPaint.setTextSize(baseTextSize);
+                float measured = textPaint.measureText(s.shortLabel);
+                if (measured > maxLabelW && measured > 1f) {
+                    textPaint.setTextSize(baseTextSize * (maxLabelW / measured));
+                }
+                Paint.FontMetrics fm = textPaint.getFontMetrics();
+                float textCenterOffset = -(fm.ascent + fm.descent) * 0.5f;
+
                 canvas.save();
                 canvas.rotate(startDeg + sweep * 0.5f, cx, cy);
-                canvas.drawText(s.shortLabel, cx + wheelR * 0.88f, cy + textCenterOffset, textPaint);
+                canvas.drawText(s.shortLabel, cx + wheelR * 0.89f, cy + textCenterOffset, textPaint);
                 canvas.restore();
             }
             canvas.restore();
 
             // 3. Center Electric Medallion Hub
-            float hubR = wheelR * 0.21f;
             centerPaint.setColor(Color.parseColor("#0F172A"));
             canvas.drawCircle(cx, cy, hubR + 3f * d, centerPaint);
             centerPaint.setColor(Color.parseColor("#FACC15"));
@@ -531,25 +550,30 @@ public final class FunArcadeSheets {
         mwsLp.topMargin = dp(activity, 10);
         wheelPane.addView(manageWidgetSkinsBtn, mwsLp);
 
-        // --- State Refresh Helpers ---
+        // --- State Refresh Helpers (spoiler-free while wheel is spinning!) ---
         final int[] activeTabRef = {initialTab == TAB_WHEEL ? TAB_WHEEL : TAB_FORTUNE};
         final boolean[] drawingAnim = {false};
+        final boolean[] spinCommittedPendingNotify = {false};
+        final boolean[] sharingPoster = {false};
+        final boolean[] hostForeground = {true};
+        final ObjectAnimator[] rattleAnimRef = {null};
 
         final Runnable refreshCoinsAndWheelUi = () -> {
+            if (wheelView.isSpinning()) return; // never spoil prize mid-spin!
             coinPill.setText("⚡ " + FunArcadeManager.getCoins(activity) + " 幣");
             Set<Integer> ownedSkins = FunArcadeManager.getUnlockedWidgetSkinIds(activity);
             wheelSkinStatTv.setText("🎨 桌面皮膚圖鑑：" + ownedSkins.size() + " / "
                     + FunArcadeManager.WIDGET_SKINS.length + " 款（轉中「🎨 桌面皮膚」隨機解鎖未擁有款！）");
             boolean canSpin = FunArcadeManager.canSpinWheelToday(activity);
-            if (!wheelView.isSpinning()) {
-                spinBtn.setEnabled(canSpin);
-                spinBtn.setAlpha(canSpin ? 1f : 0.5f);
-                spinBtn.setText(canSpin ? "🎡 立即轉動幸運轉盤！" : "✅ 今日免費轉盤已抽過（明天 00:00 重置）");
-            }
+            spinBtn.setEnabled(canSpin);
+            spinBtn.setAlpha(canSpin ? 1f : 0.5f);
+            spinBtn.setText(canSpin ? "🎡 立即轉動幸運轉盤！" : "✅ 今日免費轉盤已抽過（明天 00:00 重置）");
         };
 
         final Runnable refreshFortuneUi = () -> {
-            coinPill.setText("⚡ " + FunArcadeManager.getCoins(activity) + " 幣");
+            if (!wheelView.isSpinning()) {
+                coinPill.setText("⚡ " + FunArcadeManager.getCoins(activity) + " 幣");
+            }
             FunArcadeManager.FortuneDef f = FunArcadeManager.getTodayFortuneOrNull(activity);
             if (f == null) {
                 fortuneIconTv.setText("🎋");
@@ -581,12 +605,14 @@ public final class FunArcadeSheets {
         };
 
         final Runnable triggerFortuneDraw = () -> {
-            if (drawingAnim[0] || activity.isFinishing() || activity.isDestroyed()) return;
+            if (drawingAnim[0] || wheelView.isSpinning() || !hostForeground[0]
+                    || activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) return;
             FunArcadeManager.FortuneDef existing = FunArcadeManager.getTodayFortuneOrNull(activity);
             if (existing != null) {
-                // Playful gentle rattle if already drawn today
+                if (rattleAnimRef[0] != null) rattleAnimRef[0].cancel();
                 ObjectAnimator rattle = ObjectAnimator.ofFloat(fortuneIconTv, "rotation", 0f, -12f, 12f, -6f, 6f, 0f);
                 rattle.setDuration(420L);
+                rattleAnimRef[0] = rattle;
                 rattle.start();
                 SoundFxManager.playPetPat(activity);
                 return;
@@ -594,16 +620,19 @@ public final class FunArcadeSheets {
             drawingAnim[0] = true;
             drawFortuneBtn.setEnabled(false);
             drawFortuneBtn.setText("🎋 正在搖籤中...");
-            fortuneIconTv.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            maybeHaptic(activity, fortuneIconTv);
+            if (rattleAnimRef[0] != null) rattleAnimRef[0].cancel();
             ObjectAnimator rattle = ObjectAnimator.ofFloat(
                     fortuneIconTv, "rotation", 0f, -18f, 18f, -15f, 15f, -8f, 8f, 0f);
             rattle.setDuration(560L);
+            rattleAnimRef[0] = rattle;
             rattle.start();
 
             handler.postDelayed(() -> {
                 drawingAnim[0] = false;
                 if (activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) return;
                 FunArcadeManager.FortuneDrawResult res = FunArcadeManager.drawOrGetTodayFortune(activity);
+                if (res == null) return;
                 int tierSound = res.fortune.id < 4 ? 2 : (res.fortune.id < 8 ? 1 : 0);
                 SoundFxManager.playGachaOpen(activity, tierSound);
                 refreshFortuneUi.run();
@@ -618,7 +647,7 @@ public final class FunArcadeSheets {
         };
 
         final ShakeDetector shakeDetector = new ShakeDetector(activity, () -> {
-            if (activeTabRef[0] == TAB_FORTUNE && sheet.isShowing()) {
+            if (hostForeground[0] && activeTabRef[0] == TAB_FORTUNE && sheet.isShowing()) {
                 handler.post(triggerFortuneDraw);
             }
         });
@@ -629,7 +658,7 @@ public final class FunArcadeSheets {
             wheelPane.setVisibility(isFortune ? View.GONE : View.VISIBLE);
             styleSegmentButton(activity, tabFortuneBtn, dark, isFortune);
             styleSegmentButton(activity, tabWheelBtn, dark, !isFortune);
-            if (isFortune) {
+            if (isFortune && hostForeground[0]) {
                 shakeDetector.start();
                 refreshFortuneUi.run();
             } else {
@@ -639,38 +668,55 @@ public final class FunArcadeSheets {
         };
 
         tabFortuneBtn.setOnClickListener(v -> {
+            if (wheelView.isSpinning()) {
+                Toast.makeText(activity, "🎡 轉盤轉動中，請等開獎結束！", Toast.LENGTH_SHORT).show();
+                return;
+            }
             activeTabRef[0] = TAB_FORTUNE;
             applyActiveTab.run();
         });
         tabWheelBtn.setOnClickListener(v -> {
+            if (drawingAnim[0]) return;
             activeTabRef[0] = TAB_WHEEL;
             applyActiveTab.run();
         });
         jumpWheelFromFortuneBtn.setOnClickListener(v -> {
+            if (drawingAnim[0]) return;
             activeTabRef[0] = TAB_WHEEL;
             applyActiveTab.run();
         });
         drawFortuneBtn.setOnClickListener(v -> triggerFortuneDraw.run());
 
         shareFortuneBtn.setOnClickListener(v -> {
+            if (sharingPoster[0]) return;
             FunArcadeManager.FortuneDef f = FunArcadeManager.getTodayFortuneOrNull(activity);
             if (f == null) return;
-            shareFortuneSlipPoster(activity, f);
+            sharingPoster[0] = true;
+            shareFortuneBtn.setEnabled(false);
+            shareFortuneBtn.setText("⏳ 正在產生高畫質靈籤海報...");
+            shareFortuneSlipPosterAsync(activity, f, () -> {
+                sharingPoster[0] = false;
+                if (!activity.isFinishing() && !activity.isDestroyed() && sheet.isShowing()) {
+                    shareFortuneBtn.setEnabled(true);
+                    shareFortuneBtn.setText("📤 分享今日靈籤圖卡給同學");
+                }
+            });
         });
 
         spinBtn.setOnClickListener(v -> {
-            if (wheelView.isSpinning()) return;
+            if (wheelView.isSpinning() || drawingAnim[0]) return;
             if (!FunArcadeManager.canSpinWheelToday(activity)) {
                 Toast.makeText(activity, "今日免費轉盤已抽過，明天 00:00 重置喔！", Toast.LENGTH_SHORT).show();
                 return;
             }
-            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            maybeHaptic(activity, v);
             FunArcadeManager.WheelSpinResult res = FunArcadeManager.spinLuckyWheel(activity);
             if (!res.success) {
                 Toast.makeText(activity, res.headline, Toast.LENGTH_SHORT).show();
                 refreshCoinsAndWheelUi.run();
                 return;
             }
+            spinCommittedPendingNotify[0] = true;
             spinBtn.setEnabled(false);
             spinBtn.setAlpha(0.65f);
             spinBtn.setText("🎡 命運齒輪轉動中...");
@@ -678,7 +724,11 @@ public final class FunArcadeSheets {
             applyWonSkinBtn.setVisibility(View.GONE);
 
             wheelView.spinToSlice(res.sliceIndex, () -> {
-                if (activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) return;
+                spinCommittedPendingNotify[0] = false;
+                if (activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) {
+                    if (onUpdated != null) onUpdated.run();
+                    return;
+                }
                 int fxTier = (res.unlockedWidgetSkinId >= 0 || res.sliceIndex == 7) ? 2
                         : (res.ticketsDelta > 0 || res.coinsDelta >= 50 ? 1 : 0);
                 SoundFxManager.playGachaOpen(activity, fxTier);
@@ -710,18 +760,37 @@ public final class FunArcadeSheets {
         });
 
         manageWidgetSkinsBtn.setOnClickListener(v -> {
+            if (wheelView.isSpinning()) {
+                Toast.makeText(activity, "🎡 轉盤轉動中，請等開獎結束！", Toast.LENGTH_SHORT).show();
+                return;
+            }
             sheet.dismiss();
             showWidgetCustomizerSheet(activity, dark, onUpdated);
         });
 
-        sheet.setOnDismissListener(d -> {
-            shakeDetector.stop();
-            wheelView.cancelAnimation();
-            handler.removeCallbacksAndMessages(null);
-        });
-
         applyActiveTab.run();
-        showSheet(activity, sheet, outerRoot, 0.90f);
+        showSheet(activity, sheet, outerRoot, 0.90f,
+                () -> {
+                    hostForeground[0] = false;
+                    shakeDetector.stop();
+                },
+                () -> {
+                    hostForeground[0] = true;
+                    if (activeTabRef[0] == TAB_FORTUNE && sheet.isShowing()) {
+                        shakeDetector.start();
+                    }
+                },
+                () -> {
+                    hostForeground[0] = false;
+                    shakeDetector.stop();
+                    wheelView.cancelAnimation();
+                    if (rattleAnimRef[0] != null) rattleAnimRef[0].cancel();
+                    handler.removeCallbacksAndMessages(null);
+                    if (spinCommittedPendingNotify[0]) {
+                        spinCommittedPendingNotify[0] = false;
+                        if (onUpdated != null) onUpdated.run();
+                    }
+                });
     }
 
     // ==================== 2. Pet Snack Shop Sheet ====================
@@ -768,6 +837,9 @@ public final class FunArcadeSheets {
         reactionBanner.setBackground(rbBg);
         reactionBanner.setTextColor(Color.parseColor(dark ? "#FEF08A" : "#92400E"));
         reactionBanner.setVisibility(View.GONE);
+
+        final String[] lastFedQuote = {null};
+        final boolean[] lastFedLevelUp = {false};
 
         final Runnable[] rebuildRef = new Runnable[1];
         rebuildRef[0] = () -> {
@@ -830,7 +902,7 @@ public final class FunArcadeSheets {
                         canFree ? "#059669" : (affordable ? "#2563EB" : "#64748B"));
                 buyBtn.setAlpha(affordable ? 1f : 0.6f);
                 buyBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    maybeHaptic(activity, v);
                     FunArcadeManager.FeedResult res = FunArcadeManager.buyAndFeedSnack(activity, snack.id);
                     if (!res.success) {
                         Toast.makeText(activity, res.message, Toast.LENGTH_SHORT).show();
@@ -841,6 +913,8 @@ public final class FunArcadeSheets {
                     } else {
                         SoundFxManager.playPetPat(activity);
                     }
+                    lastFedQuote[0] = res.message;
+                    lastFedLevelUp[0] = lastFedLevelUp[0] || res.leveledUp;
                     reactionBanner.setText(snack.emoji + " " + res.message);
                     reactionBanner.setVisibility(View.VISIBLE);
                     rebuildRef[0].run();
@@ -858,7 +932,12 @@ public final class FunArcadeSheets {
         };
 
         rebuildRef[0].run();
-        showSheet(activity, sheet, outerRoot, 0.86f);
+        showSheet(activity, sheet, outerRoot, 0.86f, null, null, () -> {
+            // Replay happy munch animation on pet stage right after sheet closes so the user sees it!
+            if (lastFedQuote[0] != null && onFed != null) {
+                onFed.onSnackFed(lastFedQuote[0], lastFedLevelUp[0]);
+            }
+        });
     }
 
     // ==================== 3. Weekly EE Boss Raid Arena Sheet ====================
@@ -925,8 +1004,10 @@ public final class FunArcadeSheets {
         bsubLp.topMargin = dp(activity, 4);
         arenaCard.addView(bossSubTv, bsubLp);
 
-        // Custom Smooth HP Bar
-        FrameLayout hpTrack = new FrameLayout(activity);
+        // Weight-based Smooth Animated HP Bar (NEVER collapses to 0px & adapts automatically to any width/rotation!)
+        LinearLayout hpTrack = new LinearLayout(activity);
+        hpTrack.setOrientation(LinearLayout.HORIZONTAL);
+        hpTrack.setWeightSum(1f);
         GradientDrawable trackBg = new GradientDrawable();
         trackBg.setColor(Color.parseColor("#33FFFFFF"));
         trackBg.setCornerRadius(dp(activity, 99));
@@ -940,7 +1021,9 @@ public final class FunArcadeSheets {
                 new int[]{Color.parseColor("#EF4444"), Color.parseColor("#F59E0B")});
         fillBg.setCornerRadius(dp(activity, 99));
         hpFill.setBackground(fillBg);
-        hpTrack.addView(hpFill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        final View hpRest = new View(activity);
+        hpTrack.addView(hpFill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        hpTrack.addView(hpRest, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f));
         arenaCard.addView(hpTrack, htLp);
 
         final TextView hpTextTv = new TextView(activity);
@@ -954,7 +1037,7 @@ public final class FunArcadeSheets {
         arenaCard.addView(hpTextTv, hpTxtLp);
 
         final TextView critBuffTv = new TextView(activity);
-        critBuffTv.setText("🔥 滿分蛋糕必暴擊 Buff 生效中！下次攻擊保證 1.85× 超級暴擊！");
+        critBuffTv.setText("🔥 滿分蛋糕必暴擊 Buff 生效中！下次強攻保證 1.85× 超級暴擊！");
         critBuffTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         critBuffTv.setTypeface(Typeface.DEFAULT_BOLD);
         critBuffTv.setTextColor(Color.parseColor("#FDE68A"));
@@ -994,6 +1077,99 @@ public final class FunArcadeSheets {
         oLp.topMargin = dp(activity, 8);
         body.addView(overdriveBtn, oLp);
 
+        final float[] displayedHpRatio = {1f};
+        final ValueAnimator[] hpAnimRef = {null};
+        final ObjectAnimator[] bossShakeRef = {null};
+
+        final Runnable refreshBossUi = () -> {
+            FunArcadeManager.BossState bs = FunArcadeManager.getBossState(activity);
+            int coins = FunArcadeManager.getCoins(activity);
+            coinPill.setText("⚡ " + coins + " 幣");
+            bossTierBadge.setText("本週魔王 · Lv." + bs.tier + "  |  累計討伐 " + bs.totalKills + " 次");
+            bossEmojiTv.setText(bs.boss.emoji);
+            bossNameTv.setText(bs.boss.name);
+            bossSubTv.setText(bs.boss.subtitle);
+            hpTextTv.setText("❤️ HP " + bs.currentHp + " / " + bs.maxHp);
+            critBuffTv.setVisibility(bs.critBuffReady ? View.VISIBLE : View.GONE);
+
+            final float targetRatio = Math.max(0.03f, Math.min(1f, bs.currentHp / (float) Math.max(1, bs.maxHp)));
+            if (hpAnimRef[0] != null) hpAnimRef[0].cancel();
+            ValueAnimator hpAnim = ValueAnimator.ofFloat(displayedHpRatio[0], targetRatio);
+            hpAnim.setDuration(260L);
+            hpAnim.setInterpolator(new DecelerateInterpolator(2f));
+            hpAnim.addUpdateListener(a -> {
+                float r = (Float) a.getAnimatedValue();
+                displayedHpRatio[0] = r;
+                ((LinearLayout.LayoutParams) hpFill.getLayoutParams()).weight = r;
+                ((LinearLayout.LayoutParams) hpRest.getLayoutParams()).weight = Math.max(0f, 1f - r);
+                hpTrack.requestLayout();
+            });
+            hpAnimRef[0] = hpAnim;
+            hpAnim.start();
+
+            ultBtn.setEnabled(bs.dailyUltAvailable);
+            ultBtn.setAlpha(bs.dailyUltAvailable ? 1f : 0.48f);
+            ultBtn.setText(bs.dailyUltAvailable ? "⚡ 施放每日免費必殺技 (-32 HP)" : "✅ 今日免費必殺技已施放");
+
+            boolean canPaid = bs.remainingPaidStrikes > 0 && coins >= FunArcadeManager.PAID_BOSS_STRIKE_COST;
+            overdriveBtn.setEnabled(bs.remainingPaidStrikes > 0);
+            overdriveBtn.setAlpha(canPaid ? 1f : 0.55f);
+            overdriveBtn.setText(bs.remainingPaidStrikes > 0
+                    ? ("🔥 高壓超載轟炸 (-42 HP · " + FunArcadeManager.PAID_BOSS_STRIKE_COST
+                    + " 幣，剩 " + bs.remainingPaidStrikes + "/" + FunArcadeManager.MAX_DAILY_PAID_BOSS_STRIKES + " 次)")
+                    : "✅ 今日高壓超載次數已用完");
+        };
+
+        final Runnable shakeBoss = () -> {
+            if (bossShakeRef[0] != null) bossShakeRef[0].cancel();
+            ObjectAnimator hitShake = ObjectAnimator.ofFloat(
+                    bossEmojiTv, "translationX", 0f, -18f, 18f, -12f, 12f, -5f, 5f, 0f);
+            hitShake.setDuration(400L);
+            bossShakeRef[0] = hitShake;
+            hitShake.start();
+        };
+
+        // Admin-only direct Boss Raid controls (shown ONLY when logged into a verified website admin account!)
+        if (EEPetManager.isAdminSession(activity)) {
+            LinearLayout adminBossRow = new LinearLayout(activity);
+            adminBossRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            abLp.topMargin = dp(activity, 10);
+
+            Button adminHitBtn = createPrimaryButton(activity, "👑 直接重擊 (-100 HP)", "#0D9488");
+            adminHitBtn.setOnClickListener(v -> {
+                maybeHaptic(activity, v);
+                FunArcadeManager.BossAttackResult res = FunArcadeManager.adminStrikeBoss(activity, 100, false);
+                if (res == null) return;
+                shakeBoss.run();
+                if (res.defeated) SoundFxManager.playLevelUp(activity);
+                else SoundFxManager.playQuizCorrect(activity, res.critical ? 10 : 5);
+                battleLogTv.setText(res.summaryText);
+                battleLogTv.setVisibility(View.VISIBLE);
+                refreshBossUi.run();
+                if (onUpdated != null) onUpdated.run();
+            });
+            LinearLayout.LayoutParams ahLp = new LinearLayout.LayoutParams(0, dp(activity, 44), 1f);
+            ahLp.rightMargin = dp(activity, 8);
+            adminBossRow.addView(adminHitBtn, ahLp);
+
+            Button adminKillBtn = createPrimaryButton(activity, "💥 一鍵擊倒魔王", "#0F766E");
+            adminKillBtn.setOnClickListener(v -> {
+                maybeHaptic(activity, v);
+                FunArcadeManager.BossAttackResult res = FunArcadeManager.adminStrikeBoss(activity, 0, true);
+                if (res == null) return;
+                shakeBoss.run();
+                SoundFxManager.playLevelUp(activity);
+                battleLogTv.setText(res.summaryText);
+                battleLogTv.setVisibility(View.VISIBLE);
+                refreshBossUi.run();
+                if (onUpdated != null) onUpdated.run();
+            });
+            adminBossRow.addView(adminKillBtn, new LinearLayout.LayoutParams(0, dp(activity, 44), 1f));
+            body.addView(adminBossRow, abLp);
+        }
+
         // Combat Guide Card
         TextView guideTv = new TextView(activity);
         guideTv.setText("📖 討伐指南\n"
@@ -1017,49 +1193,8 @@ public final class FunArcadeSheets {
         outerRoot.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        final Runnable refreshBossUi = () -> {
-            FunArcadeManager.BossState bs = FunArcadeManager.getBossState(activity);
-            int coins = FunArcadeManager.getCoins(activity);
-            coinPill.setText("⚡ " + coins + " 幣");
-            bossTierBadge.setText("本週魔王 · Lv." + bs.tier + "  |  累計討伐 " + bs.totalKills + " 次");
-            bossEmojiTv.setText(bs.boss.emoji);
-            bossNameTv.setText(bs.boss.name);
-            bossSubTv.setText(bs.boss.subtitle);
-            hpTextTv.setText("❤️ HP " + bs.currentHp + " / " + bs.maxHp);
-            critBuffTv.setVisibility(bs.critBuffReady ? View.VISIBLE : View.GONE);
-
-            final float ratio = Math.max(0.02f, Math.min(1f, bs.currentHp / (float) Math.max(1, bs.maxHp)));
-            hpTrack.post(() -> {
-                int tw = hpTrack.getWidth();
-                if (tw > 0) {
-                    ViewGroup.LayoutParams lp = hpFill.getLayoutParams();
-                    lp.width = Math.max(dp(activity, 12), Math.round(tw * ratio));
-                    hpFill.setLayoutParams(lp);
-                }
-            });
-
-            ultBtn.setEnabled(bs.dailyUltAvailable);
-            ultBtn.setAlpha(bs.dailyUltAvailable ? 1f : 0.48f);
-            ultBtn.setText(bs.dailyUltAvailable ? "⚡ 施放每日免費必殺技 (-32 HP)" : "✅ 今日免費必殺技已施放");
-
-            boolean canPaid = bs.remainingPaidStrikes > 0 && coins >= FunArcadeManager.PAID_BOSS_STRIKE_COST;
-            overdriveBtn.setEnabled(bs.remainingPaidStrikes > 0);
-            overdriveBtn.setAlpha(canPaid ? 1f : 0.55f);
-            overdriveBtn.setText(bs.remainingPaidStrikes > 0
-                    ? ("🔥 高壓超載轟炸 (-42 HP · " + FunArcadeManager.PAID_BOSS_STRIKE_COST
-                    + " 幣，剩 " + bs.remainingPaidStrikes + "/" + FunArcadeManager.MAX_DAILY_PAID_BOSS_STRIKES + " 次)")
-                    : "✅ 今日高壓超載次數已用完");
-        };
-
-        final Runnable shakeBoss = () -> {
-            ObjectAnimator hitShake = ObjectAnimator.ofFloat(
-                    bossEmojiTv, "translationX", 0f, -18f, 18f, -12f, 12f, -5f, 5f, 0f);
-            hitShake.setDuration(420L);
-            hitShake.start();
-        };
-
         ultBtn.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            maybeHaptic(activity, v);
             FunArcadeManager.BossAttackResult res = FunArcadeManager.triggerDailyBossUltimate(activity);
             if (res == null) {
                 Toast.makeText(activity, "今日免費必殺技已經用過囉！", Toast.LENGTH_SHORT).show();
@@ -1076,7 +1211,7 @@ public final class FunArcadeSheets {
         });
 
         overdriveBtn.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            maybeHaptic(activity, v);
             int coins = FunArcadeManager.getCoins(activity);
             if (coins < FunArcadeManager.PAID_BOSS_STRIKE_COST) {
                 Toast.makeText(activity,
@@ -1099,8 +1234,17 @@ public final class FunArcadeSheets {
             if (onUpdated != null) onUpdated.run();
         });
 
+        // Set initial HP weight immediately before showing
+        FunArcadeManager.BossState initBs = FunArcadeManager.getBossState(activity);
+        displayedHpRatio[0] = Math.max(0.03f, Math.min(1f, initBs.currentHp / (float) Math.max(1, initBs.maxHp)));
+        ((LinearLayout.LayoutParams) hpFill.getLayoutParams()).weight = displayedHpRatio[0];
+        ((LinearLayout.LayoutParams) hpRest.getLayoutParams()).weight = Math.max(0f, 1f - displayedHpRatio[0]);
         refreshBossUi.run();
-        showSheet(activity, sheet, outerRoot, 0.88f);
+
+        showSheet(activity, sheet, outerRoot, 0.88f, null, null, () -> {
+            if (hpAnimRef[0] != null) hpAnimRef[0].cancel();
+            if (bossShakeRef[0] != null) bossShakeRef[0].cancel();
+        });
     }
 
     // ==================== 4. Secret Room Decor Studio Sheet ====================
@@ -1116,7 +1260,6 @@ public final class FunArcadeSheets {
         outerRoot.addView(createSheetHeader(activity, dark, "🏠 電寶秘密基地裝潢",
                 "購買家具並自由開關擺設，會同步顯示在電寶舞台與手機桌面小工具！", coinPill));
 
-        // Live Interactive EEPetView Stage Preview
         final EEPetView previewPet = new EEPetView(activity);
         LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 174));
@@ -1137,8 +1280,8 @@ public final class FunArcadeSheets {
         rebuildRef[0] = () -> {
             int coins = FunArcadeManager.getCoins(activity);
             coinPill.setText("⚡ " + coins + " 幣");
-            previewPet.updateState(EEPetManager.getState(activity), dark);
             previewPet.setRoomDecorMask(FunArcadeManager.getEquippedDecorMask(activity));
+            previewPet.updateState(EEPetManager.getState(activity), dark);
 
             listContainer.removeAllViews();
             for (final FunArcadeManager.RoomDecorDef decor : FunArcadeManager.ROOM_DECORS) {
@@ -1193,7 +1336,7 @@ public final class FunArcadeSheets {
 
                 Button actionBtn = createCompactPillButton(activity, btnLabel, btnHex);
                 actionBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    maybeHaptic(activity, v);
                     if (!owned) {
                         if (FunArcadeManager.buyRoomDecor(activity, decor.bitFlag)) {
                             SoundFxManager.playGachaOpen(activity, 1);
@@ -1226,7 +1369,7 @@ public final class FunArcadeSheets {
         };
 
         rebuildRef[0].run();
-        showSheet(activity, sheet, outerRoot, 0.90f);
+        showSheet(activity, sheet, outerRoot, 0.90f, null, null, null);
     }
 
     // ==================== 5. Home Screen Widget Skins & Live Pet Sheet ====================
@@ -1240,7 +1383,7 @@ public final class FunArcadeSheets {
 
         final TextView unlockPill = createCoinPill(activity, dark);
         outerRoot.addView(createSheetHeader(activity, dark, "🎨 桌面動態電寶＆皮膚設定",
-                "開啟桌面會動的 EE 電寶，並替換從幸運轉盤抽到的專屬皮膚！", unlockPill));
+                "開啟 12 幀流暢動態電寶，並替換從幸運轉盤抽到的專屬桌面皮膚！", unlockPill));
 
         ScrollView scroll = new ScrollView(activity);
         final LinearLayout body = new LinearLayout(activity);
@@ -1258,21 +1401,19 @@ public final class FunArcadeSheets {
 
             body.removeAllViews();
 
-            // Toggle 1: Live Animated Desktop EE Pet
             body.addView(createToggleRow(activity, dark,
-                    "✨ 桌面動態會動的 EE 電寶",
-                    "開啟後桌面小工具的電寶會持續漂浮呼吸、自然眨眼與電光閃動（關閉則改為省電高畫質靜態圖）",
+                    "✨ 桌面流暢動態 EE 電寶（12 幀無縫循環）",
+                    "開啟後桌面小工具的電寶會滑順漂浮呼吸、自然眨眼與電光閃動（關閉則切換為完全零耗電高畫質靜態圖）",
                     FunArcadeManager.isWidgetAnimEnabled(activity),
                     checked -> {
                         FunArcadeManager.setWidgetAnimEnabled(activity, checked);
                         SoundFxManager.playPetPat(activity);
                         Toast.makeText(activity,
-                                checked ? "✨ 已開啟桌面動態電寶並刷新小工具！" : "🔋 已切換為省電靜態電寶模式",
+                                checked ? "✨ 已開啟 12 幀流暢動態電寶並刷新小工具！" : "🔋 已切換為省電高畫質靜態電寶模式",
                                 Toast.LENGTH_SHORT).show();
                         if (onUpdated != null) onUpdated.run();
                     }));
 
-            // Toggle 2: Daily Fortune Slip Quote on Widget
             body.addView(createToggleRow(activity, dark,
                     "🏮 桌面顯示今日考運靈籤金句",
                     "每日抽完考運靈籤後，同步在桌面小工具顯示專屬好運短句",
@@ -1309,7 +1450,6 @@ public final class FunArcadeSheets {
                         isSelected ? "#3B82F6" : (dark ? "#334155" : "#E2E8F0")));
                 card.setBackground(cBg);
 
-                // Color swatch circle
                 TextView swatch = new TextView(activity);
                 swatch.setText(skin.emoji);
                 swatch.setGravity(Gravity.CENTER);
@@ -1343,7 +1483,7 @@ public final class FunArcadeSheets {
                 String btnHex = isSelected ? "#059669" : (isUnlocked ? "#2563EB" : "#D97706");
                 Button pickBtn = createCompactPillButton(activity, btnLabel, btnHex);
                 pickBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    maybeHaptic(activity, v);
                     if (!isUnlocked) {
                         sheet.dismiss();
                         showFortuneAndWheelSheet(activity, dark, TAB_WHEEL, onUpdated);
@@ -1367,7 +1507,6 @@ public final class FunArcadeSheets {
                 body.addView(card, cLp);
             }
 
-            // Bottom Pin + Force Refresh Row
             LinearLayout footerRow = new LinearLayout(activity);
             footerRow.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams frLp = new LinearLayout.LayoutParams(
@@ -1398,50 +1537,88 @@ public final class FunArcadeSheets {
         };
 
         rebuildRef[0].run();
-        showSheet(activity, sheet, outerRoot, 0.90f);
+        showSheet(activity, sheet, outerRoot, 0.90f, null, null, null);
     }
 
-    // ==================== Fortune Slip Canvas Poster PNG Export & Share ====================
+    // ==================== Fortune Slip Canvas Poster PNG Export & Share (Async & Atomic) ====================
 
-    private static void shareFortuneSlipPoster(Activity activity, FunArcadeManager.FortuneDef fortune) {
+    private static void shareFortuneSlipPosterAsync(Activity activity,
+                                                    FunArcadeManager.FortuneDef fortune,
+                                                    Runnable onFinished) {
+        final Context appCtx = activity.getApplicationContext();
+        // Render pet snapshot safely on UI Looper first (320x320 takes <8ms), then composite & PNG-encode off main thread!
+        Bitmap petSnapLocal = null;
         try {
-            Bitmap poster = renderFortuneSlipPoster(activity, fortune);
-            File outFile = ApkFileProvider.getFortuneSlipFile(activity);
-            File parent = outFile.getParentFile();
-            if (parent != null && !parent.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                parent.mkdirs();
-            }
-            File tmp = new File(outFile.getParentFile(), outFile.getName() + ".tmp");
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                poster.compress(Bitmap.CompressFormat.PNG, 95, fos);
-                fos.flush();
-            }
-            if (outFile.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                outFile.delete();
-            }
-            if (!tmp.renameTo(outFile)) {
-                throw new IOException("Could not finalize fortune slip PNG");
-            }
-            poster.recycle();
-
-            Uri uri = ApkFileProvider.getFortuneSlipUri(activity);
-            Intent share = new Intent(Intent.ACTION_SEND);
-            share.setType("image/png");
-            share.putExtra(Intent.EXTRA_STREAM, uri);
-            share.putExtra(Intent.EXTRA_TEXT,
-                    "🏮 我今天在 HYJ 刷題抽到【" + fortune.tierBadge + "】" + fortune.headline
-                            + "！\n" + fortune.poem);
-            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            share.setClipData(ClipData.newRawUri("HYJ 考運靈籤", uri));
-            activity.startActivity(Intent.createChooser(share, "分享今日電神考運靈籤"));
-        } catch (Throwable e) {
-            Toast.makeText(activity, "無法產生靈籤分享圖：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+            EEPetManager.PetState pet = EEPetManager.getState(appCtx);
+            petSnapLocal = EEPetView.renderSnapshot(appCtx, pet, true, false, 320, 320);
+        } catch (Throwable ignored) {
         }
+        final Bitmap petSnap = petSnapLocal;
+
+        Thread worker = new Thread(() -> {
+            Bitmap poster = null;
+            File tmp = null;
+            Throwable err = null;
+            try {
+                poster = renderFortuneSlipPoster(fortune, petSnap);
+                File outFile = ApkFileProvider.getFortuneSlipFile(appCtx);
+                tmp = ApkFileProvider.createAtomicTempFile(outFile);
+                boolean ok;
+                try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                    ok = poster.compress(Bitmap.CompressFormat.PNG, 95, fos);
+                    fos.flush();
+                }
+                if (!ok || tmp.length() <= 0L) {
+                    throw new IOException("PNG compression failed");
+                }
+                ApkFileProvider.commitAtomicTempFile(tmp, outFile);
+                tmp = null;
+            } catch (Throwable t) {
+                err = t;
+            } finally {
+                if (poster != null && !poster.isRecycled()) {
+                    poster.recycle();
+                }
+                if (petSnap != null && !petSnap.isRecycled()) {
+                    petSnap.recycle();
+                }
+                if (tmp != null && tmp.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+                }
+            }
+
+            final Throwable finalErr = err;
+            activity.runOnUiThread(() -> {
+                if (onFinished != null) onFinished.run();
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (finalErr != null) {
+                    Toast.makeText(activity, "無法產生靈籤分享圖：" + finalErr.getMessage(), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                try {
+                    Uri uri = ApkFileProvider.getFortuneSlipUri(activity);
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("image/png");
+                    share.putExtra(Intent.EXTRA_STREAM, uri);
+                    share.putExtra(Intent.EXTRA_TEXT,
+                            "🏮 我今天在 HYJ 刷題抽到【" + fortune.tierBadge + "】" + fortune.headline
+                                    + "！\n" + fortune.poem);
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    share.setClipData(ClipData.newRawUri("HYJ 考運靈籤", uri));
+                    Intent chooser = Intent.createChooser(share, "分享今日電神考運靈籤");
+                    chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    activity.startActivity(chooser);
+                } catch (Throwable e) {
+                    Toast.makeText(activity, "開啟分享視窗失敗：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        }, "hyj-fortune-poster");
+        worker.setDaemon(true);
+        worker.start();
     }
 
-    static Bitmap renderFortuneSlipPoster(Context ctx, FunArcadeManager.FortuneDef fortune) {
+    static Bitmap renderFortuneSlipPoster(FunArcadeManager.FortuneDef fortune, Bitmap petSnap) {
         final int W = 900;
         final int H = 1260;
         Bitmap bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
@@ -1480,10 +1657,8 @@ public final class FunArcadeSheets {
         String dateStr = new SimpleDateFormat("yyyy / MM / dd", Locale.US).format(Calendar.getInstance().getTime());
         c.drawText(dateStr, W * 0.5f, 168f, text);
 
-        // Embedded Customized EE Pet Portrait
-        try {
-            EEPetManager.PetState pet = EEPetManager.getState(ctx);
-            Bitmap petSnap = EEPetView.renderWidgetShowcaseSnapshot(ctx, pet, 320, 320);
+        // Embedded Centered Customized EE Pet Portrait (includes ALL 6 Room Decors!)
+        if (petSnap != null && !petSnap.isRecycled()) {
             RectF dst = new RectF(W * 0.5f - 140f, 204f, W * 0.5f + 140f, 484f);
             Path clip = new Path();
             clip.addRoundRect(dst, 32f, 32f, Path.Direction.CW);
@@ -1491,14 +1666,12 @@ public final class FunArcadeSheets {
             c.clipPath(clip);
             c.drawBitmap(petSnap, null, dst, null);
             c.restore();
-            petSnap.recycle();
 
             Paint petRim = new Paint(Paint.ANTI_ALIAS_FLAG);
             petRim.setStyle(Paint.Style.STROKE);
             petRim.setColor(accent);
             petRim.setStrokeWidth(4f);
             c.drawRoundRect(dst, 32f, 32f, petRim);
-        } catch (Throwable ignored) {
         }
 
         // Tier Stamp Pill
@@ -1512,12 +1685,11 @@ public final class FunArcadeSheets {
         text.setTextSize(36f);
         c.drawText(fortune.tierBadge, W * 0.5f, 568f, text);
 
-        // Big Fortune Headline
+        // Big Fortune Headline (auto-shrink to guarantee zero frame overflow on wide CJK fonts!)
         text.setColor(Color.parseColor("#FEF9C3"));
-        text.setTextSize(54f);
-        c.drawText(fortune.headline, W * 0.5f, 676f, text);
+        drawAutoFitCenteredText(c, fortune.headline, W * 0.5f, 676f, 54f, W - 150f, text);
 
-        // Wrapped Poem Lines
+        // Code-point-safe Wrapped Poem Lines
         Paint poemPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         poemPaint.setColor(Color.parseColor("#E2E8F0"));
         poemPaint.setTextSize(32f);
@@ -1529,15 +1701,14 @@ public final class FunArcadeSheets {
             py += 48f;
         }
 
-        // Lucky Action Card
+        // Lucky Action Card (auto-shrink inside box)
         Paint boxBg = new Paint(Paint.ANTI_ALIAS_FLAG);
         boxBg.setColor(Color.argb(65, 250, 204, 21));
         RectF advBox = new RectF(96f, 972f, W - 96f, 1086f);
         c.drawRoundRect(advBox, 24f, 24f, boxBg);
 
         text.setColor(Color.parseColor("#FEF08A"));
-        text.setTextSize(30f);
-        c.drawText("💡 " + fortune.luckyAdvice, W * 0.5f, 1040f, text);
+        drawAutoFitCenteredText(c, "💡 " + fortune.luckyAdvice, W * 0.5f, 1040f, 30f, W - 240f, text);
 
         // Footer
         text.setTypeface(Typeface.DEFAULT);
@@ -1547,23 +1718,44 @@ public final class FunArcadeSheets {
         return bmp;
     }
 
+    private static void drawAutoFitCenteredText(Canvas c, String str, float cx, float y,
+                                                float desiredSize, float maxWidth, Paint paint) {
+        if (str == null) return;
+        paint.setTextSize(desiredSize);
+        float w = paint.measureText(str);
+        if (w > maxWidth && w > 1f) {
+            paint.setTextSize(Math.max(18f, desiredSize * (maxWidth / w)));
+        }
+        c.drawText(str, cx, y, paint);
+    }
+
     private static List<String> wrapChineseText(String text, Paint paint, float maxWidth) {
         List<String> lines = new ArrayList<>();
         if (text == null || text.isEmpty()) return lines;
         StringBuilder cur = new StringBuilder();
-        for (int i = 0; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            if (paint.measureText(cur.toString() + ch) > maxWidth && cur.length() > 0) {
+        int i = 0;
+        while (i < text.length()) {
+            int cp = text.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            String unit = text.substring(i, i + charCount);
+            if (paint.measureText(cur.toString() + unit) > maxWidth && cur.length() > 0) {
                 lines.add(cur.toString());
                 cur.setLength(0);
             }
-            cur.append(ch);
+            cur.append(unit);
+            i += charCount;
         }
         if (cur.length() > 0) lines.add(cur.toString());
         return lines;
     }
 
     // ==================== Shared Native Bottom Sheet UI Helpers ====================
+
+    private static void maybeHaptic(Context ctx, View v) {
+        if (v != null && SoundFxManager.isHapticsEnabled(ctx)) {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        }
+    }
 
     private interface BooleanCallback {
         void onChanged(boolean checked);
@@ -1722,8 +1914,11 @@ public final class FunArcadeSheets {
         btn.setAllCaps(false);
         btn.setText(label);
         btn.setTextColor(Color.WHITE);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setMinHeight(0);
+        btn.setMinimumHeight(0);
+        btn.setStateListAnimator(null);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(colorHex));
         bg.setCornerRadius(dp(activity, 14));
@@ -1738,6 +1933,9 @@ public final class FunArcadeSheets {
         btn.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#1E293B"));
         btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setMinHeight(0);
+        btn.setMinimumHeight(0);
+        btn.setStateListAnimator(null);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(dark ? "#1E293B" : "#F8FAFC"));
         bg.setCornerRadius(dp(activity, 14));
@@ -1757,6 +1955,7 @@ public final class FunArcadeSheets {
         btn.setMinimumWidth(0);
         btn.setMinHeight(0);
         btn.setMinimumHeight(dp(activity, 34));
+        btn.setStateListAnimator(null);
         btn.setPadding(dp(activity, 12), dp(activity, 6), dp(activity, 12), dp(activity, 6));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(colorHex));
@@ -1765,8 +1964,63 @@ public final class FunArcadeSheets {
         return btn;
     }
 
-    private static void showSheet(Activity activity, Dialog sheet, View content, float maxHeightRatio) {
-        sheet.setContentView(content);
+    private static void showSheet(Activity activity, Dialog sheet, View content, float maxHeightRatio,
+                                  Runnable onActivityPause, Runnable onActivityResume, Runnable onDismissClean) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+
+        // Dismiss any existing Fun Arcade sheet on the same Activity to prevent stacked duplicates
+        Dialog prev = ACTIVE_SHEETS.remove(activity);
+        if (prev != null && prev.isShowing()) {
+            try {
+                prev.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+        ACTIVE_SHEETS.put(activity, sheet);
+
+        final Application app = activity.getApplication();
+        final Application.ActivityLifecycleCallbacks[] cbRef = {null};
+        if (app != null) {
+            cbRef[0] = new Application.ActivityLifecycleCallbacks() {
+                @Override public void onActivityCreated(Activity a, Bundle b) {}
+                @Override public void onActivityStarted(Activity a) {}
+                @Override public void onActivityResumed(Activity a) {
+                    if (a == activity && onActivityResume != null) onActivityResume.run();
+                }
+                @Override public void onActivityPaused(Activity a) {
+                    if (a == activity && onActivityPause != null) onActivityPause.run();
+                }
+                @Override public void onActivityStopped(Activity a) {}
+                @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
+                @Override public void onActivityDestroyed(Activity a) {
+                    if (a == activity) {
+                        try {
+                            if (sheet.isShowing()) sheet.dismiss();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            };
+            app.registerActivityLifecycleCallbacks(cbRef[0]);
+        }
+
+        sheet.setOnDismissListener(d -> {
+            if (ACTIVE_SHEETS.get(activity) == sheet) {
+                ACTIVE_SHEETS.remove(activity);
+            }
+            if (app != null && cbRef[0] != null) {
+                try {
+                    app.unregisterActivityLifecycleCallbacks(cbRef[0]);
+                } catch (Throwable ignored) {
+                }
+                cbRef[0] = null;
+            }
+            if (onDismissClean != null) {
+                onDismissClean.run();
+            }
+        });
+
+        sheet.setContentView(BottomSheetDragHelper.wrap(sheet, content, true));
         Window win = sheet.getWindow();
         if (win != null) {
             win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

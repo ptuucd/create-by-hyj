@@ -207,19 +207,19 @@ public final class ApkFileProvider extends ContentProvider {
         final File file;
         if (UPDATE_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), UPDATE_DIR_NAME);
-            file = getUpdateApkFile(ctx);
+            file = new File(dir, UPDATE_FILE_NAME);
         } else if (SHARE_CARD_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
-            file = getShareCardFile(ctx);
+            file = new File(dir, SHARE_CARD_FILE_NAME);
         } else if (SCRATCHPAD_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
-            file = getScratchpadShareFile(ctx);
+            file = new File(dir, SCRATCHPAD_FILE_NAME);
         } else if (FORTUNE_SLIP_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
-            file = getFortuneSlipFile(ctx);
+            file = new File(dir, FORTUNE_SLIP_FILE_NAME);
         } else if (BACKUP_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), BACKUP_DIR_NAME);
-            file = getBackupShareFile(ctx);
+            file = new File(dir, BACKUP_FILE_NAME);
         } else {
             throw new FileNotFoundException("Disallowed file path");
         }

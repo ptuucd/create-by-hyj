@@ -868,7 +868,7 @@ public final class GamificationSheets {
             col.addView(qt);
 
             TextView qp = new TextView(activity);
-            qp.setText("進度 " + q.progress + " / " + q.target + "  ·  獎勵 +" + q.expReward + " EXP ＋ 🔋 充能");
+            qp.setText("進度 " + q.progress + " / " + q.target + "  ·  獎勵 +" + q.expReward + " EXP ＋ ⚡15 幣 ＋ 🔋充能");
             qp.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
             qp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             col.addView(qp);
@@ -903,7 +903,7 @@ public final class GamificationSheets {
                 claimBtn.setPadding(dp(activity, 14), dp(activity, 8), dp(activity, 14), dp(activity, 8));
                 claimBtn.setOnClickListener(v -> {
                     if (GamificationManager.claimQuestReward(activity, q.slotIndex)) {
-                        Toast.makeText(activity, "🎉 領取成功！獲得 +" + q.expReward + " EXP 與寵物充能 ⚡（3 項全完成可領盲盒券！）",
+                        Toast.makeText(activity, "🎉 領取成功！獲得 +" + q.expReward + " EXP ＋ ⚡15 幣與寵物充能（3 項全完成送盲盒券！）",
                                 Toast.LENGTH_SHORT).show();
                         HYJHomeWidgetProvider.requestUpdate(activity);
                         if (onUpdated != null) onUpdated.run();
@@ -951,7 +951,7 @@ public final class GamificationSheets {
         bCol.addView(bt);
 
         TextView bs = new TextView(activity);
-        bs.setText("完成全部 3 項每日小任務，即可獲得 🎟️ 1 張盲盒券 ＋ +30 EXP！");
+        bs.setText("完成全部 3 項每日小任務，即可獲得 🎟️ 1 張盲盒券 ＋ ⚡40 幣 ＋ +30 EXP！");
         bs.setTextColor(Color.parseColor(dark ? "#C4B5FD" : "#6D28D9"));
         bs.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         bCol.addView(bs);
@@ -962,7 +962,7 @@ public final class GamificationSheets {
             bBtn.setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8));
             bBtn.setOnClickListener(v -> {
                 if (GamificationManager.claimAllClearBonus(activity)) {
-                    Toast.makeText(activity, "🌟 全任務制霸！獲得 +30 EXP ＋ 🎟️ 1 抽！", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "🌟 全任務制霸！獲得 +30 EXP ＋ ⚡40 幣 ＋ 🎟️ 1 抽！", Toast.LENGTH_SHORT).show();
                     HYJHomeWidgetProvider.requestUpdate(activity);
                     if (onUpdated != null) onUpdated.run();
                     rerender.run();

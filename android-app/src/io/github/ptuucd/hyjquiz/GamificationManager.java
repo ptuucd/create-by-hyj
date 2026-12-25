@@ -505,6 +505,9 @@ public final class GamificationManager {
 
     public static ComboEventResult recordQuizAnswer(Context ctx, boolean correct) {
         synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) {
+                return new ComboEventResult(0, 0, 0, 0, "", Collections.emptyList());
+            }
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
 
@@ -615,6 +618,7 @@ public final class GamificationManager {
 
     public static List<DailyQuest> getDailyQuests(Context ctx) {
         synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return Collections.emptyList();
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             int mask = prefs.getInt(KEY_CLAIMED_QUEST_MASK, 0);
@@ -661,6 +665,7 @@ public final class GamificationManager {
 
     public static boolean isAllClearBonusClaimed(Context ctx) {
         synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return false;
             ensureInitialized(ctx);
             int mask = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .getInt(KEY_CLAIMED_QUEST_MASK, 0);
@@ -670,8 +675,9 @@ public final class GamificationManager {
 
     public static boolean isAllClearBonusClaimable(Context ctx) {
         synchronized (EEPetManager.STATE_LOCK) {
-            if (isAllClearBonusClaimed(ctx)) return false;
+            if (ctx == null || isAllClearBonusClaimed(ctx)) return false;
             List<DailyQuest> quests = getDailyQuests(ctx);
+            if (quests.isEmpty()) return false;
             for (DailyQuest q : quests) {
                 if (!q.isCompleted()) return false;
             }
@@ -717,10 +723,11 @@ public final class GamificationManager {
             if (ctx == null || !isAllClearBonusClaimable(ctx)) return false;
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             int mask = prefs.getInt(KEY_CLAIMED_QUEST_MASK, 0);
-            int tickets = prefs.getInt(KEY_GACHA_TICKETS, 0);
+            int tickets = Math.max(0, prefs.getInt(KEY_GACHA_TICKETS, 0));
+            int nextTickets = (int) Math.min(99_999L, (long) tickets + 1L);
             prefs.edit()
                     .putInt(KEY_CLAIMED_QUEST_MASK, mask | 8)
-                    .putInt(KEY_GACHA_TICKETS, tickets + 1)
+                    .putInt(KEY_GACHA_TICKETS, nextTickets)
                     .apply();
             EEPetManager.rewardStudyMilestone(ctx, 30, 20);
             FunArcadeManager.addCoins(ctx, 40);
@@ -745,8 +752,9 @@ public final class GamificationManager {
             if (ctx == null || delta <= 0) return;
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            int cur = prefs.getInt(KEY_GACHA_TICKETS, 0);
-            prefs.edit().putInt(KEY_GACHA_TICKETS, cur + delta).apply();
+            int cur = Math.max(0, prefs.getInt(KEY_GACHA_TICKETS, 0));
+            int next = (int) Math.min(99_999L, (long) cur + (long) delta);
+            prefs.edit().putInt(KEY_GACHA_TICKETS, next).apply();
         }
     }
 
@@ -796,6 +804,10 @@ public final class GamificationManager {
      */
     public static MultiGachaResult openBlindBoxMulti(Context ctx, int count) {
         synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) {
+                return new MultiGachaResult(false, 0, Collections.emptyList(),
+                        0, 0, 0, 0, null, false, 0, Collections.emptyList());
+            }
             ensureInitialized(ctx);
             int safeCount = Math.max(1, Math.min(10, count));
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

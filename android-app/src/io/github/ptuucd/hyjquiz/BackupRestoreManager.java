@@ -208,42 +208,46 @@ public final class BackupRestoreManager {
         }
         String accountLabel = getActiveAccountLabel(ctx);
 
-        // Flush live foreground study time before snapshotting prefs so prefs & summary stay 100% consistent
+        // Flush live foreground study time & snapshot all pref files atomically under shared lock order
         StudyStatsManager.flushActiveSession(ctx);
 
         Map<String, Map<String, Object>> allPrefs = new LinkedHashMap<>();
-        for (String prefName : BACKUP_PREF_FILES) {
-            SharedPreferences sp = ctx.getSharedPreferences(prefName, Context.MODE_PRIVATE);
-            Map<String, ?> raw = sp.getAll();
-            Map<String, Object> filtered = new LinkedHashMap<>();
-            Set<String> blocked = EXCLUDED_KEYS.get(prefName);
-            if (raw != null) {
-                for (Map.Entry<String, ?> e : raw.entrySet()) {
-                    String k = e.getKey();
-                    Object v = e.getValue();
-                    if (k == null || v == null) continue;
-                    if (blocked != null && blocked.contains(k)) continue;
-                    if (v instanceof Float && !Float.isFinite((Float) v)) continue;
-                    if (v instanceof String || v instanceof Integer || v instanceof Long
-                            || v instanceof Boolean || v instanceof Float) {
-                        filtered.put(k, v);
-                    }
-                }
-            }
-            allPrefs.put(prefName, filtered);
-        }
-
-        EEPetManager.PetState pet = EEPetManager.getState(ctx);
-        StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(ctx);
         JSONObject summary = new JSONObject();
-        summary.put("petName", pet.name);
-        summary.put("petLevel", pet.level);
-        summary.put("unlockedLootCount", GamificationManager.getUnlockedLootCount(ctx));
-        summary.put("unlockedBadgeCount", GamificationManager.getUnlockedBadgeIds(ctx).size());
-        summary.put("bestStreak", stats.bestStreak);
-        summary.put("countdownCount", StudyHubStore.loadCountdowns(ctx).size());
-        summary.put("noteCount", StudyHubStore.loadNotes(ctx).size());
-        summary.put("reminderCount", ReminderManager.loadReminders(ctx).size());
+        synchronized (EEPetManager.STATE_LOCK) {
+            synchronized (StudyStatsManager.class) {
+                for (String prefName : BACKUP_PREF_FILES) {
+                    SharedPreferences sp = ctx.getSharedPreferences(prefName, Context.MODE_PRIVATE);
+                    Map<String, ?> raw = sp.getAll();
+                    Map<String, Object> filtered = new LinkedHashMap<>();
+                    Set<String> blocked = EXCLUDED_KEYS.get(prefName);
+                    if (raw != null) {
+                        for (Map.Entry<String, ?> e : raw.entrySet()) {
+                            String k = e.getKey();
+                            Object v = e.getValue();
+                            if (k == null || v == null) continue;
+                            if (blocked != null && blocked.contains(k)) continue;
+                            if (v instanceof Float && !Float.isFinite((Float) v)) continue;
+                            if (v instanceof String || v instanceof Integer || v instanceof Long
+                                    || v instanceof Boolean || v instanceof Float) {
+                                filtered.put(k, v);
+                            }
+                        }
+                    }
+                    allPrefs.put(prefName, filtered);
+                }
+
+                EEPetManager.PetState pet = EEPetManager.getState(ctx);
+                StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(ctx);
+                summary.put("petName", pet.name);
+                summary.put("petLevel", pet.level);
+                summary.put("unlockedLootCount", GamificationManager.getUnlockedLootCount(ctx));
+                summary.put("unlockedBadgeCount", GamificationManager.getUnlockedBadgeIds(ctx).size());
+                summary.put("bestStreak", stats.bestStreak);
+                summary.put("countdownCount", StudyHubStore.loadCountdowns(ctx).size());
+                summary.put("noteCount", StudyHubStore.loadNotes(ctx).size());
+                summary.put("reminderCount", ReminderManager.loadReminders(ctx).size());
+            }
+        }
 
         return encodeEncryptedBackup(
                 allPrefs, summary, accountId, maskAccountHint(accountLabel),
@@ -332,7 +336,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.7.0");
+        root.put("appVersion", appVersion != null ? appVersion : "1.7.1");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);
@@ -508,43 +512,48 @@ public final class BackupRestoreManager {
             }
         }
 
-        // 2. Atomically restore all whitelisted preference files
-        for (String prefName : BACKUP_PREF_FILES) {
-            if (!backup.prefsByFile.containsKey(prefName)) continue;
-            SharedPreferences sp = ctx.getSharedPreferences(prefName, Context.MODE_PRIVATE);
-            Set<String> blocked = EXCLUDED_KEYS.get(prefName);
+        // 2. Atomically restore all whitelisted preference files (clearing files omitted in older v2 backups too!)
+        synchronized (EEPetManager.STATE_LOCK) {
+            synchronized (StudyStatsManager.class) {
+                for (String prefName : BACKUP_PREF_FILES) {
+                    SharedPreferences sp = ctx.getSharedPreferences(prefName, Context.MODE_PRIVATE);
+                    Set<String> blocked = EXCLUDED_KEYS.get(prefName);
 
-            Map<String, Object> preserved = new HashMap<>();
-            if (blocked != null) {
-                Map<String, ?> existing = sp.getAll();
-                if (existing != null) {
-                    for (String bk : blocked) {
-                        if (existing.containsKey(bk) && existing.get(bk) != null) {
-                            preserved.put(bk, existing.get(bk));
+                    Map<String, Object> preserved = new HashMap<>();
+                    if (blocked != null) {
+                        Map<String, ?> existing = sp.getAll();
+                        if (existing != null) {
+                            for (String bk : blocked) {
+                                if (existing.containsKey(bk) && existing.get(bk) != null) {
+                                    preserved.put(bk, existing.get(bk));
+                                }
+                            }
                         }
                     }
-                }
-            }
 
-            SharedPreferences.Editor ed = sp.edit();
-            ed.clear();
+                    SharedPreferences.Editor ed = sp.edit();
+                    ed.clear();
 
-            Map<String, Object> entries = backup.prefsByFile.get(prefName);
-            if (entries != null) {
-                for (Map.Entry<String, Object> kv : entries.entrySet()) {
-                    if (blocked != null && blocked.contains(kv.getKey())) continue;
-                    putTyped(ed, kv.getKey(), kv.getValue());
+                    Map<String, Object> entries = backup.prefsByFile.get(prefName);
+                    if (entries != null) {
+                        for (Map.Entry<String, Object> kv : entries.entrySet()) {
+                            if (blocked != null && blocked.contains(kv.getKey())) continue;
+                            putTyped(ed, kv.getKey(), kv.getValue());
+                        }
+                    }
+                    for (Map.Entry<String, Object> kv : preserved.entrySet()) {
+                        putTyped(ed, kv.getKey(), kv.getValue());
+                    }
+                    ed.commit();
                 }
+
+                // 3. Invalidate in-memory session caches under lock
+                GamificationManager.resetSessionCombo();
+                StudyStatsManager.resetActiveSessionTimer();
             }
-            for (Map.Entry<String, Object> kv : preserved.entrySet()) {
-                putTyped(ed, kv.getKey(), kv.getValue());
-            }
-            ed.commit();
         }
 
-        // 3. Invalidate in-memory session caches, reschedule restored alarms & refresh widget immediately
-        GamificationManager.resetSessionCombo();
-        StudyStatsManager.resetActiveSessionTimer();
+        // 4. Reschedule restored alarms & refresh widget outside STATE_LOCK
         ReminderManager.rescheduleAll(ctx);
         CountdownAlertManager.rescheduleAll(ctx);
         HYJHomeWidgetProvider.requestUpdate(ctx);
@@ -929,17 +938,33 @@ public final class BackupRestoreManager {
                 if (restoring[0]) return;
                 restoring[0] = true;
                 confirmBtn.setEnabled(false);
-                try {
-                    applyBackup(activity.getApplicationContext(), backup);
-                    sheet.dismiss();
-                    SoundFxManager.playLevelUp(activity);
-                    Toast.makeText(activity, "✅ 已成功還原屬於你帳號的全部學習紀錄！", Toast.LENGTH_LONG).show();
-                    if (onRestored != null) onRestored.run();
-                } catch (Throwable t) {
-                    restoring[0] = false;
-                    confirmBtn.setEnabled(true);
-                    Toast.makeText(activity, "還原過程發生錯誤，請稍後再試", Toast.LENGTH_LONG).show();
-                }
+                confirmBtn.setText("⏳ 正在安全還原...");
+                final Context appCtx = activity.getApplicationContext();
+                Thread worker = new Thread(() -> {
+                    Throwable err = null;
+                    try {
+                        applyBackup(appCtx, backup);
+                    } catch (Throwable t) {
+                        err = t;
+                    }
+                    final Throwable finalErr = err;
+                    activity.runOnUiThread(() -> {
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                        if (finalErr == null) {
+                            if (sheet.isShowing()) sheet.dismiss();
+                            SoundFxManager.playLevelUp(activity);
+                            Toast.makeText(activity, "✅ 已成功還原屬於你帳號的全部學習紀錄！", Toast.LENGTH_LONG).show();
+                            if (onRestored != null) onRestored.run();
+                        } else {
+                            restoring[0] = false;
+                            confirmBtn.setEnabled(true);
+                            confirmBtn.setText("✓ 立即還原全部資料");
+                            Toast.makeText(activity, "還原過程發生錯誤，請稍後再試", Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }, "hyj-backup-restore");
+                worker.setDaemon(true);
+                worker.start();
             });
             btnRow.addView(confirmBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
             root.addView(btnRow);

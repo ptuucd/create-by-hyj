@@ -167,14 +167,18 @@ public class FloatingPetOverlayView extends FrameLayout {
     }
 
     public void onQuizAnswered(boolean correct) {
+        int levelBefore = EEPetManager.getState(getContext()).level;
         EEPetManager.QuizRewardResult res = EEPetManager.rewardQuizAnswer(getContext(), correct);
         FunArcadeManager.BossAttackResult bossHit =
                 FunArcadeManager.onQuizAnswerForArcade(getContext(), correct, res.comboCount);
+        int levelAfter = EEPetManager.getState(getContext()).level;
+        boolean anyLevelUp = res.leveledUp || levelAfter > levelBefore;
+
         refreshFromStore(darkMode);
         petView.setComboAuraTier(res.comboTier);
         updateComboBadge(res.comboCount, true);
 
-        if (res.leveledUp || (bossHit != null && bossHit.defeated)) {
+        if (anyLevelUp || (bossHit != null && bossHit.defeated)) {
             SoundFxManager.playLevelUp(getContext());
         } else if (correct) {
             SoundFxManager.playQuizCorrect(getContext(), res.comboCount);
@@ -182,18 +186,24 @@ public class FloatingPetOverlayView extends FrameLayout {
             SoundFxManager.playQuizWrong(getContext());
         }
 
-        if (correct && (res.comboTier >= 1 || (bossHit != null && bossHit.defeated))) {
+        if ((bossHit != null && bossHit.defeated) || (correct && res.comboTier >= 1)) {
             petView.triggerReaction(EEPetView.REACTION_COMBO);
         } else {
             petView.triggerReaction(correct ? EEPetView.REACTION_CORRECT : EEPetView.REACTION_WRONG);
         }
 
         String bubbleMsg = res.message;
-        long dur = (res.leveledUp || (res.newlyUnlockedBadgeLabel != null && !res.newlyUnlockedBadgeLabel.isEmpty()))
+        long dur = (anyLevelUp || (res.newlyUnlockedBadgeLabel != null && !res.newlyUnlockedBadgeLabel.isEmpty()))
                 ? 4400L : (res.comboTier >= 1 ? 3500L : 2900L);
         if (bossHit != null && bossHit.defeated) {
-            bubbleMsg = bossHit.summaryText;
-            dur = 4600L;
+            if (anyLevelUp) {
+                bubbleMsg = "🎉 進化 Lv." + levelAfter + "！\n" + bossHit.summaryText;
+            } else if (res.newlyUnlockedBadgeLabel != null && !res.newlyUnlockedBadgeLabel.isEmpty()) {
+                bubbleMsg = "🏆 解鎖「" + res.newlyUnlockedBadgeLabel + "」！\n" + bossHit.summaryText;
+            } else {
+                bubbleMsg = bossHit.summaryText;
+            }
+            dur = 4800L;
         } else if (bossHit != null && bossHit.critical) {
             bubbleMsg = res.message + " · 💥魔王暴擊 -" + bossHit.damage;
             dur = Math.max(dur, 3600L);
@@ -433,14 +443,14 @@ public class FloatingPetOverlayView extends FrameLayout {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
-        int bw = speechBubble.getWidth();
-        int bh = speechBubble.getHeight();
+        speechBubble.measure(
+                MeasureSpec.makeMeasureSpec(dp(215), MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(dp(140), MeasureSpec.AT_MOST));
+        int bw = speechBubble.getMeasuredWidth();
+        int bh = speechBubble.getMeasuredHeight();
         if (bw <= 0 || bh <= 0) {
-            speechBubble.measure(
-                    MeasureSpec.makeMeasureSpec(dp(215), MeasureSpec.AT_MOST),
-                    MeasureSpec.makeMeasureSpec(dp(120), MeasureSpec.AT_MOST));
-            bw = speechBubble.getMeasuredWidth();
-            bh = speechBubble.getMeasuredHeight();
+            bw = speechBubble.getWidth();
+            bh = speechBubble.getHeight();
         }
 
         float podX = petPod.getTranslationX();

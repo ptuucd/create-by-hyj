@@ -129,6 +129,7 @@ public class StudyHubActivity extends Activity {
     private LinearLayout petBossMiniBar;
     private FunArcadeSheets.ShakeDetector petShakeDetector;
     private boolean isActivityResumed = false;
+    private int dizzyQuoteIndex = 0;
     private int lastKnownPetLevel = 0;
 
     private static final String[] DIZZY_EGG_QUOTES = {
@@ -207,9 +208,15 @@ public class StudyHubActivity extends Activity {
         super.onPause();
     }
 
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        updatePetShakeListener();
+    }
+
     private void updatePetShakeListener() {
         if (petShakeDetector == null) return;
-        if (isActivityResumed && activeTab == TAB_PET) {
+        if (isActivityResumed && hasWindowFocus() && activeTab == TAB_PET) {
             petShakeDetector.start();
         } else {
             petShakeDetector.stop();
@@ -217,13 +224,14 @@ public class StudyHubActivity extends Activity {
     }
 
     private void onPetStageShaken() {
-        if (!isActivityResumed || activeTab != TAB_PET || petViewRef == null
+        if (!isActivityResumed || !hasWindowFocus() || activeTab != TAB_PET || petViewRef == null
                 || isFinishing() || isDestroyed()) {
             return;
         }
         petViewRef.triggerReaction(EEPetView.REACTION_DIZZY);
         SoundFxManager.playQuizWrong(this);
-        String q = DIZZY_EGG_QUOTES[(int) (Math.abs(System.currentTimeMillis()) % DIZZY_EGG_QUOTES.length)];
+        String q = DIZZY_EGG_QUOTES[dizzyQuoteIndex % DIZZY_EGG_QUOTES.length];
+        dizzyQuoteIndex = (dizzyQuoteIndex + 1) % DIZZY_EGG_QUOTES.length;
         lastPetQuote = q;
         if (petBubbleTv != null) {
             petBubbleTv.setText(q);
@@ -533,6 +541,12 @@ public class StudyHubActivity extends Activity {
         contentContainer.removeAllViews();
         notesListHolder = null;
         petViewRef = null;
+        petBackdropPillTv = null;
+        petTitlePillTv = null;
+        petGamificationSubTv = null;
+        petArcadeCoinsTv = null;
+        petBossMiniTv = null;
+        petBossMiniBar = null;
         petStageTv = null;
         petBubbleTv = null;
         petAppearanceSummaryTv = null;
@@ -1023,7 +1037,10 @@ public class StudyHubActivity extends Activity {
         bossStrip.addView(petBossMiniTv);
 
         petBossMiniBar = createProgressBar(100, 100, "#F43F5E");
-        bossStrip.addView(petBossMiniBar, createMarginLp(0, dp(5), 0, 0));
+        LinearLayout.LayoutParams bossBarLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
+        bossBarLp.topMargin = dp(6);
+        bossStrip.addView(petBossMiniBar, bossBarLp);
         card.addView(bossStrip, createMarginLp(0, 0, 0, dp(10)));
 
         // Row 1: Fortune Slip & Lucky Wheel + Snack Shop
@@ -1227,6 +1244,7 @@ public class StudyHubActivity extends Activity {
      * Body Silhouette, Color Theme, and Eye Style (supports live previewing locked rewards!).
      */
     private void showCustomizePetSheet() {
+        if (isFinishing() || isDestroyed()) return;
         final EEPetManager.PetState pet = EEPetManager.getState(this);
         final int[] bgSel = {pet.appearance.backgroundStyle};     // 0=auto, 1..10=Lv, 11..13=blind-box
         final int[] headSel = {pet.appearance.headStyle};         // 0=auto, 1=none, 2..6=Lv, 7..9=blind-box
@@ -1457,6 +1475,8 @@ public class StudyHubActivity extends Activity {
             int maxHeight = Math.round(getResources().getDisplayMetrics().heightPixels * 0.88f);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxHeight);
         }
+        if (isFinishing() || isDestroyed()) return;
+        trackDialog(sheet);
         sheet.show();
     }
 
@@ -1673,16 +1693,33 @@ public class StudyHubActivity extends Activity {
         quickRow.addView(adminGachaBtn, agLp);
 
         Button adminCoinsBtn = createSmallChipButton("⚡ ＋200 幣", false);
-        adminCoinsBtn.setOnClickListener(v -> {
-            FunArcadeManager.addCoins(this, 200);
-            refreshPetLiveViews(false);
-            Toast.makeText(this, "⚡ 已增加 +200 電能幣", Toast.LENGTH_SHORT).show();
-        });
-        quickRow.addView(adminCoinsBtn);
+        adminCoinsBtn.setOnClickListener(v -> applyAdminCoinDelta(200));
+        LinearLayout.LayoutParams ac1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ac1Lp.rightMargin = dp(6);
+        quickRow.addView(adminCoinsBtn, ac1Lp);
+
+        Button adminCoinsBigBtn = createSmallChipButton("💰 ＋1000 幣", false);
+        adminCoinsBigBtn.setOnClickListener(v -> applyAdminCoinDelta(1000));
+        LinearLayout.LayoutParams ac2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ac2Lp.rightMargin = dp(6);
+        quickRow.addView(adminCoinsBigBtn, ac2Lp);
+
+        Button adminHitBossBtn = createSmallChipButton("⚔️ 打魔王 -100", true);
+        adminHitBossBtn.setOnClickListener(v -> applyAdminBossStrike(100, false));
+        LinearLayout.LayoutParams ab1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ab1Lp.rightMargin = dp(6);
+        quickRow.addView(adminHitBossBtn, ab1Lp);
+
+        Button adminKillBossBtn = createSmallChipButton("💥 秒殺魔王", true);
+        adminKillBossBtn.setOnClickListener(v -> applyAdminBossStrike(0, true));
+        quickRow.addView(adminKillBossBtn);
         quickScroll.addView(quickRow);
         card.addView(quickScroll, createMarginLp(0, 0, 0, dp(10)));
 
-        // Custom amount input + Add / Deduct buttons
+        // Custom EXP amount input + Add / Deduct buttons
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1752,9 +1789,116 @@ public class StudyHubActivity extends Activity {
             }
         });
         inputRow.addView(subBtn);
-        card.addView(inputRow);
+        card.addView(inputRow, createMarginLp(0, 0, 0, dp(8)));
+
+        // Custom Energy Coins input + Add / Deduct buttons
+        LinearLayout coinRow = new LinearLayout(this);
+        coinRow.setOrientation(LinearLayout.HORIZONTAL);
+        coinRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final EditText coinInput = createStyledInput("自訂電能幣 (例: 500)", "");
+        coinInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams ciLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ciLp.rightMargin = dp(8);
+        coinRow.addView(coinInput, ciLp);
+
+        Button addCoinBtn = new Button(this);
+        addCoinBtn.setText("＋ 加幣");
+        addCoinBtn.setAllCaps(false);
+        addCoinBtn.setTextColor(Color.WHITE);
+        addCoinBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        addCoinBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        addCoinBtn.setPadding(dp(13), dp(9), dp(13), dp(9));
+        addCoinBtn.setMinHeight(0);
+        addCoinBtn.setMinimumHeight(0);
+        addCoinBtn.setStateListAnimator(null);
+        GradientDrawable cAddBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#D97706"), Color.parseColor("#B45309")}
+        );
+        cAddBg.setCornerRadius(dp(999));
+        addCoinBtn.setBackground(cAddBg);
+        addCoinBtn.setOnClickListener(v -> {
+            String raw = coinInput.getText().toString().trim();
+            if (raw.isEmpty()) {
+                Toast.makeText(this, "請輸入要增加的電能幣數量", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                int val = Integer.parseInt(raw);
+                if (val <= 0) {
+                    Toast.makeText(this, "請輸入大於 0 的數字", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                coinInput.setText("");
+                applyAdminCoinDelta(val);
+            } catch (Throwable ignored) {
+                Toast.makeText(this, "數字格式不正確", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams caLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        caLp.rightMargin = dp(6);
+        coinRow.addView(addCoinBtn, caLp);
+
+        Button subCoinBtn = createSmallChipButton("－ 扣幣", false);
+        subCoinBtn.setOnClickListener(v -> {
+            String raw = coinInput.getText().toString().trim();
+            if (raw.isEmpty()) {
+                Toast.makeText(this, "請輸入要扣除的電能幣數量", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                int val = Integer.parseInt(raw);
+                if (val <= 0) {
+                    Toast.makeText(this, "請輸入大於 0 的數字", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                coinInput.setText("");
+                applyAdminCoinDelta(-val);
+            } catch (Throwable ignored) {
+                Toast.makeText(this, "數字格式不正確", Toast.LENGTH_SHORT).show();
+            }
+        });
+        coinRow.addView(subCoinBtn);
+        card.addView(coinRow);
 
         return card;
+    }
+
+    private void applyAdminCoinDelta(int delta) {
+        if (!EEPetManager.isAdminSession(this)) {
+            Toast.makeText(this, "僅管理員帳號可使用此功能", Toast.LENGTH_SHORT).show();
+            renderActiveTab();
+            return;
+        }
+        int next = FunArcadeManager.adminAdjustCoins(this, delta);
+        if (next < 0) return;
+        SoundFxManager.playPetPat(this);
+        refreshPetLiveViews(false);
+        Toast.makeText(this,
+                (delta >= 0 ? "⚡ 已增加 ＋" + delta : "⚡ 已扣除 " + Math.abs(delta))
+                        + " 電能幣（目前餘額：" + next + " 幣）",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private void applyAdminBossStrike(int damage, boolean instantKill) {
+        if (!EEPetManager.isAdminSession(this)) {
+            Toast.makeText(this, "僅管理員帳號可使用此功能", Toast.LENGTH_SHORT).show();
+            renderActiveTab();
+            return;
+        }
+        FunArcadeManager.BossAttackResult res = FunArcadeManager.adminStrikeBoss(this, damage, instantKill);
+        if (res == null) return;
+        if (res.defeated) {
+            SoundFxManager.playLevelUp(this);
+            if (petViewRef != null) petViewRef.triggerReaction(EEPetView.REACTION_COMBO);
+        } else {
+            SoundFxManager.playQuizCorrect(this, res.critical ? 10 : 5);
+            if (petViewRef != null) petViewRef.triggerReaction(EEPetView.REACTION_CORRECT);
+        }
+        refreshPetLiveViews(false);
+        Toast.makeText(this, res.summaryText, Toast.LENGTH_LONG).show();
     }
 
     private void applyAdminExpDelta(int delta) {
@@ -3151,6 +3295,7 @@ public class StudyHubActivity extends Activity {
             new Thread(() -> {
                 String savedFile = saveDownsampledPhotoToVault(appCtx, sourceUri);
                 List<GamificationManager.BadgeDef> unlockedBadges = null;
+                FunArcadeManager.BossAttackResult bossHit = null;
                 if (savedFile != null) {
                     StudyHubStore.PhotoNoteItem item = new StudyHubStore.PhotoNoteItem();
                     item.title = finalTitle;
@@ -3160,11 +3305,12 @@ public class StudyHubActivity extends Activity {
                     StudyHubStore.savePhoto(appCtx, item);
                     EEPetManager.rewardStudyMilestone(appCtx, 10, 5);
                     FunArcadeManager.addCoins(appCtx, 6);
-                    FunArcadeManager.dealMilestoneBossDamage(appCtx, 15);
+                    bossHit = FunArcadeManager.dealMilestoneBossDamage(appCtx, 15);
                     unlockedBadges = GamificationManager.recordMistakeCaptured(appCtx);
                     HYJHomeWidgetProvider.requestUpdate(appCtx);
                 }
                 final List<GamificationManager.BadgeDef> finalBadges = unlockedBadges;
+                final FunArcadeManager.BossAttackResult finalBossHit = bossHit;
                 runOnUiThread(() -> {
                     saving[0] = false;
                     if (isFinishing() || isDestroyed()) return;
@@ -3174,12 +3320,16 @@ public class StudyHubActivity extends Activity {
                     }
                     if (sheet.isShowing()) sheet.dismiss();
                     renderActiveTab();
-                    if (finalBadges != null && !finalBadges.isEmpty()) {
+                    if (finalBossHit != null && finalBossHit.defeated) {
+                        SoundFxManager.playLevelUp(this);
+                        Toast.makeText(this, "📷 已儲存照片！" + finalBossHit.summaryText,
+                                Toast.LENGTH_LONG).show();
+                    } else if (finalBadges != null && !finalBadges.isEmpty()) {
                         GamificationManager.BadgeDef b = finalBadges.get(0);
                         Toast.makeText(this, "📷 已儲存重點照片並解鎖成就「" + b.icon + " " + b.name + "」！",
                                 Toast.LENGTH_LONG).show();
                     } else {
-                        Toast.makeText(this, "📷 已儲存重點照片！電寶充電 +5% ⚡", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "📷 已儲存重點照片！+6 電能幣・魔王 -15 HP ⚡", Toast.LENGTH_SHORT).show();
                     }
                 });
             }).start();

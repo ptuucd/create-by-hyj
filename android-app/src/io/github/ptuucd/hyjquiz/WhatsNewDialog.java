@@ -34,14 +34,12 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"✨", "#DBEAFE", "桌面動態會動的 EE 電寶＋5 款轉盤限定皮膚",
-                    "手機桌面小工具的 EE 電寶現在會呼吸漂浮、自然眨眼與電光閃動（可隨時切換省電靜態版），並新增 4 款幸運轉盤限定皮膚與今日靈籤金句條！"},
-            {"🏮", "#FEF3C7", "搖手機抽「每日電神考運靈籤」＆幸運簽到轉盤",
-                    "輕輕搖晃手機就能抽出 16 款專屬考運籤詩並一鍵分享精美海報給同學，每天還能免費轉動 8 格幸運轉盤抽限定桌面皮膚、盲盒券與電能幣！"},
-            {"⚔️", "#FCE7F3", "每週考前魔王討伐戰",
-                    "刷題答對、連擊暴擊、勾選複習清單與施放每日免費必殺技都能重創 6 大輪替魔王，擊倒魔王送大量電能幣、盲盒抽獎券與海量經驗值！"},
-            {"🍬", "#DCFCE7", "電寶補給小舖・秘密基地裝潢・搖晃暈眩彩蛋",
-                    "用電能幣餵電寶吃歐趴糖、冰美式、珍奶與滿分慶功蛋糕，幫電寶擺設示波器／霓虹招牌／聖誕小樹／RGB 電競椅，在寵物頁搖手機還有可愛暈眩彩蛋！"}
+            {"🚀", "#DBEAFE", "桌面動態電寶 12 幀極速流暢升級",
+                    "全面重寫手機桌面小工具為 12 幀無縫循環＋背景非同步算繪，大幅提升順暢度並減半記憶體佔用，新增／切換皮膚零卡頓，6 款秘密基地家具與省電靜態模式同步優化！"},
+            {"🛡️", "#DCFCE7", "深度健檢與多項邏輯修正",
+                    "補齊隱藏陪刷浮窗時答題電能幣與魔王傷害、修正桌面靈籤捷徑開啟、加速計背景自動省電與防衝突、魔王血條顯示、幸運轉盤開獎體驗及 4×2 桌面小工具排版。"},
+            {"🏮", "#FEF3C7", "考運靈籤海報・每週魔王戰・補給小舖完整體驗",
+                    "搖手機抽 16 款考運靈籤與海報圖卡分享、8 格動畫幸運轉盤抽 4 款限定桌面皮膚、餵食點心與每週魔王討伐戰全面更穩定滑順！"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -79,7 +77,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 28L;
+        return 29L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {
@@ -323,13 +321,40 @@ public final class WhatsNewDialog {
         root.addView(footer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        if (onClosed != null) {
-            sheet.setOnDismissListener(d -> {
-                if (!jumpedToReminders[0]) {
-                    onClosed.run();
+        final android.app.Application app = activity.getApplication();
+        final android.app.Application.ActivityLifecycleCallbacks[] lcRef = {null};
+        if (app != null) {
+            lcRef[0] = new android.app.Application.ActivityLifecycleCallbacks() {
+                @Override public void onActivityCreated(Activity a, android.os.Bundle b) {}
+                @Override public void onActivityStarted(Activity a) {}
+                @Override public void onActivityResumed(Activity a) {}
+                @Override public void onActivityPaused(Activity a) {}
+                @Override public void onActivityStopped(Activity a) {}
+                @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) {}
+                @Override public void onActivityDestroyed(Activity a) {
+                    if (a == activity) {
+                        try {
+                            if (sheet.isShowing()) sheet.dismiss();
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 }
-            });
+            };
+            app.registerActivityLifecycleCallbacks(lcRef[0]);
         }
+
+        sheet.setOnDismissListener(d -> {
+            if (app != null && lcRef[0] != null) {
+                try {
+                    app.unregisterActivityLifecycleCallbacks(lcRef[0]);
+                } catch (Throwable ignored) {
+                }
+                lcRef[0] = null;
+            }
+            if (onClosed != null && !jumpedToReminders[0]) {
+                onClosed.run();
+            }
+        });
 
         sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, true));
         Window w = sheet.getWindow();

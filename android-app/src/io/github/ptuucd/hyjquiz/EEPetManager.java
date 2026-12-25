@@ -56,7 +56,7 @@ public final class EEPetManager {
 
     public static final int MAX_LEVEL = 10;
     public static final int MAX_BACKDROP_ID = 15; // 1..10 level-unlocked, 11..15 blind-box exclusive
-    public static final int MAX_BONUS_CHARGE = 45;
+    public static final int MAX_BONUS_CHARGE = 62;
     public static final long PAT_REWARD_COOLDOWN_MS = 30_000L;
     public static final int MAX_DAILY_PAT_REWARDS = 5;
     public static final int PAT_EXP_REWARD = 2;
@@ -481,6 +481,10 @@ public final class EEPetManager {
 
     public static PetState getState(Context ctx) {
         synchronized (STATE_LOCK) {
+            if (ctx == null) {
+                return new PetState("EE 電寶", 1, STAGE_TITLES[0], 0, 0, LEVEL_EXP_THRESHOLDS[1],
+                        50, 0, 0, 0, new PetAppearance(0, 0, 0, 0, 0));
+            }
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             String name = prefs.getString(KEY_NAME, "EE 電寶");
             int bonusExp = prefs.getInt(KEY_BONUS_EXP, 0);

@@ -9,21 +9,26 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
+import java.util.GregorianCalendar;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 import java.util.Set;
+import java.util.TimeZone;
 
 /**
- * Unified v1.7.0 Fun Arcade & Progression Engine (synchronized on EEPetManager.STATE_LOCK):
+ * Unified v1.7.1 Fun Arcade & Progression Engine (synchronized on EEPetManager.STATE_LOCK):
  * 1. ⚡ Energy Coins economy (earned via quizzes, quests, boss kills, wheel, daily fortune)
  * 2. 🏮 Daily EE Exam Fortune Slip (16 fortunes across 4 tiers + short widget motto)
  * 3. 🎡 Daily Lucky Spin Wheel (8 slices, unlocks 4 rare Home Screen Widget skins!)
  * 4. 🍬 Pet Snack Shop & Feeding (5 virtual treats with anti-spam daily EXP cap & boss crit buff)
- * 5. ⚔️ Weekly EE Boss Raid (6 rotating bosses, quiz/checklist/ultimate damage + crit + tier scaling)
+ * 5. ⚔️ Weekly EE Boss Raid (6 rotating bosses, anti-spam cooldown/cap, crit buff, tier scaling)
  * 6. 🏠 EE Pet Secret Room Decor (6 toggleable interactive Canvas furniture pieces)
  * 7. 🎨 Home Screen Widget 5 Skins + Live Animated Pet toggle + Fortune ticker toggle
+ *
+ * Locking invariant: HYJHomeWidgetProvider.requestUpdate(ctx) is NEVER invoked while holding
+ * EEPetManager.STATE_LOCK, preventing lock contention across Binder IPC.
  */
 public final class FunArcadeManager {
 
@@ -33,6 +38,9 @@ public final class FunArcadeManager {
     private static final String KEY_COINS = "energy_coins";
     private static final String KEY_QUIZ_COIN_DATE = "quiz_coin_date";
     private static final String KEY_QUIZ_COIN_EARNED = "quiz_coin_earned";
+    private static final String KEY_QUIZ_ARCADE_LAST_MS = "quiz_arcade_last_ms";
+    private static final String KEY_QUIZ_BOSS_DMG_DATE = "quiz_boss_dmg_date";
+    private static final String KEY_QUIZ_BOSS_DMG_DEALT = "quiz_boss_dmg_dealt";
 
     private static final String KEY_FORTUNE_DATE = "fortune_date";
     private static final String KEY_FORTUNE_INDEX = "fortune_index";
@@ -63,7 +71,10 @@ public final class FunArcadeManager {
     private static final String KEY_WIDGET_ANIM_ENABLED = "widget_anim_enabled";
     private static final String KEY_WIDGET_SHOW_FORTUNE = "widget_show_fortune";
 
+    public static final int MAX_COINS = 999_999;
     public static final int MAX_DAILY_QUIZ_COINS = 120;
+    public static final int MAX_DAILY_QUIZ_BOSS_DMG = 600;
+    public static final long QUIZ_ARCADE_COOLDOWN_MS = 4_000L;
     public static final int MAX_DAILY_SNACK_EXP = 150;
     public static final int MAX_DAILY_PAID_BOSS_STRIKES = 3;
     public static final int PAID_BOSS_STRIKE_COST = 20;
@@ -75,6 +86,7 @@ public final class FunArcadeManager {
     public static final int DECOR_XMAS_TREE = 1 << 3;     // bit 3: Right glowing cyber Christmas tree
     public static final int DECOR_ENERGY_CRYSTAL = 1 << 4;// bit 4: Left-back floating plasma crystal
     public static final int DECOR_GAMING_CHAIR = 1 << 5;  // bit 5: Center-back RGB cyber throne chair
+    private static final int VALID_DECOR_MASK = 0x3F;
 
     // 5 Home Screen Widget Skins (0 = default free; 1..4 = unlocked from Daily Lucky Spin Wheel!)
     public static final int WIDGET_SKIN_CYBER = 0;
@@ -383,10 +395,10 @@ public final class FunArcadeManager {
                     "苦中帶電！大腦瞬間超頻 200% ☕⚡"),
             new SnackDef(2, "🧋", "刷題珍奶半糖", "+32 EXP・電量 +30%", 35, 32, 30, false,
                     "珍珠好 Q！再陪你刷 20 題完全沒問題 🧋✨"),
-            new SnackDef(3, "🔋", "超導高壓電池", "+48 EXP・電量 +50% 滿載", 50, 48, 50, false,
+            new SnackDef(3, "🔋", "超導高壓電池", "+48 EXP・電量 +62% 滿載", 50, 48, 62, false,
                     "高壓超導注入！全身電弧全開⚡🔋"),
-            new SnackDef(4, "🎂", "滿分慶功蛋糕", "+75 EXP・滿電＋魔王必暴擊 Buff", 80, 75, 50, true,
-                    "太豪華了！下次打魔王保證觸發超級暴擊！🎂💥")
+            new SnackDef(4, "🎂", "滿分慶功蛋糕", "+75 EXP・滿電＋魔王必暴擊 Buff", 80, 75, 62, true,
+                    "太豪華了！下次強攻魔王保證觸發超級暴擊！🎂💥")
     };
 
     public static final BossDef[] WEEKLY_BOSSES = {
@@ -429,6 +441,13 @@ public final class FunArcadeManager {
     private FunArcadeManager() {
     }
 
+    private static int clampAdd(int base, int delta, int maxVal) {
+        long sum = (long) Math.max(0, base) + (long) delta;
+        if (sum < 0L) return 0;
+        if (sum > maxVal) return maxVal;
+        return (int) sum;
+    }
+
     // ==================== Initialization & Energy Coins ====================
 
     public static void ensureInitialized(Context ctx) {
@@ -436,10 +455,10 @@ public final class FunArcadeManager {
             if (ctx == null) return;
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             if (!prefs.getBoolean(KEY_WELCOME_COINS_V170, false)) {
-                int cur = prefs.getInt(KEY_COINS, 0);
+                int next = clampAdd(prefs.getInt(KEY_COINS, 0), 40, MAX_COINS);
                 prefs.edit()
                         .putBoolean(KEY_WELCOME_COINS_V170, true)
-                        .putInt(KEY_COINS, cur + 40)
+                        .putInt(KEY_COINS, next)
                         .apply();
             }
         }
@@ -458,7 +477,7 @@ public final class FunArcadeManager {
             if (ctx == null || delta <= 0) return getCoins(ctx);
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            int next = Math.min(999_999, Math.max(0, prefs.getInt(KEY_COINS, 0)) + delta);
+            int next = clampAdd(prefs.getInt(KEY_COINS, 0), delta, MAX_COINS);
             prefs.edit().putInt(KEY_COINS, next).apply();
             return next;
         }
@@ -476,6 +495,21 @@ public final class FunArcadeManager {
         }
     }
 
+    /**
+     * Verified website admin self-service coin adjustment (positive or negative delta).
+     * Strictly rejected when not logged into a verified website admin session.
+     */
+    public static int adminAdjustCoins(Context ctx, int delta) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null || !EEPetManager.isAdminSession(ctx)) return -1;
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int next = clampAdd(prefs.getInt(KEY_COINS, 0), delta, MAX_COINS);
+            prefs.edit().putInt(KEY_COINS, next).apply();
+            return next;
+        }
+    }
+
     public static int getFreeCandyCount(Context ctx) {
         synchronized (EEPetManager.STATE_LOCK) {
             if (ctx == null) return 0;
@@ -485,37 +519,67 @@ public final class FunArcadeManager {
     }
 
     /**
-     * Called on every quiz answer: awards capped daily Energy Coins & deals damage to the Weekly Boss!
+     * Called on every quiz answer: awards capped daily Energy Coins & deals anti-spam-gated
+     * damage to the Weekly Boss. Wrong answers never kill the Boss or consume the Cake crit buff.
      */
     public static BossAttackResult onQuizAnswerForArcade(Context ctx, boolean correct, int comboCount) {
+        if (ctx == null) return null;
+        BossAttackResult result;
+        boolean shouldRefreshWidget = false;
         synchronized (EEPetManager.STATE_LOCK) {
-            if (ctx == null) return null;
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            long lastMs = prefs.getLong(KEY_QUIZ_ARCADE_LAST_MS, 0L);
+            boolean withinCooldown = (now >= lastMs && (now - lastMs) < QUIZ_ARCADE_COOLDOWN_MS);
+
             String today = todayDateKey();
             int earnedToday = today.equals(prefs.getString(KEY_QUIZ_COIN_DATE, ""))
                     ? prefs.getInt(KEY_QUIZ_COIN_EARNED, 0) : 0;
+            int dmgDealtToday = today.equals(prefs.getString(KEY_QUIZ_BOSS_DMG_DATE, ""))
+                    ? prefs.getInt(KEY_QUIZ_BOSS_DMG_DEALT, 0) : 0;
 
+            if (withinCooldown) {
+                return null;
+            }
+
+            SharedPreferences.Editor ed = prefs.edit().putLong(KEY_QUIZ_ARCADE_LAST_MS, now);
             int desiredCoins = correct ? (comboCount >= 5 ? 7 : (comboCount >= 3 ? 5 : 3)) : 1;
             if (earnedToday < MAX_DAILY_QUIZ_COINS) {
                 int granted = Math.min(desiredCoins, MAX_DAILY_QUIZ_COINS - earnedToday);
-                int nextCoins = Math.min(999_999, Math.max(0, prefs.getInt(KEY_COINS, 0)) + granted);
-                prefs.edit()
-                        .putInt(KEY_COINS, nextCoins)
-                        .putString(KEY_QUIZ_COIN_DATE, today)
-                        .putInt(KEY_QUIZ_COIN_EARNED, earnedToday + granted)
-                        .apply();
+                int nextCoins = clampAdd(prefs.getInt(KEY_COINS, 0), granted, MAX_COINS);
+                ed.putInt(KEY_COINS, nextCoins)
+                  .putString(KEY_QUIZ_COIN_DATE, today)
+                  .putInt(KEY_QUIZ_COIN_EARNED, earnedToday + granted);
+            }
+            ed.apply();
+
+            if (dmgDealtToday >= MAX_DAILY_QUIZ_BOSS_DMG) {
+                return null;
             }
 
-            int baseDmg = computeQuizBossDamage(correct, comboCount);
+            int baseDmg = Math.min(computeQuizBossDamage(correct, comboCount),
+                    MAX_DAILY_QUIZ_BOSS_DMG - dmgDealtToday);
             boolean allowCrit = correct && comboCount >= 3;
-            return dealBossDamageInternal(ctx, prefs, baseDmg, allowCrit, false);
+            boolean canKill = correct;
+            result = dealBossDamageInternal(ctx, prefs, baseDmg, allowCrit, false, canKill);
+            if (result != null) {
+                prefs.edit()
+                        .putString(KEY_QUIZ_BOSS_DMG_DATE, today)
+                        .putInt(KEY_QUIZ_BOSS_DMG_DEALT, dmgDealtToday + result.damage)
+                        .apply();
+                shouldRefreshWidget = result.defeated;
+            }
         }
+        if (shouldRefreshWidget) {
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        }
+        return result;
     }
 
     static int computeQuizBossDamage(boolean correct, int comboCount) {
         if (!correct) return 4;
-        return 12 + Math.min(18, Math.max(0, comboCount - 1) * 3);
+        return 12 + Math.min(6, Math.max(0, comboCount - 1)) * 3;
     }
 
     // ==================== 1. Daily EE Exam Fortune Slip ====================
@@ -537,30 +601,43 @@ public final class FunArcadeManager {
     }
 
     public static FortuneDrawResult drawOrGetTodayFortune(Context ctx) {
+        if (ctx == null) return null;
+        FortuneDrawResult result;
+        boolean shouldRefreshWidget = false;
         synchronized (EEPetManager.STATE_LOCK) {
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             String today = todayDateKey();
             if (today.equals(prefs.getString(KEY_FORTUNE_DATE, ""))) {
-                int idx = prefs.getInt(KEY_FORTUNE_INDEX, 0);
-                if (idx < 0 || idx >= FORTUNES.length) idx = 0;
-                return new FortuneDrawResult(FORTUNES[idx], false, 0, 0);
+                int idx = prefs.getInt(KEY_FORTUNE_INDEX, -1);
+                if (idx < 0 || idx >= FORTUNES.length) {
+                    idx = 0;
+                    prefs.edit().putInt(KEY_FORTUNE_INDEX, 0).apply();
+                    shouldRefreshWidget = true;
+                }
+                result = new FortuneDrawResult(FORTUNES[idx], false, 0, 0);
+            } else {
+                int idx = RANDOM.nextInt(FORTUNES.length);
+                int total = prefs.getInt(KEY_FORTUNE_TOTAL_DRAWS, 0) + 1;
+                int bonusCoins = 10;
+                int bonusExp = 8;
+                int nextCoins = clampAdd(prefs.getInt(KEY_COINS, 0), bonusCoins, MAX_COINS);
+                prefs.edit()
+                        .putString(KEY_FORTUNE_DATE, today)
+                        .putInt(KEY_FORTUNE_INDEX, idx)
+                        .putInt(KEY_FORTUNE_TOTAL_DRAWS, total)
+                        .putInt(KEY_COINS, nextCoins)
+                        .apply();
+                EEPetManager.rewardStudyMilestone(ctx, bonusExp, 8);
+                GamificationManager.evaluateAndUnlockAchievements(ctx);
+                shouldRefreshWidget = true;
+                result = new FortuneDrawResult(FORTUNES[idx], true, bonusCoins, bonusExp);
             }
-            int idx = RANDOM.nextInt(FORTUNES.length);
-            int total = prefs.getInt(KEY_FORTUNE_TOTAL_DRAWS, 0) + 1;
-            int bonusCoins = 10;
-            int bonusExp = 8;
-            int nextCoins = Math.min(999_999, Math.max(0, prefs.getInt(KEY_COINS, 0)) + bonusCoins);
-            prefs.edit()
-                    .putString(KEY_FORTUNE_DATE, today)
-                    .putInt(KEY_FORTUNE_INDEX, idx)
-                    .putInt(KEY_FORTUNE_TOTAL_DRAWS, total)
-                    .putInt(KEY_COINS, nextCoins)
-                    .apply();
-            EEPetManager.rewardStudyMilestone(ctx, bonusExp, 8);
-            HYJHomeWidgetProvider.requestUpdate(ctx);
-            return new FortuneDrawResult(FORTUNES[idx], true, bonusCoins, bonusExp);
         }
+        if (shouldRefreshWidget) {
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        }
+        return result;
     }
 
     // ==================== 2. Daily Lucky Spin Wheel ====================
@@ -590,6 +667,11 @@ public final class FunArcadeManager {
      * Atomically rolls & grants today's Lucky Spin Wheel prize (1 free spin/day; unlimited for verified admin).
      */
     public static WheelSpinResult spinLuckyWheel(Context ctx) {
+        if (ctx == null) {
+            return new WheelSpinResult(false, 0, WHEEL_SLICES[0],
+                    "無法啟動轉盤", "請稍後再試", -1, 0, 0, 0);
+        }
+        WheelSpinResult result;
         synchronized (EEPetManager.STATE_LOCK) {
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -612,10 +694,10 @@ public final class FunArcadeManager {
             int chargeGain = 0;
             String headline;
             String detail;
+            String updatedSkinsJson = null;
 
             switch (sliceIdx) {
                 case 0: {
-                    // Exclusive Widget Skin!
                     Set<Integer> ownedSkins = getUnlockedWidgetSkinIdsInternal(prefs);
                     List<WidgetSkinDef> locked = new ArrayList<>();
                     for (WidgetSkinDef sk : WIDGET_SKINS) {
@@ -626,7 +708,7 @@ public final class FunArcadeManager {
                     if (!locked.isEmpty()) {
                         WidgetSkinDef won = locked.get(RANDOM.nextInt(locked.size()));
                         ownedSkins.add(won.id);
-                        saveUnlockedWidgetSkinIdsInternal(prefs, ownedSkins);
+                        updatedSkinsJson = serializeSkinIds(ownedSkins);
                         unlockedSkin = won.id;
                         expDelta = 20;
                         headline = "🎉 抽中限定桌面皮膚：" + won.emoji + " " + won.name + "！";
@@ -667,7 +749,7 @@ public final class FunArcadeManager {
                     break;
                 case 6:
                     expDelta = 15;
-                    chargeGain = 60;
+                    chargeGain = 62;
                     headline = "🔋 電力 100% 滿載超充！";
                     detail = "電寶瞬間滿電活蹦亂跳，額外獲得 +15 EXP！";
                     break;
@@ -685,11 +767,14 @@ public final class FunArcadeManager {
             if (!adminUnlimited) {
                 ed.putString(KEY_WHEEL_DATE, today);
             }
+            if (updatedSkinsJson != null) {
+                ed.putString(KEY_UNLOCKED_WIDGET_SKINS, updatedSkinsJson);
+            }
             if (coinsDelta > 0) {
-                ed.putInt(KEY_COINS, Math.min(999_999, Math.max(0, prefs.getInt(KEY_COINS, 0)) + coinsDelta));
+                ed.putInt(KEY_COINS, clampAdd(prefs.getInt(KEY_COINS, 0), coinsDelta, MAX_COINS));
             }
             if (freeCandyDelta > 0) {
-                ed.putInt(KEY_FREE_CANDY_COUNT, prefs.getInt(KEY_FREE_CANDY_COUNT, 0) + freeCandyDelta);
+                ed.putInt(KEY_FREE_CANDY_COUNT, clampAdd(prefs.getInt(KEY_FREE_CANDY_COUNT, 0), freeCandyDelta, 999));
             }
             ed.apply();
 
@@ -700,11 +785,12 @@ public final class FunArcadeManager {
                 GamificationManager.grantGachaTickets(ctx, ticketsDelta);
             }
             GamificationManager.evaluateAndUnlockAchievements(ctx);
-            HYJHomeWidgetProvider.requestUpdate(ctx);
 
-            return new WheelSpinResult(true, sliceIdx, slice, headline, detail,
+            result = new WheelSpinResult(true, sliceIdx, slice, headline, detail,
                     unlockedSkin, coinsDelta, expDelta, ticketsDelta);
         }
+        HYJHomeWidgetProvider.requestUpdate(ctx);
+        return result;
     }
 
     // ==================== 3. Pet Snack Shop & Feeding ====================
@@ -720,11 +806,12 @@ public final class FunArcadeManager {
     }
 
     public static FeedResult buyAndFeedSnack(Context ctx, int snackId) {
+        if (ctx == null || snackId < 0 || snackId >= SNACKS.length) {
+            return new FeedResult(false, "找不到這項點心", 0, false, false, getCoins(ctx));
+        }
+        FeedResult result;
         synchronized (EEPetManager.STATE_LOCK) {
             ensureInitialized(ctx);
-            if (ctx == null || snackId < 0 || snackId >= SNACKS.length) {
-                return new FeedResult(false, "找不到這項點心", 0, false, false, getCoins(ctx));
-            }
             SnackDef snack = SNACKS[snackId];
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             int freeCandies = prefs.getInt(KEY_FREE_CANDY_COUNT, 0);
@@ -737,11 +824,27 @@ public final class FunArcadeManager {
                         0, false, false, coins);
             }
 
-            int prevLevel = EEPetManager.getState(ctx).level;
+            EEPetManager.PetState beforeState = EEPetManager.getState(ctx);
+            int prevLevel = beforeState.level;
+            int beforeBattery = beforeState.batteryPercent;
+            boolean alreadyHasCritBuff = prefs.getBoolean(KEY_BOSS_CRIT_BUFF, false);
+
             String today = todayDateKey();
             int usedSnackExp = today.equals(prefs.getString(KEY_SNACK_EXP_DATE, ""))
                     ? prefs.getInt(KEY_SNACK_EXP_USED, 0) : 0;
             int expAward = Math.min(snack.expGain, Math.max(0, MAX_DAILY_SNACK_EXP - usedSnackExp));
+
+            // Guard against burning coins/free candy for zero benefit
+            if (snack.grantsBossCrit && alreadyHasCritBuff && expAward == 0 && beforeBattery >= 100) {
+                return new FeedResult(false,
+                        "魔王必暴擊 Buff 已就緒且今日餵食經驗與電量皆已滿，先去轟魔王再買蛋糕吧！",
+                        0, false, false, coins);
+            }
+            if (!snack.grantsBossCrit && expAward == 0 && beforeBattery >= 100) {
+                return new FeedResult(false,
+                        "電寶今天餵食經驗已滿且電量 100%，明天再請牠吃點心吧！",
+                        0, false, false, coins);
+            }
 
             SharedPreferences.Editor ed = prefs.edit();
             if (useFree) {
@@ -752,29 +855,38 @@ public final class FunArcadeManager {
             }
             ed.putString(KEY_SNACK_EXP_DATE, today)
               .putInt(KEY_SNACK_EXP_USED, usedSnackExp + expAward);
-            if (snack.grantsBossCrit) {
+            boolean grantedNewCritBuff = false;
+            if (snack.grantsBossCrit && !alreadyHasCritBuff) {
                 ed.putBoolean(KEY_BOSS_CRIT_BUFF, true);
+                grantedNewCritBuff = true;
             }
             ed.apply();
 
             EEPetManager.rewardStudyMilestone(ctx, expAward, snack.chargeGain);
-            int afterLevel = EEPetManager.getState(ctx).level;
+            EEPetManager.PetState afterState = EEPetManager.getState(ctx);
+            int afterLevel = afterState.level;
+            int batteryGain = Math.max(0, afterState.batteryPercent - beforeBattery);
             boolean leveledUp = afterLevel > prevLevel;
             if (leveledUp) {
                 GamificationManager.evaluateAndUnlockAchievements(ctx);
             }
-            HYJHomeWidgetProvider.requestUpdate(ctx);
 
+            String buffTag = grantedNewCritBuff ? "・魔王必暴擊 Buff!" : "";
             String msg;
             if (leveledUp) {
                 msg = "🎉 吃下" + snack.name + "進化到 Lv." + afterLevel + "！" + snack.petQuote;
             } else if (expAward > 0) {
-                msg = snack.petQuote + " (+" + expAward + " EXP" + (snack.grantsBossCrit ? "・必暴擊 Buff!" : "") + ")";
+                msg = snack.petQuote + " (+" + expAward + " EXP" + buffTag + ")";
+            } else if (grantedNewCritBuff) {
+                msg = snack.petQuote + "（今日餵食經驗已滿，已啟動魔王必暴擊 Buff"
+                        + (batteryGain > 0 ? ("・電量 +" + batteryGain + "%") : "") + "）";
             } else {
-                msg = snack.petQuote + "（今日餵食經驗已滿，電量補充 +" + snack.chargeGain + "% ⚡）";
+                msg = snack.petQuote + "（今日餵食經驗已滿，電量補充 +" + batteryGain + "% ⚡）";
             }
-            return new FeedResult(true, msg, expAward, leveledUp, useFree, coins);
+            result = new FeedResult(true, msg, expAward, leveledUp, useFree, coins);
         }
+        HYJHomeWidgetProvider.requestUpdate(ctx);
+        return result;
     }
 
     // ==================== 4. Weekly EE Boss Raid ====================
@@ -785,11 +897,21 @@ public final class FunArcadeManager {
     }
 
     private static BossDef resolveWeeklyBoss(String weekKey) {
-        int hash = weekKey.hashCode() & 0x7fffffff;
+        // Parse deterministic ISO week key "YYYY-Www" so all 6 bosses rotate sequentially without collisions
+        try {
+            if (weekKey != null && weekKey.length() >= 8 && weekKey.charAt(4) == '-' && weekKey.charAt(5) == 'W') {
+                int y = Integer.parseInt(weekKey.substring(0, 4));
+                int w = Integer.parseInt(weekKey.substring(6));
+                int seq = Math.max(0, y * 53 + w);
+                return WEEKLY_BOSSES[seq % WEEKLY_BOSSES.length];
+            }
+        } catch (Throwable ignored) {
+        }
+        int hash = (weekKey != null ? weekKey.hashCode() : 0) & 0x7fffffff;
         return WEEKLY_BOSSES[hash % WEEKLY_BOSSES.length];
     }
 
-    private static void ensureCurrentWeekBoss(SharedPreferences prefs) {
+    private static String ensureCurrentWeekBoss(SharedPreferences prefs) {
         String weekKey = currentWeekKey();
         if (!weekKey.equals(prefs.getString(KEY_BOSS_WEEK, ""))) {
             BossDef boss = resolveWeeklyBoss(weekKey);
@@ -800,14 +922,18 @@ public final class FunArcadeManager {
                     .putInt(KEY_BOSS_HP, maxHp)
                     .apply();
         }
+        return weekKey;
     }
 
     public static BossState getBossState(Context ctx) {
         synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) {
+                BossDef fallback = WEEKLY_BOSSES[0];
+                return new BossState(fallback, 1, fallback.baseHp, fallback.baseHp, 0, false, 0, false);
+            }
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            ensureCurrentWeekBoss(prefs);
-            String weekKey = prefs.getString(KEY_BOSS_WEEK, currentWeekKey());
+            String weekKey = ensureCurrentWeekBoss(prefs);
             BossDef boss = resolveWeeklyBoss(weekKey);
             int tier = Math.max(1, prefs.getInt(KEY_BOSS_TIER, 1));
             int maxHp = computeBossMaxHp(boss, tier);
@@ -825,15 +951,22 @@ public final class FunArcadeManager {
     }
 
     public static BossAttackResult dealMilestoneBossDamage(Context ctx, int baseDamage) {
+        if (ctx == null || baseDamage <= 0) return null;
+        BossAttackResult result;
         synchronized (EEPetManager.STATE_LOCK) {
-            if (ctx == null || baseDamage <= 0) return null;
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            return dealBossDamageInternal(ctx, prefs, baseDamage, false, false);
+            result = dealBossDamageInternal(ctx, prefs, baseDamage, false, false, true);
         }
+        if (result != null && result.defeated) {
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        }
+        return result;
     }
 
     public static BossAttackResult triggerDailyBossUltimate(Context ctx) {
+        if (ctx == null) return null;
+        BossAttackResult result;
         synchronized (EEPetManager.STATE_LOCK) {
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -845,11 +978,17 @@ public final class FunArcadeManager {
                     .putString(KEY_BOSS_ULT_DATE, today)
                     .putBoolean(KEY_BOSS_ULT_USED, true)
                     .apply();
-            return dealBossDamageInternal(ctx, prefs, 32, true, false);
+            result = dealBossDamageInternal(ctx, prefs, 32, true, false, true);
         }
+        if (result != null && result.defeated) {
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        }
+        return result;
     }
 
     public static BossAttackResult triggerPaidBossOverdrive(Context ctx) {
+        if (ctx == null) return null;
+        BossAttackResult result;
         synchronized (EEPetManager.STATE_LOCK) {
             ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -864,26 +1003,55 @@ public final class FunArcadeManager {
                     .putString(KEY_BOSS_PAID_STRIKE_DATE, today)
                     .putInt(KEY_BOSS_PAID_STRIKE_COUNT, paidUsed + 1)
                     .apply();
-            return dealBossDamageInternal(ctx, prefs, 42, true, true);
+            result = dealBossDamageInternal(ctx, prefs, 42, true, true, true);
         }
+        if (result != null && result.defeated) {
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        }
+        return result;
+    }
+
+    /**
+     * Verified website admin direct boss strike (arbitrary damage or 1-tap instant kill, zero daily limit).
+     * Strictly rejected when not logged into a verified website admin session.
+     */
+    public static BossAttackResult adminStrikeBoss(Context ctx, int damage, boolean instantKill) {
+        if (ctx == null || !EEPetManager.isAdminSession(ctx)) return null;
+        BossAttackResult result;
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String weekKey = ensureCurrentWeekBoss(prefs);
+            BossDef boss = resolveWeeklyBoss(weekKey);
+            int tier = Math.max(1, prefs.getInt(KEY_BOSS_TIER, 1));
+            int maxHp = computeBossMaxHp(boss, tier);
+            int curHp = Math.max(1, Math.min(maxHp, prefs.getInt(KEY_BOSS_HP, maxHp)));
+            int strikeDmg = instantKill ? curHp : Math.max(1, Math.min(999_999, damage));
+            result = dealBossDamageInternal(ctx, prefs, strikeDmg, !instantKill, !instantKill, true);
+        }
+        if (result != null && result.defeated) {
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        }
+        return result;
     }
 
     private static BossAttackResult dealBossDamageInternal(Context ctx, SharedPreferences prefs,
                                                            int baseDamage, boolean allowCrit,
-                                                           boolean forceHighCritChance) {
-        ensureCurrentWeekBoss(prefs);
-        String weekKey = prefs.getString(KEY_BOSS_WEEK, currentWeekKey());
+                                                           boolean forceHighCritChance, boolean canKill) {
+        String weekKey = ensureCurrentWeekBoss(prefs);
         BossDef boss = resolveWeeklyBoss(weekKey);
         int tier = Math.max(1, prefs.getInt(KEY_BOSS_TIER, 1));
         int maxHp = computeBossMaxHp(boss, tier);
         int hp = Math.max(1, Math.min(maxHp, prefs.getInt(KEY_BOSS_HP, maxHp)));
 
-        boolean critBuff = prefs.getBoolean(KEY_BOSS_CRIT_BUFF, false);
+        // Only consume Cake guaranteed crit buff on allowCrit strikes (never wasted on wrong quiz answers!)
+        boolean critBuff = allowCrit && prefs.getBoolean(KEY_BOSS_CRIT_BUFF, false);
         boolean isCrit = critBuff || (allowCrit && RANDOM.nextInt(100) < (forceHighCritChance ? 55 : 35));
         int finalDmg = Math.max(1, isCrit ? Math.round(baseDamage * 1.85f) : baseDamage);
 
-        int nextHp = hp - finalDmg;
-        boolean defeated = nextHp <= 0;
+        int rawNextHp = hp - finalDmg;
+        boolean defeated = canKill && rawNextHp <= 0;
+        int actualNextHp = defeated ? 0 : Math.max(1, rawNextHp);
         int rewardCoins = 0;
         int rewardExp = 0;
         int rewardTickets = 0;
@@ -893,30 +1061,45 @@ public final class FunArcadeManager {
             ed.putBoolean(KEY_BOSS_CRIT_BUFF, false);
         }
 
+        int afterTier = tier;
+        int afterMaxHp = maxHp;
+        int afterHp = actualNextHp;
+        int afterKills = prefs.getInt(KEY_BOSS_TOTAL_KILLS, 0);
+
         if (defeated) {
-            int nextTier = tier + 1;
-            int nextMaxHp = computeBossMaxHp(boss, nextTier);
-            int kills = prefs.getInt(KEY_BOSS_TOTAL_KILLS, 0) + 1;
+            afterTier = tier + 1;
+            afterMaxHp = computeBossMaxHp(boss, afterTier);
+            afterHp = afterMaxHp;
+            afterKills = afterKills + 1;
             rewardCoins = 100 + Math.min(80, (tier - 1) * 20);
             rewardExp = 55 + Math.min(45, (tier - 1) * 15);
             rewardTickets = 1;
-            int nextCoins = Math.min(999_999, Math.max(0, prefs.getInt(KEY_COINS, 0)) + rewardCoins);
+            int nextCoins = clampAdd(prefs.getInt(KEY_COINS, 0), rewardCoins, MAX_COINS);
 
-            ed.putInt(KEY_BOSS_TIER, nextTier)
-              .putInt(KEY_BOSS_HP, nextMaxHp)
-              .putInt(KEY_BOSS_TOTAL_KILLS, kills)
+            ed.putInt(KEY_BOSS_TIER, afterTier)
+              .putInt(KEY_BOSS_HP, afterMaxHp)
+              .putInt(KEY_BOSS_TOTAL_KILLS, afterKills)
               .putInt(KEY_COINS, nextCoins)
               .apply();
 
             EEPetManager.rewardStudyMilestone(ctx, rewardExp, 35);
             GamificationManager.grantGachaTickets(ctx, rewardTickets);
             GamificationManager.evaluateAndUnlockAchievements(ctx);
-            HYJHomeWidgetProvider.requestUpdate(ctx);
         } else {
-            ed.putInt(KEY_BOSS_HP, nextHp).apply();
+            ed.putInt(KEY_BOSS_HP, afterHp).apply();
         }
 
-        BossState after = getBossState(ctx);
+        // Build post-attack snapshot directly from the same weekKey to prevent mid-call rollover race
+        String today = todayDateKey();
+        boolean ultAvail = !today.equals(prefs.getString(KEY_BOSS_ULT_DATE, ""))
+                || !prefs.getBoolean(KEY_BOSS_ULT_USED, false);
+        int paidUsed = today.equals(prefs.getString(KEY_BOSS_PAID_STRIKE_DATE, ""))
+                ? prefs.getInt(KEY_BOSS_PAID_STRIKE_COUNT, 0) : 0;
+        int remPaid = Math.max(0, MAX_DAILY_PAID_BOSS_STRIKES - paidUsed);
+        boolean afterCritBuff = prefs.getBoolean(KEY_BOSS_CRIT_BUFF, false);
+
+        BossState after = new BossState(boss, afterTier, afterHp, afterMaxHp, afterKills,
+                ultAvail, remPaid, afterCritBuff);
         String summary;
         if (defeated) {
             summary = "💥 討伐成功！擊倒 Lv." + tier + "「" + boss.name + "」！獲得 +"
@@ -935,7 +1118,8 @@ public final class FunArcadeManager {
     public static int getOwnedDecorMask(Context ctx) {
         synchronized (EEPetManager.STATE_LOCK) {
             if (ctx == null) return 0;
-            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt(KEY_OWNED_DECOR_MASK, 0);
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getInt(KEY_OWNED_DECOR_MASK, 0) & VALID_DECOR_MASK;
         }
     }
 
@@ -943,18 +1127,18 @@ public final class FunArcadeManager {
         synchronized (EEPetManager.STATE_LOCK) {
             if (ctx == null) return 0;
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0);
-            int equipped = prefs.getInt(KEY_EQUIPPED_DECOR_MASK, 0);
+            int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0) & VALID_DECOR_MASK;
+            int equipped = prefs.getInt(KEY_EQUIPPED_DECOR_MASK, 0) & VALID_DECOR_MASK;
             return equipped & owned;
         }
     }
 
     public static boolean isDecorOwned(Context ctx, int bitFlag) {
-        return (getOwnedDecorMask(ctx) & bitFlag) != 0;
+        return findDecorByBit(bitFlag) != null && (getOwnedDecorMask(ctx) & bitFlag) != 0;
     }
 
     public static boolean isDecorEquipped(Context ctx, int bitFlag) {
-        return (getEquippedDecorMask(ctx) & bitFlag) != 0;
+        return findDecorByBit(bitFlag) != null && (getEquippedDecorMask(ctx) & bitFlag) != 0;
     }
 
     public static int getOwnedDecorCount(Context ctx) {
@@ -962,41 +1146,52 @@ public final class FunArcadeManager {
     }
 
     public static boolean buyRoomDecor(Context ctx, int bitFlag) {
+        RoomDecorDef target = findDecorByBit(bitFlag);
+        if (ctx == null || target == null) return false;
+        boolean boughtNew = false;
         synchronized (EEPetManager.STATE_LOCK) {
             ensureInitialized(ctx);
-            RoomDecorDef target = findDecorByBit(bitFlag);
-            if (ctx == null || target == null) return false;
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0);
+            int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0) & VALID_DECOR_MASK;
             if ((owned & bitFlag) != 0) return true;
             int coins = Math.max(0, prefs.getInt(KEY_COINS, 0));
             if (coins < target.coinCost) return false;
 
-            int nextOwned = owned | bitFlag;
-            int nextEquipped = prefs.getInt(KEY_EQUIPPED_DECOR_MASK, 0) | bitFlag;
+            int nextOwned = (owned | bitFlag) & VALID_DECOR_MASK;
+            int nextEquipped = ((prefs.getInt(KEY_EQUIPPED_DECOR_MASK, 0) & owned) | bitFlag) & VALID_DECOR_MASK;
             prefs.edit()
                     .putInt(KEY_COINS, coins - target.coinCost)
                     .putInt(KEY_OWNED_DECOR_MASK, nextOwned)
                     .putInt(KEY_EQUIPPED_DECOR_MASK, nextEquipped)
                     .apply();
             EEPetManager.rewardStudyMilestone(ctx, 12, 10);
-            HYJHomeWidgetProvider.requestUpdate(ctx);
-            return true;
+            GamificationManager.evaluateAndUnlockAchievements(ctx);
+            boughtNew = true;
         }
+        if (boughtNew) {
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        }
+        return boughtNew;
     }
 
     public static boolean toggleRoomDecor(Context ctx, int bitFlag) {
+        if (ctx == null || findDecorByBit(bitFlag) == null) return false;
+        boolean nowEquipped;
+        boolean changed = false;
         synchronized (EEPetManager.STATE_LOCK) {
-            if (ctx == null) return false;
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0);
+            int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0) & VALID_DECOR_MASK;
             if ((owned & bitFlag) == 0) return false;
             int cur = prefs.getInt(KEY_EQUIPPED_DECOR_MASK, 0) & owned;
             int next = (cur & bitFlag) != 0 ? (cur & ~bitFlag) : (cur | bitFlag);
             prefs.edit().putInt(KEY_EQUIPPED_DECOR_MASK, next).apply();
-            HYJHomeWidgetProvider.requestUpdate(ctx);
-            return (next & bitFlag) != 0;
+            nowEquipped = (next & bitFlag) != 0;
+            changed = true;
         }
+        if (changed) {
+            HYJHomeWidgetProvider.requestUpdate(ctx);
+        }
+        return nowEquipped;
     }
 
     public static RoomDecorDef findDecorByBit(int bitFlag) {
@@ -1029,12 +1224,12 @@ public final class FunArcadeManager {
         return out;
     }
 
-    private static void saveUnlockedWidgetSkinIdsInternal(SharedPreferences prefs, Set<Integer> ids) {
+    private static String serializeSkinIds(Set<Integer> ids) {
         JSONArray arr = new JSONArray();
         for (Integer id : ids) {
             if (id != null && id >= 0 && id < WIDGET_SKINS.length) arr.put(id);
         }
-        prefs.edit().putString(KEY_UNLOCKED_WIDGET_SKINS, arr.toString()).apply();
+        return arr.toString();
     }
 
     public static boolean isWidgetSkinUnlocked(Context ctx, int skinId) {
@@ -1055,58 +1250,66 @@ public final class FunArcadeManager {
     }
 
     public static boolean setSelectedWidgetSkin(Context ctx, int skinId) {
+        if (ctx == null || skinId < 0 || skinId >= WIDGET_SKINS.length) return false;
         synchronized (EEPetManager.STATE_LOCK) {
-            if (ctx == null || skinId < 0 || skinId >= WIDGET_SKINS.length) return false;
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             if (!getUnlockedWidgetSkinIdsInternal(prefs).contains(skinId)) return false;
             prefs.edit().putInt(KEY_SELECTED_WIDGET_SKIN, skinId).apply();
-            HYJHomeWidgetProvider.requestUpdate(ctx);
-            return true;
         }
+        HYJHomeWidgetProvider.requestUpdate(ctx);
+        return true;
     }
 
     public static boolean isWidgetAnimEnabled(Context ctx) {
-        if (ctx == null) return true;
-        try {
-            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .getBoolean(KEY_WIDGET_ANIM_ENABLED, true);
-        } catch (Throwable ignored) {
-            return true;
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return true;
+            try {
+                return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getBoolean(KEY_WIDGET_ANIM_ENABLED, true);
+            } catch (Throwable ignored) {
+                return true;
+            }
         }
     }
 
     public static void setWidgetAnimEnabled(Context ctx, boolean enabled) {
         if (ctx == null) return;
-        try {
-            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_WIDGET_ANIM_ENABLED, enabled)
-                    .apply();
-            HYJHomeWidgetProvider.requestUpdate(ctx);
-        } catch (Throwable ignored) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            try {
+                ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_WIDGET_ANIM_ENABLED, enabled)
+                        .apply();
+            } catch (Throwable ignored) {
+            }
         }
+        HYJHomeWidgetProvider.requestUpdate(ctx);
     }
 
     public static boolean isWidgetFortuneEnabled(Context ctx) {
-        if (ctx == null) return true;
-        try {
-            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .getBoolean(KEY_WIDGET_SHOW_FORTUNE, true);
-        } catch (Throwable ignored) {
-            return true;
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return true;
+            try {
+                return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getBoolean(KEY_WIDGET_SHOW_FORTUNE, true);
+            } catch (Throwable ignored) {
+                return true;
+            }
         }
     }
 
     public static void setWidgetFortuneEnabled(Context ctx, boolean enabled) {
         if (ctx == null) return;
-        try {
-            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_WIDGET_SHOW_FORTUNE, enabled)
-                    .apply();
-            HYJHomeWidgetProvider.requestUpdate(ctx);
-        } catch (Throwable ignored) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            try {
+                ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_WIDGET_SHOW_FORTUNE, enabled)
+                        .apply();
+            } catch (Throwable ignored) {
+            }
         }
+        HYJHomeWidgetProvider.requestUpdate(ctx);
     }
 
     public static WidgetSkinDef findWidgetSkin(int skinId) {
@@ -1120,12 +1323,13 @@ public final class FunArcadeManager {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().getTime());
     }
 
-    private static String currentWeekKey() {
-        Calendar cal = Calendar.getInstance();
+    static String currentWeekKey() {
+        // Strict ISO-8601 Gregorian week independent of device locale/calendar system
+        GregorianCalendar cal = new GregorianCalendar(TimeZone.getDefault(), Locale.US);
         cal.setFirstDayOfWeek(Calendar.MONDAY);
+        cal.setMinimalDaysInFirstWeek(4);
         int year = cal.get(Calendar.YEAR);
         int week = cal.get(Calendar.WEEK_OF_YEAR);
-        // Handle Dec/Jan ISO-like year rollover cleanly
         if (cal.get(Calendar.MONTH) == Calendar.DECEMBER && week == 1) {
             year++;
         } else if (cal.get(Calendar.MONTH) == Calendar.JANUARY && week >= 52) {

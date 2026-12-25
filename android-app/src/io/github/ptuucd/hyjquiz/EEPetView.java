@@ -11,6 +11,7 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -154,8 +155,16 @@ public class EEPetView extends View {
     private int eyeStyle = 0;
     private int headGear = 1; // 1=none, 2..6=level, 7..12=blind-box
     private int backGear = 1; // 1=none, 2..6=level, 7..12=blind-box
+    private static final int[] XMAS_LED_COLORS = {0xFFEF4444, 0xFF38BDF8, 0xFFFACC15, 0xFFF472B6};
+    private static final float[][] XMAS_LED_COORDS = {
+            {-0.26f, 0.20f}, {0.24f, 0.25f}, {-0.14f, 0.48f}, {0.18f, 0.56f}
+    };
+
     private int roomDecorMask = 0;
+    private boolean customRoomDecorOverride = false;
     private boolean forceBlinkEyes = false;
+    private boolean offscreenMode = false;
+    private long reactionStartUptimeMs = 0L;
     private boolean darkMode = false;
     private boolean compactMode = false;
     private boolean widgetShowcaseMode = false;
@@ -163,9 +172,16 @@ public class EEPetView extends View {
     private OnPetTapListener tapListener;
 
     public EEPetView(Context context) {
+        this(context, false);
+    }
+
+    private EEPetView(Context context, boolean offscreen) {
         super(context);
-        setClickable(true);
-        setFocusable(true);
+        this.offscreenMode = offscreen;
+        if (!offscreen) {
+            setClickable(true);
+            setFocusable(true);
+        }
 
         bgStrokePaint.setStyle(Paint.Style.STROKE);
         bgStrokePaint.setStrokeCap(Paint.Cap.ROUND);
@@ -196,17 +212,19 @@ public class EEPetView extends View {
         orbPaint.setStyle(Paint.Style.FILL);
         armorPaint.setStyle(Paint.Style.FILL);
 
-        setOnClickListener(v -> {
-            triggerReaction(REACTION_NORMAL);
-            if (tapListener != null) {
-                tapListener.onPetTapped();
-            }
-        });
+        if (!offscreen) {
+            setOnClickListener(v -> {
+                triggerReaction(REACTION_NORMAL);
+                if (tapListener != null) {
+                    tapListener.onPetTapped();
+                }
+            });
+        }
     }
 
     /**
      * Renders a crisp offscreen Bitmap snapshot of the user's current customized EE Pet
-     * for exported Study Battle Cards or compact transparent previews.
+     * for exported Study Battle Cards, Fortune Posters, or compact transparent previews.
      */
     public static Bitmap renderSnapshot(Context ctx, EEPetManager.PetState state,
                                         boolean dark, boolean compact, int widthPx, int heightPx) {
@@ -214,24 +232,23 @@ public class EEPetView extends View {
         int safeH = Math.max(64, Math.min(1024, heightPx));
         Bitmap bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
-        EEPetView view = new EEPetView(ctx);
+        EEPetView view = new EEPetView(ctx, true);
         view.dpfScaleOverride = Math.min(safeW, safeH) / (compact ? 140f : 210f);
         view.stageBorderPaint.setStrokeWidth(view.dpf(1f));
-        view.setCompactMode(compact);
+        view.compactMode = compact;
         view.phase = 0.85f;
         view.updateState(state, dark);
         view.measure(
                 MeasureSpec.makeMeasureSpec(safeW, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(safeH, MeasureSpec.EXACTLY));
         view.layout(0, 0, safeW, safeH);
-        view.updateShaders(safeW, safeH);
         view.draw(canvas);
         return bmp;
     }
 
     /**
      * Renders a rich full-scenic-stage offscreen Bitmap specifically framed for the Android
-     * Home Screen Widget's right showcase card.
+     * Home Screen Widget's right showcase card (Static Mode).
      */
     public static Bitmap renderWidgetShowcaseSnapshot(Context ctx, EEPetManager.PetState state,
                                                       int widthPx, int heightPx) {
@@ -239,18 +256,17 @@ public class EEPetView extends View {
     }
 
     /**
-     * Renders a single animation frame (phase in [0, 2*PI], optional natural eye blink)
-     * for the Live Animated Android Home Screen Widget ViewFlipper loop.
+     * Renders a single animation frame (phase in [0, 2*PI], optional natural eye blink).
      */
     public static Bitmap renderWidgetShowcaseFrame(Context ctx, EEPetManager.PetState state,
                                                    int widthPx, int heightPx,
                                                    float animPhase, boolean blinkEyes) {
-        int safeW = Math.max(100, Math.min(512, widthPx));
-        int safeH = Math.max(100, Math.min(512, heightPx));
+        int safeW = Math.max(84, Math.min(512, widthPx));
+        int safeH = Math.max(84, Math.min(512, heightPx));
         Bitmap bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
-        EEPetView view = new EEPetView(ctx);
-        view.dpfScaleOverride = Math.min(safeW, safeH) / 210f;
+        EEPetView view = new EEPetView(ctx, true);
+        view.dpfScaleOverride = Math.min(safeW, safeH) / 185f;
         view.stageBorderPaint.setStrokeWidth(view.dpf(1f));
         view.compactMode = false;
         view.widgetShowcaseMode = true;
@@ -261,27 +277,72 @@ public class EEPetView extends View {
                 MeasureSpec.makeMeasureSpec(safeW, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(safeH, MeasureSpec.EXACTLY));
         view.layout(0, 0, safeW, safeH);
-        view.updateShaders(safeW, safeH);
         view.draw(canvas);
         return bmp;
     }
 
+    /**
+     * Batch-renders an entire seamless RGB_565 animation cycle reusing ONE offscreen EEPetView instance
+     * (1x measure/layout/shader build instead of Nx, half the Binder IPC byte size, zero wrap jump!).
+     */
+    public static Bitmap[] renderWidgetShowcaseFrames(Context ctx, EEPetManager.PetState state,
+                                                      int widthPx, int heightPx,
+                                                      int frameCount, int cornerBgColor,
+                                                      int roomDecorMask) {
+        int count = Math.max(1, Math.min(16, frameCount));
+        int safeW = Math.max(84, Math.min(320, widthPx));
+        int safeH = Math.max(84, Math.min(320, heightPx));
+        Bitmap[] frames = new Bitmap[count];
+
+        EEPetView view = new EEPetView(ctx, true);
+        view.dpfScaleOverride = Math.min(safeW, safeH) / 185f;
+        view.stageBorderPaint.setStrokeWidth(view.dpf(1f));
+        view.compactMode = false;
+        view.widgetShowcaseMode = true;
+        view.customRoomDecorOverride = true;
+        view.roomDecorMask = roomDecorMask;
+        view.updateState(state, true);
+        view.measure(
+                MeasureSpec.makeMeasureSpec(safeW, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(safeH, MeasureSpec.EXACTLY));
+        view.layout(0, 0, safeW, safeH);
+
+        int blinkFrameIdx = (count >= 8) ? (count * 3) / 4 : Math.max(0, count - 2);
+        for (int i = 0; i < count; i++) {
+            Bitmap bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.RGB_565);
+            Canvas canvas = new Canvas(bmp);
+            canvas.drawColor(cornerBgColor);
+            view.phase = (float) (i * (Math.PI * 2.0 / count));
+            view.forceBlinkEyes = (i == blinkFrameIdx);
+            view.draw(canvas);
+            frames[i] = bmp;
+        }
+        return frames;
+    }
+
     public void setRoomDecorMask(int mask) {
+        this.customRoomDecorOverride = true;
         this.roomDecorMask = mask;
-        invalidate();
+        if (!offscreenMode) {
+            invalidate();
+        }
     }
 
     public void setCompactMode(boolean compact) {
         this.compactMode = compact;
-        setClickable(!compact);
-        setFocusable(!compact);
-        updateShaders(getWidth(), getHeight());
-        invalidate();
+        if (!offscreenMode) {
+            setClickable(!compact);
+            setFocusable(!compact);
+            updateShaders(getWidth(), getHeight());
+            invalidate();
+        }
     }
 
     public void setComboAuraTier(int tier) {
         this.comboAuraTier = Math.max(0, Math.min(3, tier));
-        invalidate();
+        if (!offscreenMode) {
+            invalidate();
+        }
     }
 
     public void setOnPetTapListener(OnPetTapListener listener) {
@@ -319,10 +380,14 @@ public class EEPetView extends View {
         this.backdropLevel = Math.max(1, Math.min(EEPetManager.MAX_BACKDROP_ID, stageBackdropLevel));
         this.headGear = Math.max(1, Math.min(EEPetManager.HEAD_STYLE_NAMES.length - 1, resolvedHeadGear));
         this.backGear = Math.max(1, Math.min(EEPetManager.BACK_STYLE_NAMES.length - 1, resolvedBackGear));
-        this.roomDecorMask = FunArcadeManager.getEquippedDecorMask(getContext());
+        if (!customRoomDecorOverride) {
+            this.roomDecorMask = FunArcadeManager.getEquippedDecorMask(getContext());
+        }
         this.darkMode = dark;
-        updateShaders(getWidth(), getHeight());
-        invalidate();
+        if (!offscreenMode) {
+            updateShaders(getWidth(), getHeight());
+            invalidate();
+        }
     }
 
     public void triggerCelebration() {
@@ -332,13 +397,18 @@ public class EEPetView extends View {
     public void triggerReaction(int reactionType) {
         this.activeReaction = reactionType;
         this.tapBounce = 1.0f;
-        invalidate();
+        this.reactionStartUptimeMs = SystemClock.uptimeMillis();
+        if (!offscreenMode) {
+            invalidate();
+        }
     }
 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        syncIdleAnimation();
+        if (!offscreenMode) {
+            syncIdleAnimation();
+        }
     }
 
     @Override
@@ -350,16 +420,21 @@ public class EEPetView extends View {
     @Override
     protected void onVisibilityChanged(View changedView, int visibility) {
         super.onVisibilityChanged(changedView, visibility);
-        syncIdleAnimation();
+        if (!offscreenMode) {
+            syncIdleAnimation();
+        }
     }
 
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        syncIdleAnimation();
+        if (!offscreenMode) {
+            syncIdleAnimation();
+        }
     }
 
     private void syncIdleAnimation() {
+        if (offscreenMode) return;
         boolean shouldAnimate = isAttachedToWindow() && getWindowVisibility() == VISIBLE && isShown();
         if (shouldAnimate) {
             if (idleAnim == null || !idleAnim.isRunning()) {
@@ -378,12 +453,17 @@ public class EEPetView extends View {
         idleAnim.setInterpolator(new LinearInterpolator());
         idleAnim.addUpdateListener(a -> {
             phase = (Float) a.getAnimatedValue();
-            if (tapBounce > 0.005f) {
-                float decay = (activeReaction == REACTION_DIZZY || activeReaction == REACTION_EAT) ? 0.968f : 0.88f;
-                tapBounce *= decay;
-            } else {
-                tapBounce = 0f;
-                activeReaction = REACTION_NORMAL;
+            if (tapBounce > 0f) {
+                float durationMs = (activeReaction == REACTION_DIZZY || activeReaction == REACTION_EAT)
+                        ? 1750f : 480f;
+                long elapsed = Math.max(0L, SystemClock.uptimeMillis() - reactionStartUptimeMs);
+                float remaining = 1f - (elapsed / durationMs);
+                if (remaining > 0.005f) {
+                    tapBounce = remaining;
+                } else {
+                    tapBounce = 0f;
+                    activeReaction = REACTION_NORMAL;
+                }
             }
             invalidate();
         });
@@ -411,7 +491,7 @@ public class EEPetView extends View {
     private void updateShaders(int w, int h) {
         if (w <= 0 || h <= 0) return;
         float cx = w * 0.5f;
-        float cy = widgetShowcaseMode ? h * 0.44f : (compactMode ? h * 0.53f : h * 0.56f);
+        float cy = widgetShowcaseMode ? h * 0.48f : (compactMode ? h * 0.53f : h * 0.56f);
         float unit = Math.min(w, h);
         float r = unit * 0.45f;
         int[] th = currentTheme();
@@ -611,7 +691,7 @@ public class EEPetView extends View {
 
         int[] th = currentTheme();
         float cx = w * 0.5f;
-        float cy = widgetShowcaseMode ? h * 0.44f : (compactMode ? h * 0.53f : h * 0.56f);
+        float cy = widgetShowcaseMode ? h * 0.48f : (compactMode ? h * 0.53f : h * 0.56f);
         float unit = Math.min(w, h);
 
         // 0. Full Panoramic Scenic Stage Backdrop + Secret Room Back Decor (stage mode only)
@@ -632,16 +712,16 @@ public class EEPetView extends View {
         sparkPaint.setStrokeWidth(Math.max(dpf(1.2f), unit * 0.011f));
         facePaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
 
-        // Idle gentle float + tap/reaction transform
+        // Idle gentle float + tap/reaction transform (all phase multipliers are exact integers for seamless looping)
         float bob = (float) Math.sin(phase) * (unit * 0.022f);
         float shakeX = 0f;
         if (activeReaction == REACTION_WRONG && tapBounce > 0.05f) {
             shakeX = (float) Math.sin(tapBounce * Math.PI * 5f) * (unit * 0.042f) * tapBounce;
         } else if (activeReaction == REACTION_DIZZY && tapBounce > 0.05f) {
-            shakeX = (float) Math.sin(phase * 5.5f) * (unit * 0.055f) * tapBounce;
+            shakeX = (float) Math.sin(phase * 6f) * (unit * 0.055f) * tapBounce;
         }
         float dizzyRotDeg = (activeReaction == REACTION_DIZZY && tapBounce > 0.04f)
-                ? (float) Math.sin(phase * 5.2f) * 14f * tapBounce : 0f;
+                ? (float) Math.sin(phase * 5f) * 14f * tapBounce : 0f;
         float bounceScaleX = 1f + (float) Math.sin(tapBounce * Math.PI * 2.5f)
                 * (activeReaction == REACTION_COMBO ? 0.16f : (activeReaction == REACTION_EAT ? 0.14f : 0.12f)) * tapBounce;
         float bounceScaleY = 1f - (float) Math.sin(tapBounce * Math.PI * 2.5f)
@@ -659,28 +739,28 @@ public class EEPetView extends View {
             float ringR = unit * (compactMode ? 0.41f : 0.37f);
             int ringColor = comboAuraTier >= 3 ? 0xFFFACC15
                     : (comboAuraTier == 2 ? 0xFFFB923C : 0xFF38BDF8);
-            float pulse = 0.65f + 0.35f * (float) Math.sin(phase * 3.5f);
+            float pulse = 0.65f + 0.35f * (float) Math.sin(phase * 3f);
             haloOval.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR);
             haloPaint.setColor(Color.argb((int) (170 * pulse),
                     Color.red(ringColor), Color.green(ringColor), Color.blue(ringColor)));
             haloPaint.setStrokeWidth(Math.max(dpf(1.6f), unit * (comboAuraTier >= 2 ? 0.024f : 0.017f)));
-            float sweepStart = (float) Math.toDegrees(phase * 2.4f);
+            float sweepStart = (float) Math.toDegrees(phase * 2f);
             canvas.drawArc(haloOval, sweepStart, 110f, false, haloPaint);
             canvas.drawArc(haloOval, sweepStart + 180f, 110f, false, haloPaint);
             if (comboAuraTier >= 2) {
                 haloPaint.setColor(Color.argb((int) (200 * pulse), 255, 255, 255));
                 haloPaint.setStrokeWidth(Math.max(dpf(1f), unit * 0.011f));
-                canvas.drawArc(haloOval, -sweepStart * 1.3f, 65f, false, haloPaint);
-                canvas.drawArc(haloOval, -sweepStart * 1.3f + 180f, 65f, false, haloPaint);
+                canvas.drawArc(haloOval, -sweepStart, 65f, false, haloPaint);
+                canvas.drawArc(haloOval, -sweepStart + 180f, 65f, false, haloPaint);
             }
             haloPaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
         }
 
         // 2. Soft grounded shadow on stage floor
         if (!compactMode) {
-            float shadowW = unit * 0.25f * (1f - (bob / Math.max(1f, unit * 0.16f)));
-            float shadowTop = widgetShowcaseMode ? (cy + unit * 0.305f) : (cy + unit * 0.295f);
-            canvas.drawOval(cx - shadowW, shadowTop, cx + shadowW, shadowTop + unit * 0.05f, shadowPaint);
+            float shadowW = unit * (widgetShowcaseMode ? 0.21f : 0.25f) * (1f - (bob / Math.max(1f, unit * 0.16f)));
+            float shadowTop = widgetShowcaseMode ? (cy + unit * 0.24f) : (cy + unit * 0.295f);
+            canvas.drawOval(cx - shadowW, shadowTop, cx + shadowW, shadowTop + unit * 0.045f, shadowPaint);
         }
 
         // 3. Pet Character Foreground Group
@@ -691,8 +771,8 @@ public class EEPetView extends View {
         }
         canvas.scale(bounceScaleX, bounceScaleY, cx, cy);
 
-        float bw = (compactMode || widgetShowcaseMode) ? unit * 0.40f : unit * 0.35f;
-        float bh = (compactMode || widgetShowcaseMode) ? unit * 0.47f : unit * 0.42f;
+        float bw = widgetShowcaseMode ? unit * 0.31f : (compactMode ? unit * 0.40f : unit * 0.35f);
+        float bh = widgetShowcaseMode ? unit * 0.37f : (compactMode ? unit * 0.47f : unit * 0.42f);
         float left = cx - bw * 0.5f;
         float top = cy - bh * 0.5f;
         float right = cx + bw * 0.5f;
@@ -804,7 +884,7 @@ public class EEPetView extends View {
                 float orbitCy = cy - unit * 0.30f;
                 int starAlpha = (int) (245 * Math.min(1f, tapBounce * 1.5f));
                 for (int i = 0; i < 4; i++) {
-                    double ang = phase * 3.8 + i * (Math.PI * 0.5);
+                    double ang = phase * 4.0 + i * (Math.PI * 0.5);
                     float sx = cx + (float) Math.cos(ang) * orbitRx;
                     float sy = orbitCy + (float) Math.sin(ang) * orbitRy;
                     float sr = unit * (i % 2 == 0 ? 0.032f : 0.024f);
@@ -1264,7 +1344,7 @@ public class EEPetView extends View {
         drawTwinklingStars(c, w, h, 10, 0.56f);
 
         // 3 Soft Golden God-Rays descending gracefully from above
-        float rayPulse = 0.85f + 0.15f * (float) Math.sin(phase * 1.5f);
+        float rayPulse = 0.85f + 0.15f * (float) Math.sin(phase * 2f);
         bgDetailPaint.setColor(Color.argb((int) (26 * rayPulse), 254, 240, 138));
         for (int i = -1; i <= 1; i++) {
             float topX = cx + i * w * 0.14f;
@@ -1325,9 +1405,9 @@ public class EEPetView extends View {
 
         // Gently drifting snowflakes across stage
         for (int i = 0; i < 16; i++) {
-            float t = ((phase / (float) (Math.PI * 2.0)) * (0.7f + (i % 3) * 0.2f) + i * 0.067f) % 1f;
+            float t = ((phase / (float) (Math.PI * 2.0)) * (1 + (i % 2)) + i * 0.067f) % 1f;
             float baseX = ((i * 73) % 94 + 3) / 100f;
-            float sway = (float) Math.sin(phase * 1.6f + i) * dpf(8f);
+            float sway = (float) Math.sin(phase * 2f + i) * dpf(8f);
             float sx = w * baseX + sway;
             float sy = h * t;
             int alpha = (int) (Math.sin(t * Math.PI) * 225f);
@@ -1392,7 +1472,7 @@ public class EEPetView extends View {
         // Animated slanted cyber rain streaks
         bgStrokePaint.setStrokeWidth(dpf(1.2f));
         for (int i = 0; i < 18; i++) {
-            float t = ((phase / (float) (Math.PI * 2.0)) * 2.2f + i * 0.137f) % 1f;
+            float t = ((phase / (float) (Math.PI * 2.0)) * 2f + i * 0.137f) % 1f;
             float rx = w * (((i * 61) % 96 + 2) / 100f);
             float ry = h * t;
             int col = (i % 3 == 0) ? 0xFFE879F9 : 0xFF22D3EE;
@@ -1434,8 +1514,8 @@ public class EEPetView extends View {
 
         // Rising incandescent magma embers
         for (int i = 0; i < 14; i++) {
-            float t = ((phase / (float) (Math.PI * 2.0)) * 1.4f + i * 0.083f) % 1f;
-            float ex = w * (((i * 47) % 90 + 5) / 100f) + (float) Math.sin(phase * 2.5f + i) * dpf(6f);
+            float t = ((phase / (float) (Math.PI * 2.0)) * 1f + i * 0.083f) % 1f;
+            float ex = w * (((i * 47) % 90 + 5) / 100f) + (float) Math.sin(phase * 2f + i) * dpf(6f);
             float ey = h * (0.95f - t * 0.88f);
             int alpha = (int) (Math.sin(t * Math.PI) * 235f);
             bgDetailPaint.setColor(Color.argb(alpha, 253, i % 2 == 0 ? 186 : 115, 45));
@@ -1449,7 +1529,7 @@ public class EEPetView extends View {
         c.drawRect(0f, 0f, w, h, bgAccentPaint2);
 
         // 3 diagonal bioluminescent water caustic sunbeams
-        float rayPulse = 0.80f + 0.20f * (float) Math.sin(phase * 1.4f);
+        float rayPulse = 0.80f + 0.20f * (float) Math.sin(phase * 2f);
         bgDetailPaint.setColor(Color.argb((int) (28 * rayPulse), 103, 232, 249));
         for (int i = -1; i <= 1; i++) {
             float topX = cx + i * w * 0.22f + (float) Math.sin(phase + i) * dpf(6f);
@@ -1473,7 +1553,7 @@ public class EEPetView extends View {
         c.drawRect(w * 0.93f - pilW, h * 0.40f, w * 0.97f, h * 0.46f, bgDetailPaint);
 
         // Glowing electric runic veins down pillars
-        int runeAlpha = 135 + (int) (75 * Math.sin(phase * 2.2f));
+        int runeAlpha = 135 + (int) (75 * Math.sin(phase * 2f));
         bgStrokePaint.setColor(Color.argb(runeAlpha, 45, 212, 191));
         bgStrokePaint.setStrokeWidth(dpf(1.5f));
         c.drawLine(w * 0.05f + pilW * 0.5f, h * 0.43f, w * 0.05f + pilW * 0.5f, h * 0.92f, bgStrokePaint);
@@ -1487,8 +1567,8 @@ public class EEPetView extends View {
 
         // Rising translucent sea bubbles & glowing plankton
         for (int i = 0; i < 14; i++) {
-            float t = ((phase / (float) (Math.PI * 2.0)) * (0.9f + (i % 3) * 0.25f) + i * 0.077f) % 1f;
-            float bx = w * (((i * 53) % 90 + 5) / 100f) + (float) Math.sin(phase * 2.2f + i) * dpf(6f);
+            float t = ((phase / (float) (Math.PI * 2.0)) * (1 + (i % 2)) + i * 0.077f) % 1f;
+            float bx = w * (((i * 53) % 90 + 5) / 100f) + (float) Math.sin(phase * 2f + i) * dpf(6f);
             float by = h * (0.96f - t * 0.92f);
             int alpha = (int) (Math.sin(t * Math.PI) * 195f);
             float br = dpf(1.4f + (i % 3) * 0.9f);
@@ -1559,7 +1639,7 @@ public class EEPetView extends View {
         c.drawRect(cx - dpf(7f), topBeamY + dpf(4f), cx + dpf(7f), subBeamY + dpf(1f), bgStrokePaint);
 
         // Twin warm glowing paper lanterns hanging beside pillars
-        float lanGlow = 0.78f + 0.22f * (float) Math.sin(phase * 2.5f);
+        float lanGlow = 0.78f + 0.22f * (float) Math.sin(phase * 2f);
         for (int side = 0; side < 2; side++) {
             float lx = (side == 0) ? (pillarL + pillarW * 1.15f) : (pillarR - pillarW * 1.15f);
             float ly = subBeamY + dpf(14f);
@@ -1655,8 +1735,8 @@ public class EEPetView extends View {
 
     private void drawHeroicCape(Canvas c, float cx, float cy, float left, float top, float right, float bottom,
                                 float bw, float bh, int primary, int accent) {
-        float wave1 = (float) Math.sin(phase * 2.2f) * bw * 0.11f;
-        float wave2 = (float) Math.cos(phase * 2.2f + 0.8f) * bw * 0.08f;
+        float wave1 = (float) Math.sin(phase * 2f) * bw * 0.11f;
+        float wave2 = (float) Math.cos(phase * 2f + 0.8f) * bw * 0.08f;
 
         // Sweeping dark metallic cape silhouette billowing to the right & bottom
         wingPath.reset();
@@ -1688,7 +1768,7 @@ public class EEPetView extends View {
 
     private void drawMechaBladeWings(Canvas c, float left, float right, float cy,
                                      float bw, float bh, int primary, int accent) {
-        float breath = (float) Math.sin(phase * 1.8f) * 3.5f;
+        float breath = (float) Math.sin(phase * 2f) * 3.5f;
         for (int side = -1; side <= 1; side += 2) {
             float ax = (side < 0) ? (left + bw * 0.06f) : (right - bw * 0.06f);
             float ay = cy - bh * 0.04f;
@@ -1741,7 +1821,7 @@ public class EEPetView extends View {
 
     private void drawTwinPlasmaKatanas(Canvas c, float cx, float cy, float bw, float bh,
                                        float unit, int primary, int accent) {
-        float hover = (float) Math.sin(phase * 2.2f) * bh * 0.025f;
+        float hover = (float) Math.sin(phase * 2f) * bh * 0.025f;
         float swordHalfLen = bh * 0.86f;
         float bladeW = bw * 0.095f;
 
@@ -1805,7 +1885,7 @@ public class EEPetView extends View {
         float podH = bh * 0.34f;
 
         for (int i = 0; i < pods.length; i++) {
-            float hoverY = (float) Math.sin(phase * 2.2f + pods[i][3]) * bh * 0.045f;
+            float hoverY = (float) Math.sin(phase * 2f + pods[i][3]) * bh * 0.045f;
             float px = cx + pods[i][0] * bw;
             float py = cy + pods[i][1] * bh + hoverY;
             int col = (i % 2 == 0) ? primary : accent;
@@ -1859,7 +1939,7 @@ public class EEPetView extends View {
 
         // 6 cleanly spaced rotating diamond/drum emblem nodes around the ring
         float nodeR = Math.max(dpf(4.2f), unit * 0.034f);
-        double rot = phase * 0.35;
+        double rot = phase * 1.0;
         for (int i = 0; i < 6; i++) {
             double ang = rot + i * (Math.PI / 3.0) - Math.PI / 2.0;
             float nx = cx + (float) Math.cos(ang) * ringR;
@@ -1900,7 +1980,7 @@ public class EEPetView extends View {
 
         // Festive pine-emerald & crimson twin arcs
         haloOval.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR);
-        float rotDeg = (float) Math.toDegrees(phase * 0.45);
+        float rotDeg = (float) Math.toDegrees(phase * 1.0);
         haloPaint.setStrokeWidth(Math.max(dpf(2.2f), unit * 0.016f));
         haloPaint.setColor(0xEEEF4444);
         c.drawArc(haloOval, rotDeg, 155f, false, haloPaint);
@@ -1910,7 +1990,7 @@ public class EEPetView extends View {
         // 6 orbiting snowflake / gold-star ornaments
         float orbR = Math.max(dpf(4.2f), unit * 0.034f);
         for (int i = 0; i < 6; i++) {
-            double ang = phase * 0.45 + i * (Math.PI / 3.0) - Math.PI / 2.0;
+            double ang = phase * 1.0 + i * (Math.PI / 3.0) - Math.PI / 2.0;
             float nx = cx + (float) Math.cos(ang) * ringR;
             float ny = cy + (float) Math.sin(ang) * ringR;
             if (i % 2 == 0) {
@@ -1943,7 +2023,7 @@ public class EEPetView extends View {
     // 8: 🦋 量子電漿蝶翼 (Blind-Box SSR) — Translucent iridescent cyber butterfly wings
     private void drawPlasmaButterflyWings(Canvas c, float left, float right, float cy,
                                           float bw, float bh, int primary, int accent) {
-        float flutter = (float) Math.sin(phase * 2.6f) * 6.5f;
+        float flutter = (float) Math.sin(phase * 2f) * 6.5f;
         for (int side = -1; side <= 1; side += 2) {
             float ax = (side < 0) ? (left + bw * 0.08f) : (right - bw * 0.08f);
             float ay = cy - bh * 0.04f;
@@ -2000,7 +2080,7 @@ public class EEPetView extends View {
         float bladeW = Math.max(dpf(3.2f), unit * 0.028f);
 
         for (int i = 0; i < 6; i++) {
-            float deg = symAngles[i] + (float) Math.sin(phase * 1.8f + i * 0.8f) * 3.5f;
+            float deg = symAngles[i] + (float) Math.sin(phase * 2f + i * 0.8f) * 3.5f;
             double rad = Math.toRadians(deg);
             float sx = cx + (float) Math.cos(rad) * radius;
             float sy = cy + (float) Math.sin(rad) * radius;
@@ -2036,8 +2116,8 @@ public class EEPetView extends View {
     // 10: 🐉 蒼藍雷龍尾 (Blind-Box SSR) — Sinuous cyber azure dragon tail with dorsal thunder fins & blazing tip
     private void drawBlueDragonTail(Canvas c, float cx, float cy, float right, float bottom,
                                     float bw, float bh, float unit, int primary, int accent) {
-        float wag = (float) Math.sin(phase * 2.1f) * bh * 0.08f;
-        float sway = (float) Math.cos(phase * 2.1f) * bw * 0.05f;
+        float wag = (float) Math.sin(phase * 2f) * bh * 0.08f;
+        float sway = (float) Math.cos(phase * 2f) * bw * 0.05f;
         float baseX = right - bw * 0.14f;
         float baseY = bottom - bh * 0.14f;
         float midX = right + bw * 0.44f + sway;
@@ -2126,7 +2206,7 @@ public class EEPetView extends View {
         c.drawOval(haloOval, haloPaint);
 
         // Orbiting fiery comet on Ring 1
-        double a1 = phase * 0.9f;
+        double a1 = phase * 1f;
         float px1 = cx + (float) Math.cos(a1) * rx;
         float py1 = cy + (float) Math.sin(a1) * ry;
         float px1Tail = cx + (float) Math.cos(a1 - 0.38) * rx;
@@ -2149,7 +2229,7 @@ public class EEPetView extends View {
         c.drawOval(haloOval, haloPaint);
 
         // Orbiting ringed violet planet + cyan moon on Ring 2
-        double a2 = -phase * 0.7f + 2.2;
+        double a2 = -phase * 1f + 2.2;
         float px2 = cx + (float) Math.cos(a2) * (rx * 0.88f);
         float py2 = cy + (float) Math.sin(a2) * (ry * 0.95f);
         float pr = Math.max(dpf(4.2f), unit * 0.032f);
@@ -2170,7 +2250,7 @@ public class EEPetView extends View {
     // 12: 🪽 熾天使六光翼 (Blind-Box SSR) — 6 majestic radiant angelic golden-white feathered light wings
     private void drawSeraphimSixWings(Canvas c, float left, float right, float cy,
                                       float bw, float bh, float unit) {
-        float breath = (float) Math.sin(phase * 1.7f) * 4.5f;
+        float breath = (float) Math.sin(phase * 2f) * 4.5f;
         float[] pairAngles = {-34f + breath, -2f + breath * 0.65f, 28f + breath * 0.35f};
         float[] pairLen = {bw * 1.02f, bw * 0.94f, bw * 0.78f};
         float[] pairY = {-bh * 0.14f, bh * 0.02f, bh * 0.16f};
@@ -2262,7 +2342,7 @@ public class EEPetView extends View {
     // 10: 🧙 星辰法師帽 (Blind-Box SR) — Midnight starry pointed wizard hat with golden brim band & spark tip
     private void drawWizardHat(Canvas c, float cx, float top, float left, float right,
                                float bw, float bh, float unit) {
-        float sway = (float) Math.sin(phase * 1.9f) * bw * 0.035f;
+        float sway = (float) Math.sin(phase * 2f) * bw * 0.035f;
         float brimY = top + bh * 0.05f;
 
         // Wide curved dark-indigo wizard hat brim
@@ -2302,7 +2382,7 @@ public class EEPetView extends View {
         orbPaint.setColor(0xFFFDE047);
         c.drawCircle(cx - bw * 0.08f, top - bh * 0.16f, Math.max(dpf(1.6f), bw * 0.03f), orbPaint);
         c.drawCircle(cx + bw * 0.08f, top - bh * 0.25f, Math.max(dpf(1.3f), bw * 0.024f), orbPaint);
-        float tipPulse = 0.75f + 0.25f * (float) Math.sin(phase * 3.5f);
+        float tipPulse = 0.75f + 0.25f * (float) Math.sin(phase * 3f);
         orbPaint.setColor(Color.argb((int) (130 * tipPulse), 56, 189, 248));
         c.drawCircle(tipX, tipY, Math.max(dpf(4.2f), bw * 0.095f), orbPaint);
         orbPaint.setColor(0xFFFDE047);
@@ -2388,7 +2468,7 @@ public class EEPetView extends View {
         c.drawCircle(cx, peakY, Math.max(dpf(2.6f), bw * 0.055f), orbPaint);
 
         // Twin fluttering crimson samurai cord tassels hanging from brim edges
-        float sway = (float) Math.sin(phase * 2.4f) * bw * 0.06f;
+        float sway = (float) Math.sin(phase * 2f) * bw * 0.06f;
         wingStrokePaint.setColor(0xFFEF4444);
         wingStrokePaint.setStrokeWidth(Math.max(dpf(1.8f), unit * 0.015f));
         for (int side = -1; side <= 1; side += 2) {
@@ -2406,7 +2486,7 @@ public class EEPetView extends View {
     // 7: 🎅 聖誕雷電帽 (Christmas Limited) — Red velvet Santa hat with fluffy white trim & glowing pom-pom
     private void drawSantaHat(Canvas c, float cx, float top, float left, float right,
                               float bw, float bh, float unit) {
-        float sway = (float) Math.sin(phase * 1.8f) * bw * 0.04f;
+        float sway = (float) Math.sin(phase * 2f) * bw * 0.04f;
         float hatBaseY = top + bh * 0.06f;
 
         // Swept crimson hat cone drooping playfully to the right
@@ -2500,7 +2580,7 @@ public class EEPetView extends View {
         for (int i = 0; i < bars; i++) {
             float x = cx - totalW * 0.5f + gap * (i + 0.5f);
             float centerWeight = 1f - Math.abs(i - 3) * 0.22f;
-            float wave = 0.55f + 0.45f * (float) Math.sin(phase * 3.8f + i * 0.9f);
+            float wave = 0.55f + 0.45f * (float) Math.sin(phase * 4.0f + i * 0.9f);
             float barH = bh * (0.10f + 0.22f * centerWeight * wave);
             orbPaint.setColor(i % 2 == 0 ? primary : accent);
             visorRect.set(x - barW * 0.5f, baseY - barH, x + barW * 0.5f, baseY - dpf(1.5f));
@@ -2673,7 +2753,7 @@ public class EEPetView extends View {
 
         // 2 tiny orbiting light glints on the halo
         for (int i = 0; i < 2; i++) {
-            double a = phase * 1.4 + i * Math.PI;
+            double a = phase * 2.0 + i * Math.PI;
             float gx = cx + (float) Math.cos(a) * rx;
             float gy = haloY + (float) Math.sin(a) * ry;
             orbPaint.setColor(Color.WHITE);
@@ -2815,13 +2895,16 @@ public class EEPetView extends View {
             drawHappyEye(canvas, cx + eyeOffsetX, eyeY, eyeR * 1.4f);
             canvas.drawCircle(cx - eyeOffsetX * 1.45f, eyeY + eyeR * 1.45f, eyeR * 1.05f, cheekPaint);
             canvas.drawCircle(cx + eyeOffsetX * 1.45f, eyeY + eyeR * 1.45f, eyeR * 1.05f, cheekPaint);
-            // Open munching mouth (alternates open/closed with phase!)
+            // Open munching mouth (high-contrast berry tone so visible even on crimson Theme 1!)
             float mouthY = eyeY + eyeR * 1.50f;
             boolean munchOpen = Math.sin(phase * 10f) > 0;
             if (munchOpen) {
-                orbPaint.setColor(0xFFFB7185);
-                canvas.drawOval(cx - eyeR * 0.9f, mouthY - eyeR * 0.35f,
-                        cx + eyeR * 0.9f, mouthY + eyeR * 1.05f, orbPaint);
+                orbPaint.setColor(0xFF9F1239);
+                canvas.drawOval(cx - eyeR * 0.92f, mouthY - eyeR * 0.35f,
+                        cx + eyeR * 0.92f, mouthY + eyeR * 1.05f, orbPaint);
+                orbPaint.setColor(0xFFFDA4AF);
+                canvas.drawOval(cx - eyeR * 0.52f, mouthY + eyeR * 0.30f,
+                        cx + eyeR * 0.52f, mouthY + eyeR * 0.92f, orbPaint);
             } else {
                 smileRect.set(cx - eyeR * 1.05f, mouthY - eyeR * 0.45f, cx + eyeR * 1.05f, mouthY + eyeR * 1.05f);
                 canvas.drawArc(smileRect, 15f, 150f, false, facePaint);
@@ -2836,11 +2919,17 @@ public class EEPetView extends View {
             bodyBorderPaint.setColor(primary);
             canvas.drawRoundRect(visorRect, bh * 0.05f, bh * 0.05f, bodyBorderPaint);
 
-            float scanX = cx + (float) Math.sin(phase * 2f) * (bw * 0.22f);
-            orbPaint.setColor(tapBounce > 0.25f ? accent : primary);
-            canvas.drawCircle(scanX, eyeY, Math.max(dpf(2f), bw * 0.046f), orbPaint);
-            orbPaint.setColor(Color.WHITE);
-            canvas.drawCircle(scanX, eyeY, Math.max(dpf(1f), bw * 0.022f), orbPaint);
+            if (blinking) {
+                sparkPaint.setStrokeWidth(Math.max(dpf(1.4f), bh * 0.024f));
+                sparkPaint.setColor(accent);
+                canvas.drawLine(cx - bw * 0.25f, eyeY, cx + bw * 0.25f, eyeY, sparkPaint);
+            } else {
+                float scanX = cx + (float) Math.sin(phase * 2f) * (bw * 0.22f);
+                orbPaint.setColor(tapBounce > 0.25f ? accent : primary);
+                canvas.drawCircle(scanX, eyeY, Math.max(dpf(2f), bw * 0.046f), orbPaint);
+                orbPaint.setColor(Color.WHITE);
+                canvas.drawCircle(scanX, eyeY, Math.max(dpf(1f), bw * 0.022f), orbPaint);
+            }
             return;
         }
 
@@ -2872,21 +2961,30 @@ public class EEPetView extends View {
             return;
         }
 
-        if (eyeStyle == 2 && tapBounce <= 0.25f && batteryPercent >= 30 && !blinking) {
-            orbPaint.setColor(brightFillCoversEyes ? Color.parseColor("#0F172A") : accent);
-            detailPath.reset();
-            detailPath.moveTo(cx - eyeOffsetX - eyeR * 1.45f, eyeY - eyeR * 0.75f);
-            detailPath.lineTo(cx - eyeOffsetX + eyeR * 1.05f, eyeY + eyeR * 0.15f);
-            detailPath.lineTo(cx - eyeOffsetX - eyeR * 0.55f, eyeY + eyeR * 0.75f);
-            detailPath.close();
-            canvas.drawPath(detailPath, orbPaint);
+        if (eyeStyle == 2 && tapBounce <= 0.25f && batteryPercent >= 30) {
+            if (blinking) {
+                facePaint.setColor(brightFillCoversEyes ? Color.parseColor("#0F172A") : accent);
+                facePaint.setStyle(Paint.Style.STROKE);
+                canvas.drawLine(cx - eyeOffsetX - eyeR * 1.35f, eyeY - eyeR * 0.22f,
+                        cx - eyeOffsetX + eyeR * 0.95f, eyeY + eyeR * 0.16f, facePaint);
+                canvas.drawLine(cx + eyeOffsetX + eyeR * 1.35f, eyeY - eyeR * 0.22f,
+                        cx + eyeOffsetX - eyeR * 0.95f, eyeY + eyeR * 0.16f, facePaint);
+            } else {
+                orbPaint.setColor(brightFillCoversEyes ? Color.parseColor("#0F172A") : accent);
+                detailPath.reset();
+                detailPath.moveTo(cx - eyeOffsetX - eyeR * 1.45f, eyeY - eyeR * 0.75f);
+                detailPath.lineTo(cx - eyeOffsetX + eyeR * 1.05f, eyeY + eyeR * 0.15f);
+                detailPath.lineTo(cx - eyeOffsetX - eyeR * 0.55f, eyeY + eyeR * 0.75f);
+                detailPath.close();
+                canvas.drawPath(detailPath, orbPaint);
 
-            detailPath.reset();
-            detailPath.moveTo(cx + eyeOffsetX + eyeR * 1.45f, eyeY - eyeR * 0.75f);
-            detailPath.lineTo(cx + eyeOffsetX - eyeR * 1.05f, eyeY + eyeR * 0.15f);
-            detailPath.lineTo(cx + eyeOffsetX + eyeR * 0.55f, eyeY + eyeR * 0.75f);
-            detailPath.close();
-            canvas.drawPath(detailPath, orbPaint);
+                detailPath.reset();
+                detailPath.moveTo(cx + eyeOffsetX + eyeR * 1.45f, eyeY - eyeR * 0.75f);
+                detailPath.lineTo(cx + eyeOffsetX - eyeR * 1.05f, eyeY + eyeR * 0.15f);
+                detailPath.lineTo(cx + eyeOffsetX + eyeR * 0.55f, eyeY + eyeR * 0.75f);
+                detailPath.close();
+                canvas.drawPath(detailPath, orbPaint);
+            }
 
             facePaint.setColor(faceColor);
             facePaint.setStyle(Paint.Style.STROKE);
@@ -2994,8 +3092,8 @@ public class EEPetView extends View {
     private void drawRoomDecorBack(Canvas c, int w, int h, float cx, float cy, float unit, int[] th) {
         // 1. Cyber RGB Gaming Chair directly behind pet
         if ((roomDecorMask & FunArcadeManager.DECOR_GAMING_CHAIR) != 0) {
-            float cw = unit * (widgetShowcaseMode ? 0.44f : 0.48f);
-            float ch = unit * (widgetShowcaseMode ? 0.56f : 0.62f);
+            float cw = unit * (widgetShowcaseMode ? 0.40f : 0.48f);
+            float ch = unit * (widgetShowcaseMode ? 0.50f : 0.62f);
             float cl = cx - cw * 0.5f;
             float ct = cy - ch * 0.52f;
             float cr = cx + cw * 0.5f;
@@ -3003,11 +3101,13 @@ public class EEPetView extends View {
             visorRect.set(cl, ct, cr, cb);
             bgDetailPaint.setColor(0xCC0F172A);
             c.drawRoundRect(visorRect, unit * 0.08f, unit * 0.08f, bgDetailPaint);
-            // RGB breathing side edge rails
-            float rgbT = 0.5f + 0.5f * (float) Math.sin(phase * 1.8f);
-            int rgbColor = rgbT > 0.5f ? 0xFF38BDF8 : 0xFFD946EF;
-            bgStrokePaint.setColor(Color.argb(190, Color.red(rgbColor), Color.green(rgbColor), Color.blue(rgbColor)));
-            bgStrokePaint.setStrokeWidth(Math.max(dpf(1.8f), unit * 0.015f));
+            // Smooth RGB cyan <-> magenta breathing side edge rails (exact 2x integer phase)
+            float rgbT = 0.5f + 0.5f * (float) Math.sin(phase * 2f);
+            int rr = (int) (56 + (217 - 56) * rgbT);
+            int gg = (int) (189 + (70 - 189) * rgbT);
+            int bb = (int) (248 + (239 - 248) * rgbT);
+            bgStrokePaint.setColor(Color.argb(200, rr, gg, bb));
+            bgStrokePaint.setStrokeWidth(Math.max(dpf(1.6f), unit * 0.015f));
             c.drawRoundRect(visorRect, unit * 0.08f, unit * 0.08f, bgStrokePaint);
             // Headrest cushion pill
             visorRect.set(cx - cw * 0.28f, ct + ch * 0.07f, cx + cw * 0.28f, ct + ch * 0.20f);
@@ -3015,48 +3115,46 @@ public class EEPetView extends View {
             c.drawRoundRect(visorRect, unit * 0.03f, unit * 0.03f, bgDetailPaint);
         }
 
-        // Skip wall/corner props inside narrow widget box where top chips occupy corners
-        if (widgetShowcaseMode) return;
-
-        // 2. Upper-left Golden Trophy Shelf
+        // 2. Upper-left Golden Trophy Shelf (stays left-top, clear of widget battery pill!)
         if ((roomDecorMask & FunArcadeManager.DECOR_TROPHY_SHELF) != 0) {
-            float sl = w * 0.05f;
-            float sr = w * 0.26f;
-            float sy = h * 0.28f;
-            visorRect.set(sl, sy, sr, sy + dpf(4.5f));
+            float sl = w * (widgetShowcaseMode ? 0.05f : 0.05f);
+            float sr = w * (widgetShowcaseMode ? 0.34f : 0.26f);
+            float sy = h * (widgetShowcaseMode ? 0.22f : 0.28f);
+            float sc = widgetShowcaseMode ? 0.72f : 1.0f;
+            visorRect.set(sl, sy, sr, sy + dpf(4.5f * sc));
             bgDetailPaint.setColor(0xCC334155);
             c.drawRoundRect(visorRect, dpf(2f), dpf(2f), bgDetailPaint);
             // Golden cup
             float tx = sl + (sr - sl) * 0.36f;
-            float ty = sy - dpf(14f);
+            float ty = sy - dpf(14f * sc);
             orbPaint.setColor(0xFFFACC15);
-            visorRect.set(tx - dpf(7f), ty, tx + dpf(7f), ty + dpf(10f));
-            c.drawRoundRect(visorRect, dpf(3f), dpf(5f), orbPaint);
-            c.drawRect(tx - dpf(1.8f), ty + dpf(9.5f), tx + dpf(1.8f), sy, orbPaint);
-            c.drawRect(tx - dpf(5.5f), sy - dpf(2.2f), tx + dpf(5.5f), sy, orbPaint);
+            visorRect.set(tx - dpf(7f * sc), ty, tx + dpf(7f * sc), ty + dpf(10f * sc));
+            c.drawRoundRect(visorRect, dpf(3f * sc), dpf(5f * sc), orbPaint);
+            c.drawRect(tx - dpf(1.8f * sc), ty + dpf(9.5f * sc), tx + dpf(1.8f * sc), sy, orbPaint);
+            c.drawRect(tx - dpf(5.5f * sc), sy - dpf(2.2f * sc), tx + dpf(5.5f * sc), sy, orbPaint);
             // Silver star medal next to cup
             float mx = sl + (sr - sl) * 0.74f;
             orbPaint.setColor(0xFF93C5FD);
-            drawFourPointStar(c, mx, sy - dpf(7.5f), dpf(6.5f), orbPaint);
+            drawFourPointStar(c, mx, sy - dpf(7.5f * sc), dpf(6.5f * sc), orbPaint);
         }
 
-        // 3. Upper-right Glowing EE Neon Sign
+        // 3. Glowing EE Neon Sign (shifted below battery chip on widget so it is always clearly visible!)
         if ((roomDecorMask & FunArcadeManager.DECOR_NEON_SIGN) != 0) {
-            float nl = w * 0.73f;
-            float nr = w * 0.94f;
-            float nt = h * 0.14f;
-            float nb = h * 0.28f;
-            float pulse = 0.72f + 0.28f * (float) Math.sin(phase * 2.5f);
+            float nl = w * (widgetShowcaseMode ? 0.64f : 0.73f);
+            float nr = w * (widgetShowcaseMode ? 0.95f : 0.94f);
+            float nt = h * (widgetShowcaseMode ? 0.24f : 0.14f);
+            float nb = h * (widgetShowcaseMode ? 0.38f : 0.28f);
+            float pulse = 0.72f + 0.28f * (float) Math.sin(phase * 2f);
             visorRect.set(nl, nt, nr, nb);
             bgDetailPaint.setColor(0xBB090D20);
-            c.drawRoundRect(visorRect, dpf(8f), dpf(8f), bgDetailPaint);
+            c.drawRoundRect(visorRect, dpf(7f), dpf(7f), bgDetailPaint);
             bgStrokePaint.setColor(Color.argb((int) (235 * pulse), 56, 189, 248));
-            bgStrokePaint.setStrokeWidth(dpf(1.8f));
-            c.drawRoundRect(visorRect, dpf(8f), dpf(8f), bgStrokePaint);
-            // Glowing yellow mini bolt + twin neon bars ("EE")
+            bgStrokePaint.setStrokeWidth(Math.max(dpf(1.2f), (nb - nt) * 0.06f));
+            c.drawRoundRect(visorRect, dpf(7f), dpf(7f), bgStrokePaint);
+            // Glowing yellow mini bolt + twin neon bars ("EE"), strictly clamped to inner box width
             float midX = (nl + nr) * 0.5f;
             float midY = (nt + nb) * 0.5f;
-            float bs = (nb - nt) * 0.32f;
+            float bs = Math.min((nb - nt) * 0.30f, (nr - nl) / 5.2f);
             boltPath.reset();
             boltPath.moveTo(midX - bs * 1.4f, midY - bs * 0.9f);
             boltPath.lineTo(midX - bs * 2.1f, midY + bs * 0.1f);
@@ -3069,22 +3167,22 @@ public class EEPetView extends View {
             c.drawPath(boltPath, orbPaint);
             // Stylized neon "EE" lines
             bgStrokePaint.setColor(Color.argb((int) (245 * pulse), 244, 114, 182));
-            bgStrokePaint.setStrokeWidth(dpf(1.6f));
+            bgStrokePaint.setStrokeWidth(Math.max(dpf(1.1f), bs * 0.24f));
             for (int eIdx = 0; eIdx < 2; eIdx++) {
-                float ex = midX + bs * (0.1f + eIdx * 1.35f);
-                c.drawLine(ex, midY - bs * 0.65f, ex, midY + bs * 0.65f, bgStrokePaint);
-                c.drawLine(ex, midY - bs * 0.65f, ex + bs * 0.85f, midY - bs * 0.65f, bgStrokePaint);
-                c.drawLine(ex, midY, ex + bs * 0.7f, midY, bgStrokePaint);
-                c.drawLine(ex, midY + bs * 0.65f, ex + bs * 0.85f, midY + bs * 0.65f, bgStrokePaint);
+                float ex = midX + bs * (0.10f + eIdx * 1.25f);
+                c.drawLine(ex, midY - bs * 0.62f, ex, midY + bs * 0.62f, bgStrokePaint);
+                c.drawLine(ex, midY - bs * 0.62f, ex + bs * 0.80f, midY - bs * 0.62f, bgStrokePaint);
+                c.drawLine(ex, midY, ex + bs * 0.65f, midY, bgStrokePaint);
+                c.drawLine(ex, midY + bs * 0.62f, ex + bs * 0.80f, midY + bs * 0.62f, bgStrokePaint);
             }
         }
 
         // 4. Left-Back Floating Superconducting Plasma Crystal Pillar
         if ((roomDecorMask & FunArcadeManager.DECOR_ENERGY_CRYSTAL) != 0) {
-            float kx = w * 0.17f;
-            float ky = h * 0.51f + (float) Math.sin(phase * 1.6f) * dpf(4.5f);
-            float kw = dpf(11f);
-            float kh = dpf(24f);
+            float kx = w * (widgetShowcaseMode ? 0.13f : 0.17f);
+            float ky = h * (widgetShowcaseMode ? 0.45f : 0.51f) + (float) Math.sin(phase * 2f) * dpf(widgetShowcaseMode ? 3f : 4.5f);
+            float kw = dpf(widgetShowcaseMode ? 8.5f : 11f);
+            float kh = dpf(widgetShowcaseMode ? 18f : 24f);
             scenePath.reset();
             scenePath.moveTo(kx, ky - kh * 0.55f);
             scenePath.lineTo(kx + kw * 0.55f, ky - kh * 0.15f);
@@ -3096,75 +3194,82 @@ public class EEPetView extends View {
             orbPaint.setColor(0xBB38BDF8);
             c.drawPath(scenePath, orbPaint);
             bgStrokePaint.setColor(0xEEBAE6FD);
-            bgStrokePaint.setStrokeWidth(dpf(1.2f));
+            bgStrokePaint.setStrokeWidth(dpf(1.1f));
             c.drawPath(scenePath, bgStrokePaint);
-            // Tiny glowing core glint
             orbPaint.setColor(0xFFFDE047);
-            c.drawCircle(kx, ky, dpf(2.4f), orbPaint);
+            c.drawCircle(kx, ky, dpf(widgetShowcaseMode ? 1.8f : 2.4f), orbPaint);
         }
     }
 
     private void drawRoomDecorFront(Canvas c, int w, int h, float unit) {
-        if (widgetShowcaseMode) return;
-
-        // 5. Left Foreground Digital Oscilloscope Lab Bench (LIVE animated emerald sine wave!)
+        // 5. Left Foreground Digital Oscilloscope Lab Bench (LIVE animated emerald sine wave, clears widget nameplate!)
         if ((roomDecorMask & FunArcadeManager.DECOR_OSCILLOSCOPE) != 0) {
             float ol = w * 0.045f;
-            float or = w * 0.245f;
-            float ot = h * 0.70f;
-            float ob = h * 0.90f;
+            float or = w * (widgetShowcaseMode ? 0.33f : 0.245f);
+            float ot = h * (widgetShowcaseMode ? 0.62f : 0.70f);
+            float ob = h * (widgetShowcaseMode ? 0.79f : 0.90f);
+            float ow = Math.max(1f, or - ol);
+            float oh = Math.max(1f, ob - ot);
+
             visorRect.set(ol, ot, or, ob);
             bgDetailPaint.setColor(0xE81E293B);
-            c.drawRoundRect(visorRect, dpf(7f), dpf(7f), bgDetailPaint);
+            c.drawRoundRect(visorRect, Math.min(dpf(7f), oh * 0.22f), Math.min(dpf(7f), oh * 0.22f), bgDetailPaint);
             bgStrokePaint.setColor(0x9994A3B8);
-            bgStrokePaint.setStrokeWidth(dpf(1.2f));
-            c.drawRoundRect(visorRect, dpf(7f), dpf(7f), bgStrokePaint);
+            bgStrokePaint.setStrokeWidth(dpf(1.1f));
+            c.drawRoundRect(visorRect, Math.min(dpf(7f), oh * 0.22f), Math.min(dpf(7f), oh * 0.22f), bgStrokePaint);
 
-            // Phosphor CRT screen
-            float sl = ol + dpf(4f);
-            float sr = or - dpf(14f);
-            float st = ot + dpf(4.5f);
-            float sb = ob - dpf(4.5f);
-            visorRect.set(sl, st, sr, sb);
-            bgDetailPaint.setColor(0xFF042F2E);
-            c.drawRoundRect(visorRect, dpf(4f), dpf(4f), bgDetailPaint);
+            // Proportional Phosphor CRT screen (never inverts on narrow views!)
+            float sl = ol + ow * 0.09f;
+            float sr = or - ow * 0.29f;
+            float st = ot + oh * 0.14f;
+            float sb = ob - oh * 0.14f;
+            if (sr > sl + 2f && sb > st + 2f) {
+                visorRect.set(sl, st, sr, sb);
+                bgDetailPaint.setColor(0xFF042F2E);
+                c.drawRoundRect(visorRect, Math.min(dpf(4f), oh * 0.12f), Math.min(dpf(4f), oh * 0.12f), bgDetailPaint);
 
-            // Live scrolling sine wave!
-            scenePath.reset();
-            int pts = 16;
-            float midY = (st + sb) * 0.5f;
-            float amp = (sb - st) * 0.34f;
-            for (int i = 0; i <= pts; i++) {
-                float f = i / (float) pts;
-                float px = sl + 2f + f * Math.max(4f, (sr - sl - 4f));
-                float py = midY + (float) Math.sin(f * Math.PI * 2.5 + phase * 2.2) * amp;
-                if (i == 0) scenePath.moveTo(px, py);
-                else scenePath.lineTo(px, py);
+                // Live scrolling sine wave (exact integer 2x phase for seamless wrap!)
+                scenePath.reset();
+                int pts = 14;
+                float padX = (sr - sl) * 0.08f;
+                float waveW = Math.max(1f, (sr - sl) - padX * 2f);
+                float midY = (st + sb) * 0.5f;
+                float amp = (sb - st) * 0.32f;
+                for (int i = 0; i <= pts; i++) {
+                    float f = i / (float) pts;
+                    float px = sl + padX + f * waveW;
+                    float py = midY + (float) Math.sin(f * Math.PI * 2.0 + phase * 2.0) * amp;
+                    if (i == 0) scenePath.moveTo(px, py);
+                    else scenePath.lineTo(px, py);
+                }
+                bgStrokePaint.setColor(0xFF34D399);
+                bgStrokePaint.setStrokeWidth(Math.max(dpf(1.2f), oh * 0.06f));
+                c.drawPath(scenePath, bgStrokePaint);
             }
-            bgStrokePaint.setColor(0xFF34D399);
-            bgStrokePaint.setStrokeWidth(dpf(1.6f));
-            c.drawPath(scenePath, bgStrokePaint);
 
             // 2 tiny rotary knobs on right panel
-            float kx = or - dpf(7f);
+            float kx = or - ow * 0.145f;
+            float kr = Math.max(dpf(1.4f), Math.min(dpf(2.6f), ow * 0.06f));
             orbPaint.setColor(0xFF38BDF8);
-            c.drawCircle(kx, ot + (ob - ot) * 0.34f, dpf(2.6f), orbPaint);
+            c.drawCircle(kx, ot + oh * 0.34f, kr, orbPaint);
             orbPaint.setColor(0xFFFACC15);
-            c.drawCircle(kx, ot + (ob - ot) * 0.68f, dpf(2.6f), orbPaint);
+            c.drawCircle(kx, ot + oh * 0.68f, kr, orbPaint);
         }
 
         // 6. Right Foreground Cyber Christmas Tree with twinkling LEDs & gold star
         if ((roomDecorMask & FunArcadeManager.DECOR_XMAS_TREE) != 0) {
-            float tx = w * 0.86f;
-            float baseY = h * 0.90f;
-            float treeH = h * 0.30f;
-            float treeW = w * 0.14f;
+            float tx = w * (widgetShowcaseMode ? 0.85f : 0.86f);
+            float baseY = h * (widgetShowcaseMode ? 0.79f : 0.90f);
+            float treeH = h * (widgetShowcaseMode ? 0.24f : 0.30f);
+            float treeW = w * (widgetShowcaseMode ? 0.22f : 0.14f);
+            float trunkH = treeH * 0.14f;
+            float trunkHalfW = Math.max(dpf(1.8f), treeW * 0.10f);
             // Trunk
             bgDetailPaint.setColor(0xFF78350F);
-            c.drawRect(tx - dpf(3.5f), baseY - dpf(8f), tx + dpf(3.5f), baseY, bgDetailPaint);
+            c.drawRect(tx - trunkHalfW, baseY - trunkH, tx + trunkHalfW, baseY, bgDetailPaint);
             // 3 pine tiers
             for (int tier = 0; tier < 3; tier++) {
-                float tierBot = baseY - dpf(7f) - tier * (treeH * 0.25f);
+                float tierBot = baseY - trunkH * 0.85f - tier * (treeH * 0.25f);
                 float tierTop = tierBot - treeH * 0.40f;
                 float halfW = treeW * (0.56f - tier * 0.12f);
                 scenePath.reset();
@@ -3176,19 +3281,17 @@ public class EEPetView extends View {
                 c.drawPath(scenePath, bgDetailPaint);
             }
             // Top glowing star
-            float starY = baseY - dpf(7f) - treeH * 0.90f;
+            float starY = baseY - trunkH * 0.85f - treeH * 0.90f;
             orbPaint.setColor(0xFFFDE047);
-            drawFourPointStar(c, tx, starY, dpf(5.5f), orbPaint);
-            // Twinkling LED ornaments
-            int[] ledColors = {0xFFEF4444, 0xFF38BDF8, 0xFFFACC15, 0xFFF472B6};
-            float[][] leds = {
-                    {-0.26f, 0.20f}, {0.24f, 0.25f}, {-0.14f, 0.48f}, {0.18f, 0.56f}
-            };
-            for (int i = 0; i < leds.length; i++) {
-                float blink = 0.55f + 0.45f * (float) Math.sin(phase * 3.0f + i * 1.6f);
-                int col = ledColors[i];
+            drawFourPointStar(c, tx, starY, Math.max(dpf(3.2f), treeW * 0.16f), orbPaint);
+            // Twinkling LED ornaments (zero allocation using static arrays + exact 3x integer phase)
+            float ledR = Math.max(dpf(1.4f), treeW * 0.06f);
+            for (int i = 0; i < XMAS_LED_COORDS.length; i++) {
+                float blink = 0.55f + 0.45f * (float) Math.sin(phase * 3f + i * 1.57f);
+                int col = XMAS_LED_COLORS[i];
                 orbPaint.setColor(Color.argb((int) (255 * blink), Color.red(col), Color.green(col), Color.blue(col)));
-                c.drawCircle(tx + treeW * leds[i][0], baseY - dpf(7f) - treeH * leds[i][1], dpf(2.2f), orbPaint);
+                c.drawCircle(tx + treeW * XMAS_LED_COORDS[i][0],
+                        baseY - trunkH * 0.85f - treeH * XMAS_LED_COORDS[i][1], ledR, orbPaint);
             }
         }
     }

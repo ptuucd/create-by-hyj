@@ -809,7 +809,7 @@ public class MainActivity extends Activity {
                             mainHandler.postDelayed(() -> {
                                 if (!isFinishing() && !isDestroyed()) {
                                     flushPendingBroadcastSheet();
-                                    if (pendingWidgetBlindBox || pendingWidgetHubTab >= 0) {
+                                    if (pendingWidgetFortuneWheel || pendingWidgetBlindBox || pendingWidgetHubTab >= 0) {
                                         flushPendingWidgetDeepLink();
                                     } else {
                                         maybePromptNotificationPermission();
@@ -1012,10 +1012,14 @@ public class MainActivity extends Activity {
             FunArcadeManager.WidgetSkinDef curSkin =
                     FunArcadeManager.findWidgetSkin(FunArcadeManager.getSelectedWidgetSkin(this));
             addQuickToolItem(root, "🎨 桌面動態電寶＆小工具皮膚（" + curSkin.emoji + " " + curSkin.name + "）",
-                    "開關桌面會動的 6 幀動態電寶、切換 5 款桌面皮膚與靈籤金句",
+                    "開關 12 幀流暢動態電寶、切換 5 款桌面皮膚與靈籤金句",
                     dark, v -> {
                         sheet.dismiss();
-                        FunArcadeSheets.showWidgetCustomizerSheet(this, darkModeEnabled, null);
+                        FunArcadeSheets.showWidgetCustomizerSheet(this, darkModeEnabled, () -> {
+                            if (floatingPetOverlay != null) {
+                                floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                            }
+                        });
                     });
 
             // Toggle 1: Dark Eye-Care Mode
@@ -2196,15 +2200,24 @@ public class MainActivity extends Activity {
                 if (floatingPetOverlay != null && floatingPetOverlay.getVisibility() == View.VISIBLE) {
                     floatingPetOverlay.onQuizAnswered(correct);
                 } else {
+                    int lvBefore = EEPetManager.getState(MainActivity.this).level;
                     EEPetManager.QuizRewardResult res = EEPetManager.rewardQuizAnswer(MainActivity.this, correct);
-                    if (res.leveledUp) {
+                    FunArcadeManager.BossAttackResult bossHit =
+                            FunArcadeManager.onQuizAnswerForArcade(MainActivity.this, correct, res.comboCount);
+                    int lvAfter = EEPetManager.getState(MainActivity.this).level;
+                    boolean anyLevelUp = res.leveledUp || lvAfter > lvBefore;
+                    if (anyLevelUp || (bossHit != null && bossHit.defeated)) {
                         SoundFxManager.playLevelUp(MainActivity.this);
                     } else if (correct) {
                         SoundFxManager.playQuizCorrect(MainActivity.this, res.comboCount);
                     } else {
                         SoundFxManager.playQuizWrong(MainActivity.this);
                     }
-                    if (res.leveledUp || (res.newlyUnlockedBadgeLabel != null && !res.newlyUnlockedBadgeLabel.isEmpty())) {
+                    if (bossHit != null && bossHit.defeated) {
+                        Toast.makeText(MainActivity.this,
+                                anyLevelUp ? ("🎉 進化 Lv." + lvAfter + "！" + bossHit.summaryText) : bossHit.summaryText,
+                                Toast.LENGTH_LONG).show();
+                    } else if (anyLevelUp || (res.newlyUnlockedBadgeLabel != null && !res.newlyUnlockedBadgeLabel.isEmpty())) {
                         Toast.makeText(MainActivity.this, res.message, Toast.LENGTH_LONG).show();
                     }
                 }
@@ -4137,6 +4150,9 @@ public class MainActivity extends Activity {
                 mainHandler.post(this::triggerWebViewNoticeRefresh));
         if (splashDismissed) {
             flushPendingBroadcastSheet();
+            if (pendingWidgetFortuneWheel || pendingWidgetBlindBox || pendingWidgetHubTab >= 0) {
+                flushPendingWidgetDeepLink();
+            }
         }
         if (nativeNavBar != null) {
             nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
