@@ -392,41 +392,44 @@ public final class ReminderManager {
         saveReminders(context, items);
     }
 
-    public static synchronized ReminderItem markCompletedToday(Context context, int id) {
-        List<ReminderItem> items = loadReminders(context);
+    public static ReminderItem markCompletedToday(Context context, int id) {
         ReminderItem target = null;
         boolean shouldReward = false;
-        String today = getTodayDateString();
-        for (ReminderItem item : items) {
-            if (item.id == id) {
-                item.completedDate = today;
-                item.naggingActive = false;
-                item.snoozeCount = 0;
-                if (item.scheduleMode == MODE_ONCE) {
-                    item.enabled = false;
+        synchronized (ReminderManager.class) {
+            List<ReminderItem> items = loadReminders(context);
+            String today = getTodayDateString();
+            for (ReminderItem item : items) {
+                if (item.id == id) {
+                    item.completedDate = today;
+                    item.naggingActive = false;
+                    item.snoozeCount = 0;
+                    if (item.scheduleMode == MODE_ONCE) {
+                        item.enabled = false;
+                    }
+                    if (!today.equals(item.lastRewardedDate)) {
+                        item.lastRewardedDate = today;
+                        shouldReward = true;
+                    }
+                    target = item;
+                    break;
                 }
-                if (!today.equals(item.lastRewardedDate)) {
-                    item.lastRewardedDate = today;
-                    shouldReward = true;
+            }
+            cancelNotification(context, id);
+            if (target != null) {
+                saveReminders(context, items);
+                if (target.enabled) {
+                    scheduleNextAlarm(context, target, true);
+                } else {
+                    cancelAlarm(context, id);
                 }
-                target = item;
-                break;
             }
         }
-        cancelNotification(context, id);
-        if (target != null) {
-            saveReminders(context, items);
-            if (shouldReward) {
-                try {
-                    EEPetManager.rewardStudyMilestone(context, 12, 8);
-                    HYJHomeWidgetProvider.requestUpdate(context);
-                } catch (Throwable ignored) {
-                }
-            }
-            if (target.enabled) {
-                scheduleNextAlarm(context, target, true);
-            } else {
-                cancelAlarm(context, id);
+        // Award pet EXP & refresh widget strictly outside ReminderManager.class lock to prevent lock inversion
+        if (target != null && shouldReward) {
+            try {
+                EEPetManager.rewardStudyMilestone(context, 12, 8);
+                HYJHomeWidgetProvider.requestUpdate(context);
+            } catch (Throwable ignored) {
             }
         }
         return target;

@@ -1415,6 +1415,19 @@ public final class FunArcadeSheets {
                     }));
 
             body.addView(createToggleRow(activity, dark,
+                    "🔧 桌面電寶相容模式（桌面顯示空白時開啟）",
+                    "少數廠牌桌面若阻擋跨程序高畫質圖檔讀取導致電寶空白，開啟此項將改採內嵌點陣圖傳送確保正常顯示",
+                    FunArcadeManager.isWidgetCompatBitmapMode(activity),
+                    checked -> {
+                        FunArcadeManager.setWidgetCompatBitmapMode(activity, checked);
+                        SoundFxManager.playPetPat(activity);
+                        Toast.makeText(activity,
+                                checked ? "🔧 已切換為桌面相容模式並強制刷新小工具" : "💎 已切回 Retina 高畫質模式並刷新小工具",
+                                Toast.LENGTH_SHORT).show();
+                        if (onUpdated != null) onUpdated.run();
+                    }));
+
+            body.addView(createToggleRow(activity, dark,
                     "🏮 桌面顯示今日考運靈籤金句",
                     "每日抽完考運靈籤後，同步在桌面小工具顯示專屬好運短句",
                     FunArcadeManager.isWidgetFortuneEnabled(activity),

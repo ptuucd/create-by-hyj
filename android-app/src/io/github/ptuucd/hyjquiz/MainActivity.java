@@ -1434,7 +1434,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mLp.bottomMargin = dp(14);
-        root.addView(memoEt, mLp);
+        root.addView(DiscordMarkdownToolbar.wrapEditorWithToolbar(this, memoEt, dark), mLp);
 
         // Action Buttons
         LinearLayout btnRow = new LinearLayout(this);
@@ -1543,12 +1543,17 @@ public class MainActivity extends Activity {
                 capturedBmp.recycle();
             }
         });
-        sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, false));
+        ScrollView sheetScroll = new ScrollView(this);
+        sheetScroll.setFillViewport(false);
+        sheetScroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.setContentView(BottomSheetDragHelper.wrap(sheet, sheetScroll, false));
         Window w = sheet.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setGravity(Gravity.BOTTOM);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
         if (isFinishing() || isDestroyed()) {
             if (!capturedBmp.isRecycled()) capturedBmp.recycle();
@@ -1598,9 +1603,10 @@ public class MainActivity extends Activity {
         String countdownSummary;
         if (nearest != null) {
             int d = nearest.daysRemainingFrom(java.util.Calendar.getInstance());
+            String cleanNearestTitle = DiscordMarkdown.strip(nearest.title);
             countdownSummary = d > 0
-                    ? ("⏳ " + nearest.title + " 剩 " + d + " 天")
-                    : (d == 0 ? ("🔥 今天就是 " + nearest.title + "！") : ("⏳ " + nearest.title + " 已結束"));
+                    ? ("⏳ " + cleanNearestTitle + " 剩 " + d + " 天")
+                    : (d == 0 ? ("🔥 今天就是 " + cleanNearestTitle + "！") : ("⏳ " + cleanNearestTitle + " 已結束"));
         } else {
             countdownSummary = "⏳ 尚未設定倒數";
         }
@@ -2330,9 +2336,9 @@ public class MainActivity extends Activity {
                    .append("header::before{content:'';position:absolute;top:-54px;right:-36px;width:190px;height:190px;border-radius:50%;background:radial-gradient(circle,rgba(56,189,248,0.22) 0%,rgba(250,204,21,0.08) 45%,transparent 72%);pointer-events:none;}")
                    .append(".header-inner{display:block !important;position:relative;z-index:1;overflow:visible !important;}")
                    .append(".header-inner>div:first-child{width:100% !important;}")
-                   .append("header h1{display:flex !important;align-items:center !important;gap:10px !important;font-size:21px !important;font-weight:700 !important;letter-spacing:0.06em !important;color:#F1F5F9 !important;}")
+                   .append("#site-title{display:flex !important;align-items:center !important;gap:10px !important;font-size:21px !important;font-weight:700 !important;letter-spacing:0.06em !important;color:#F1F5F9 !important;}")
                    .append("#site-title::before{content:'⚡ EE';display:inline-flex;align-items:center;justify-content:center;padding:4px 10px;border-radius:10px;background:rgba(11,19,43,0.72);border:1px solid rgba(250,204,21,0.58);color:#F8FAFC;font-size:12px;font-weight:800;letter-spacing:0.06em;box-shadow:0 2px 10px rgba(0,0,0,0.28),inset 0 1px 0 rgba(255,255,255,0.14);}")
-                   .append("header p{margin:10px 0 0 !important;padding:10px 13px !important;background:rgba(255,255,255,0.07) !important;border:1px solid rgba(255,255,255,0.12) !important;border-radius:13px !important;color:#CBD5E1 !important;font-size:12.5px !important;line-height:1.55 !important;backdrop-filter:blur(8px);}")
+                   .append("header p,#site-subtitle{margin:10px 0 0 !important;padding:10px 13px !important;background:rgba(255,255,255,0.07) !important;border:1px solid rgba(255,255,255,0.12) !important;border-radius:13px !important;color:#CBD5E1 !important;font-size:12.5px !important;line-height:1.55 !important;backdrop-filter:blur(8px);}")
                    .append(".header-actions{display:flex !important;flex-wrap:nowrap !important;overflow-x:auto !important;-webkit-overflow-scrolling:touch;gap:8px !important;width:calc(100% + 36px) !important;margin:10px -18px 0 !important;padding:6px 28px 16px 18px !important;scrollbar-width:none;-webkit-mask-image:linear-gradient(to right,#000 0%,#000 88%,transparent 100%);mask-image:linear-gradient(to right,#000 0%,#000 88%,transparent 100%);}")
                    .append(".header-actions::-webkit-scrollbar{display:none;}")
                    .append(".header-btn{border-radius:999px !important;padding:8px 14px !important;font-size:13px !important;font-weight:600 !important;white-space:nowrap !important;flex-shrink:0 !important;background:rgba(255,255,255,0.11) !important;border:1px solid rgba(255,255,255,0.18) !important;color:#F8FAFC !important;backdrop-filter:blur(8px);box-shadow:none !important;}")
@@ -2469,8 +2475,8 @@ public class MainActivity extends Activity {
             for (int i = 0; i < limit; i++) {
                 StudyHubStore.CountdownItem c = upcoming.get(i);
                 JSONObject o = new JSONObject();
-                o.put("title", c.title != null ? c.title : "");
-                o.put("motto", c.motto != null ? c.motto.trim() : "");
+                o.put("title", c.title != null ? DiscordMarkdown.strip(c.title) : "");
+                o.put("motto", c.motto != null ? DiscordMarkdown.strip(c.motto.trim()).replace('\n', ' ') : "");
                 o.put("date", c.formatDate());
                 o.put("days", c.daysRemainingFrom(today));
                 o.put("alertOn", c.alertEnabled);
@@ -2602,7 +2608,12 @@ public class MainActivity extends Activity {
                     + ".hyj-badge-admin{background:rgba(139,92,246,0.24) !important;color:#DDD6FE !important;}"
                     + ".hyj-divider{background:rgba(148,163,184,0.18) !important;}"
                     + "#hyj-notice-title{color:#F8FAFC !important;}"
-                    + "#hyj-notice-body{background:#1A243C !important;color:#E2E8F0 !important;border-color:rgba(148,163,184,0.24) !important;}";
+                    + "#hyj-notice-body{background:#1A243C !important;color:#E2E8F0 !important;border-color:rgba(148,163,184,0.24) !important;}"
+                    + ".hyj-md-btn{background:#1E293B !important;color:#E2E8F0 !important;border-color:#334155 !important;}"
+                    + ".hyj-md-btn-preview{background:#1E3A8A !important;color:#BFDBFE !important;border-color:#3B82F6 !important;}"
+                    + ".hyj-md-preview-box{background:#1A243C !important;color:#E2E8F0 !important;border-color:#3B82F6 !important;}"
+                    + ".hyj-md-code{background:rgba(148,163,184,0.22) !important;color:#F1F5F9 !important;}"
+                    + ".hyj-md-quote{background:rgba(59,130,246,0.14) !important;border-left-color:#60A5FA !important;}";
 
             boolean onAdmin = isAdminUrl(url);
             String darkCss;
@@ -2611,7 +2622,7 @@ public class MainActivity extends Activity {
                         "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
                         + "header{background:linear-gradient(160deg,#0E1525 0%,#152138 62%,#1B2D4E 100%) !important;box-shadow:0 12px 28px rgba(0,0,0,0.45) !important;border-bottom:1px solid rgba(255,255,255,0.06) !important;}"
                         + "header::before{background:radial-gradient(circle,rgba(56,189,248,0.14) 0%,rgba(250,204,21,0.05) 45%,transparent 72%) !important;}"
-                        + "header p{background:rgba(255,255,255,0.05) !important;border-color:rgba(255,255,255,0.09) !important;color:#94A3B8 !important;}"
+                        + "header p,#site-subtitle{background:rgba(255,255,255,0.05) !important;border-color:rgba(255,255,255,0.09) !important;color:#94A3B8 !important;}"
                         + ".header-btn{background:rgba(255,255,255,0.07) !important;border-color:rgba(255,255,255,0.12) !important;color:#E2E8F0 !important;}"
                         + ".header-btn-user{background:linear-gradient(135deg,#2563EB,#3B82F6) !important;border-color:rgba(147,197,253,0.32) !important;box-shadow:0 2px 8px rgba(37,99,235,0.24) !important;}"
                         + ".header-btn-admin{background:rgba(20,184,166,0.20) !important;border-color:rgba(45,212,191,0.35) !important;color:#99F6E4 !important;}"

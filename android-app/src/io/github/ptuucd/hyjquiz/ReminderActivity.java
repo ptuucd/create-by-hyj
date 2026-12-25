@@ -1169,6 +1169,7 @@ public class ReminderActivity extends Activity {
             tBtn.setPadding(dp(11), dp(5), dp(11), dp(5));
             tBtn.setOnClickListener(v -> {
                 templateState[0] = tpl[0];
+                DiscordMarkdownToolbar.exitPreviewIfActive(messageInput);
                 messageInput.setText(tpl[2]);
                 messageInput.setSelection(tpl[2].length());
             });
@@ -1183,6 +1184,7 @@ public class ReminderActivity extends Activity {
         clearTplBtn.setPadding(dp(11), dp(5), dp(11), dp(5));
         clearTplBtn.setOnClickListener(v -> {
             templateState[0] = "custom";
+            DiscordMarkdownToolbar.exitPreviewIfActive(messageInput);
             messageInput.setText("");
             messageInput.requestFocus();
         });
@@ -1198,7 +1200,7 @@ public class ReminderActivity extends Activity {
         LinearLayout.LayoutParams miLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         miLp.bottomMargin = dp(6);
-        form.addView(messageInput, miLp);
+        form.addView(DiscordMarkdownToolbar.wrapEditorWithToolbar(this, messageInput, darkMode), miLp);
 
         TextView mdHint = new TextView(this);
         mdHint.setText("✨ " + DiscordMarkdown.EDITOR_HINT);
@@ -1325,8 +1327,8 @@ public class ReminderActivity extends Activity {
             } catch (Throwable ignored) {
                 previewItem.repeatIntervalMinutes = 15;
             }
-            prevTitle.setText(ReminderManager.formatNotificationTitle(previewItem));
-            prevBody.setText(ReminderManager.formatNotificationBody(previewItem));
+            prevTitle.setText(DiscordMarkdown.renderNotification(ReminderManager.formatNotificationTitle(previewItem)));
+            prevBody.setText(DiscordMarkdown.renderNotification(ReminderManager.formatNotificationBody(previewItem)));
         };
 
         TextWatcher liveWatcher = new TextWatcher() {

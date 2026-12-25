@@ -247,6 +247,8 @@ public final class StudyHubStore {
     }
 
     // ===== 4. Sticky Notes =====
+    public static final int MAX_NOTE_IMAGES = 4;
+
     public static final class StickyNoteItem {
         public int id;
         public String title;
@@ -255,11 +257,53 @@ public final class StudyHubStore {
         public String colorKey;
         public boolean pinned;
         public long updatedMs;
-        public String imageFile; // optional attached image stored inside filesDir/study_photos/
+        public String imageFile; // legacy primary image alias (kept synced with imageFiles[0])
+        public List<String> imageFiles = new ArrayList<>(); // up to MAX_NOTE_IMAGES stored inside filesDir/study_photos/
+
+        public List<String> getNormalizedImageFiles() {
+            List<String> out = new ArrayList<>();
+            if (imageFiles != null) {
+                for (String f : imageFiles) {
+                    if (isValidNoteImageFileName(f) && !out.contains(f) && out.size() < MAX_NOTE_IMAGES) {
+                        out.add(f);
+                    }
+                }
+            }
+            if (out.isEmpty() && isValidNoteImageFileName(imageFile)) {
+                out.add(imageFile);
+            }
+            return out;
+        }
+
+        public void setImageFiles(List<String> files) {
+            List<String> clean = new ArrayList<>();
+            if (files != null) {
+                for (String f : files) {
+                    if (isValidNoteImageFileName(f) && !clean.contains(f) && clean.size() < MAX_NOTE_IMAGES) {
+                        clean.add(f);
+                    }
+                }
+            }
+            this.imageFiles = clean;
+            this.imageFile = clean.isEmpty() ? null : clean.get(0);
+        }
+
+        public List<String> getExistingImageFiles(Context ctx) {
+            List<String> existing = new ArrayList<>();
+            if (ctx == null) return existing;
+            for (String f : getNormalizedImageFiles()) {
+                File file = resolvePhotoFile(ctx, f);
+                if (file != null && file.exists() && file.length() > 0L) {
+                    existing.add(f);
+                }
+            }
+            return existing;
+        }
 
         JSONObject toJson() {
             JSONObject o = new JSONObject();
             try {
+                List<String> imgs = getNormalizedImageFiles();
                 o.put("id", id);
                 o.put("title", title != null ? title : "");
                 o.put("content", content != null ? content : "");
@@ -267,7 +311,10 @@ public final class StudyHubStore {
                 o.put("colorKey", colorKey != null ? colorKey : "amber");
                 o.put("pinned", pinned);
                 o.put("updatedMs", updatedMs);
-                o.put("imageFile", imageFile != null ? imageFile : "");
+                o.put("imageFile", imgs.isEmpty() ? "" : imgs.get(0));
+                JSONArray imgArr = new JSONArray();
+                for (String fn : imgs) imgArr.put(fn);
+                o.put("imageFiles", imgArr);
             } catch (Throwable ignored) {
             }
             return o;
@@ -282,8 +329,23 @@ public final class StudyHubStore {
             n.colorKey = o.optString("colorKey", "amber");
             n.pinned = o.optBoolean("pinned", false);
             n.updatedMs = o.optLong("updatedMs", 0L);
-            String img = o.optString("imageFile", "");
-            n.imageFile = (img == null || img.isEmpty()) ? null : img;
+            List<String> imgs = new ArrayList<>();
+            JSONArray imgArr = o.optJSONArray("imageFiles");
+            if (imgArr != null) {
+                for (int i = 0; i < imgArr.length(); i++) {
+                    String fn = imgArr.optString(i, "");
+                    if (isValidNoteImageFileName(fn) && !imgs.contains(fn) && imgs.size() < MAX_NOTE_IMAGES) {
+                        imgs.add(fn);
+                    }
+                }
+            }
+            if (imgs.isEmpty()) {
+                String legacy = o.optString("imageFile", "");
+                if (isValidNoteImageFileName(legacy)) {
+                    imgs.add(legacy);
+                }
+            }
+            n.setImageFiles(imgs);
             return n;
         }
     }
@@ -340,9 +402,21 @@ public final class StudyHubStore {
         return dir;
     }
 
-    /** Deletes an image previously stored in the study photo folder (used by sticky note attachments). */
+    /** Strict allowlist for sticky-note attachment filenames (isolates note_*.jpg from photo_*.jpg). */
+    public static boolean isValidNoteImageFileName(String name) {
+        if (name == null || name.length() < 10 || name.length() > 64) return false;
+        if (!name.startsWith("note_") || !name.endsWith(".jpg")) return false;
+        for (int i = 5; i < name.length() - 4; i++) {
+            char c = name.charAt(i);
+            if (!((c >= '0' && c <= '9') || c == '_')) return false;
+        }
+        return true;
+    }
+
+    /** Deletes a sticky-note attachment image previously stored in study_photos/ (never touches Photo Vault). */
     public static void deleteStoredImage(Context ctx, String fileName) {
         try {
+            if (!isValidNoteImageFileName(fileName)) return;
             File f = resolvePhotoFile(ctx, fileName);
             if (f != null && f.exists()) {
                 //noinspection ResultOfMethodCallIgnored
@@ -350,6 +424,36 @@ public final class StudyHubStore {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    /**
+     * Scans filesDir/study_photos/ for unreferenced note_*.jpg files (never touches Photo Vault photo_*.jpg)
+     * and deletes orphans older than {@code minAgeMs}. Pass 0 after backup restore to purge immediately.
+     */
+    public static synchronized int purgeOrphanNoteImages(Context ctx, long minAgeMs) {
+        if (ctx == null) return 0;
+        int deleted = 0;
+        try {
+            List<StickyNoteItem> notes = loadNotes(ctx);
+            java.util.Set<String> referenced = new java.util.HashSet<>();
+            for (StickyNoteItem n : notes) {
+                if (n != null) referenced.addAll(n.getNormalizedImageFiles());
+            }
+            File dir = getPhotosDir(ctx);
+            File[] files = dir.listFiles();
+            if (files == null) return 0;
+            long now = System.currentTimeMillis();
+            for (File f : files) {
+                if (f == null || !f.isFile()) continue;
+                String name = f.getName();
+                if (!isValidNoteImageFileName(name)) continue;
+                if (referenced.contains(name)) continue;
+                if (minAgeMs > 0L && (now - f.lastModified()) < minAgeMs) continue;
+                if (f.delete()) deleted++;
+            }
+        } catch (Throwable ignored) {
+        }
+        return deleted;
     }
 
     public static File resolvePhotoFile(Context ctx, String fileName) {
@@ -666,7 +770,9 @@ public final class StudyHubStore {
             if (n.id != id) {
                 arr.put(n.toJson());
             } else {
-                deleteStoredImage(ctx, n.imageFile);
+                for (String img : n.getNormalizedImageFiles()) {
+                    deleteStoredImage(ctx, img);
+                }
             }
         }
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

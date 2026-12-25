@@ -30,7 +30,12 @@ public final class ApkFileProvider extends ContentProvider {
     private static final String SHARE_CARD_FILE_NAME = "HYJ-Study-Card.png";
     private static final String SCRATCHPAD_FILE_NAME = "HYJ-Scratchpad-Note.png";
     private static final String FORTUNE_SLIP_FILE_NAME = "HYJ-Fortune-Slip.png";
+    private static final String NOTE_CARD_FILE_NAME = "HYJ-Note-Card.png";
     private static final String PNG_MIME = "image/png";
+
+    private static final String CAMERA_DIR_NAME = "camera_tmp";
+    private static final String CAMERA_CAPTURE_FILE_NAME = "HYJ-Camera-Capture.jpg";
+    private static final String JPEG_MIME = "image/jpeg";
 
     private static final String BACKUP_DIR_NAME = "backups";
     private static final String BACKUP_FILE_NAME = "HYJ-Quiz-Backup.hyjbackup";
@@ -85,6 +90,76 @@ public final class ApkFileProvider extends ContentProvider {
                 .authority(AUTHORITY)
                 .appendPath(SCRATCHPAD_FILE_NAME)
                 .build();
+    }
+
+    public static File getNoteCardFile(Context context) {
+        File dir = new File(context.getCacheDir(), SHARE_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return new File(dir, NOTE_CARD_FILE_NAME);
+    }
+
+    public static Uri getNoteCardUri(Context context) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath(NOTE_CARD_FILE_NAME)
+                .build();
+    }
+
+    public static File getCameraCaptureFile(Context context) {
+        File dir = new File(context.getCacheDir(), CAMERA_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return new File(dir, CAMERA_CAPTURE_FILE_NAME);
+    }
+
+    public static Uri getCameraCaptureUri(Context context) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath(CAMERA_CAPTURE_FILE_NAME)
+                .build();
+    }
+
+    public static File getCameraTempDir(Context context) {
+        File dir = new File(context.getCacheDir(), CAMERA_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    public static void cleanupCameraCaptureFile(Context context) {
+        try {
+            File f = getCameraCaptureFile(context);
+            if (f.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void cleanupAllCameraTempFiles(Context context) {
+        try {
+            File dir = new File(context.getCacheDir(), CAMERA_DIR_NAME);
+            if (!dir.exists() || !dir.isDirectory()) return;
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                if (f != null && f.isFile()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public static File getFortuneSlipFile(Context context) {
@@ -197,7 +272,7 @@ public final class ApkFileProvider extends ContentProvider {
         return segs.get(0);
     }
 
-    private File resolveStrictFile(Uri uri) throws FileNotFoundException {
+    private File resolveStrictFile(Uri uri, boolean allowMissingCameraFile) throws FileNotFoundException {
         Context ctx = getContext();
         if (ctx == null || uri == null) {
             throw new FileNotFoundException("Invalid provider context or URI");
@@ -205,6 +280,7 @@ public final class ApkFileProvider extends ContentProvider {
         String singleSeg = extractSinglePathSegment(uri);
         final File dir;
         final File file;
+        boolean isCameraTemp = false;
         if (UPDATE_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), UPDATE_DIR_NAME);
             file = new File(dir, UPDATE_FILE_NAME);
@@ -217,9 +293,20 @@ public final class ApkFileProvider extends ContentProvider {
         } else if (FORTUNE_SLIP_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
             file = new File(dir, FORTUNE_SLIP_FILE_NAME);
+        } else if (NOTE_CARD_FILE_NAME.equals(singleSeg)) {
+            dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
+            file = new File(dir, NOTE_CARD_FILE_NAME);
         } else if (BACKUP_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), BACKUP_DIR_NAME);
             file = new File(dir, BACKUP_FILE_NAME);
+        } else if (CAMERA_CAPTURE_FILE_NAME.equals(singleSeg)) {
+            dir = new File(ctx.getCacheDir(), CAMERA_DIR_NAME);
+            if (!dir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+            }
+            file = new File(dir, CAMERA_CAPTURE_FILE_NAME);
+            isCameraTemp = true;
         } else {
             throw new FileNotFoundException("Disallowed file path");
         }
@@ -233,6 +320,9 @@ public final class ApkFileProvider extends ContentProvider {
             throw fnfe;
         } catch (Throwable t) {
             throw new FileNotFoundException("Canonical path check failed");
+        }
+        if (isCameraTemp && allowMissingCameraFile) {
+            return file;
         }
         if (!file.exists() || !file.isFile() || file.length() <= 0L) {
             throw new FileNotFoundException("Requested file not found");
@@ -250,8 +340,12 @@ public final class ApkFileProvider extends ContentProvider {
         String seg = extractSinglePathSegment(uri);
         if (SHARE_CARD_FILE_NAME.equals(seg)
                 || SCRATCHPAD_FILE_NAME.equals(seg)
-                || FORTUNE_SLIP_FILE_NAME.equals(seg)) {
+                || FORTUNE_SLIP_FILE_NAME.equals(seg)
+                || NOTE_CARD_FILE_NAME.equals(seg)) {
             return PNG_MIME;
+        }
+        if (CAMERA_CAPTURE_FILE_NAME.equals(seg)) {
+            return JPEG_MIME;
         }
         if (BACKUP_FILE_NAME.equals(seg)) {
             return BACKUP_MIME;
@@ -266,7 +360,8 @@ public final class ApkFileProvider extends ContentProvider {
     public Cursor query(Uri uri, String[] projection, String selection,
                         String[] selectionArgs, String sortOrder) {
         try {
-            File file = resolveStrictFile(uri);
+            boolean isCamera = CAMERA_CAPTURE_FILE_NAME.equals(extractSinglePathSegment(uri));
+            File file = resolveStrictFile(uri, isCamera);
             String displayName = file.getName();
             String mimeType = getType(uri);
             String[] requested = (projection != null && projection.length > 0)
@@ -281,7 +376,7 @@ public final class ApkFileProvider extends ContentProvider {
                     validVals.add(displayName);
                 } else if (OpenableColumns.SIZE.equals(col)) {
                     validCols.add(col);
-                    validVals.add(file.length());
+                    validVals.add(file.exists() ? file.length() : 0L);
                 } else if ("mime_type".equals(col)) {
                     validCols.add(col);
                     validVals.add(mimeType);
@@ -297,10 +392,20 @@ public final class ApkFileProvider extends ContentProvider {
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        String seg = extractSinglePathSegment(uri);
+        if (CAMERA_CAPTURE_FILE_NAME.equals(seg)) {
+            if (mode == null || (!"r".equals(mode) && !"w".equals(mode)
+                    && !"wt".equals(mode) && !"rw".equals(mode) && !"rwt".equals(mode))) {
+                throw new SecurityException("Unsupported camera mode");
+            }
+            boolean isWrite = mode.contains("w");
+            File file = resolveStrictFile(uri, isWrite);
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));
+        }
         if (mode == null || !"r".equals(mode)) {
             throw new SecurityException("Read-only provider");
         }
-        File file = resolveStrictFile(uri);
+        File file = resolveStrictFile(uri, false);
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 

@@ -18,7 +18,9 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.graphics.Bitmap;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -62,7 +64,10 @@ public final class BackupRestoreManager {
 
     public static final String FORMAT_ID = "hyj_quiz_backup";
     public static final int SCHEMA_VERSION = 2;
-    private static final int MAX_BACKUP_BYTES = 4 * 1024 * 1024; // 4 MB safety cap
+    private static final int MAX_BACKUP_BYTES = 16 * 1024 * 1024; // 16 MB safety cap (supports embedded note images)
+    private static final int MAX_NOTE_IMAGES_RAW_BYTES = 3 * 1024 * 1024; // 3 MB raw JPEG budget across sticky note images
+    private static final String PREFS_UI = "hyj_app_ui_prefs";
+    private static final String KEY_BACKUP_INCLUDE_NOTE_IMAGES = "backup_include_note_images";
     private static final int KDF_ROUNDS = 2048;
     private static final int GCM_TAG_BITS = 128;
     private static final String APP_KDF_PEPPER = "HYJ_QUIZ_ACCT_BIND_V2::io.github.ptuucd.hyjquiz::2026";
@@ -109,14 +114,17 @@ public final class BackupRestoreManager {
         public final int bestStreak;
         public final int countdownCount;
         public final int noteCount;
+        public final int noteImageCount;
         public final int reminderCount;
         public final Map<String, Map<String, Object>> prefsByFile;
+        public final Map<String, String> noteImagesBase64;
 
         ParsedBackup(String appVersion, long exportedAtMs, String ownerHint,
                      String petName, int petLevel,
                      int unlockedLootCount, int unlockedBadgeCount, int bestStreak,
-                     int countdownCount, int noteCount, int reminderCount,
-                     Map<String, Map<String, Object>> prefsByFile) {
+                     int countdownCount, int noteCount, int noteImageCount, int reminderCount,
+                     Map<String, Map<String, Object>> prefsByFile,
+                     Map<String, String> noteImagesBase64) {
             this.appVersion = appVersion;
             this.exportedAtMs = exportedAtMs;
             this.ownerHint = ownerHint;
@@ -127,8 +135,10 @@ public final class BackupRestoreManager {
             this.bestStreak = bestStreak;
             this.countdownCount = countdownCount;
             this.noteCount = noteCount;
+            this.noteImageCount = noteImageCount;
             this.reminderCount = reminderCount;
             this.prefsByFile = prefsByFile;
+            this.noteImagesBase64 = noteImagesBase64 != null ? noteImagesBase64 : Collections.emptyMap();
         }
     }
 
@@ -201,6 +211,62 @@ public final class BackupRestoreManager {
     /**
      * Collects all supported user SharedPreferences and encrypts them bound to the logged-in account.
      */
+    public static boolean isBackupIncludeNoteImages(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            return ctx.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_BACKUP_INCLUDE_NOTE_IMAGES, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    public static void setBackupIncludeNoteImages(Context ctx, boolean include) {
+        if (ctx == null) return;
+        try {
+            ctx.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_BACKUP_INCLUDE_NOTE_IMAGES, include).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Map<String, String> collectCompressedNoteImagesBase64(Context ctx) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (ctx == null) return out;
+        int totalRaw = 0;
+        Set<String> seen = new HashSet<>();
+        List<StudyHubStore.StickyNoteItem> notes = StudyHubStore.loadNotes(ctx);
+        for (StudyHubStore.StickyNoteItem n : notes) {
+            if (n == null) continue;
+            for (String fn : n.getNormalizedImageFiles()) {
+                if (!StudyHubStore.isValidNoteImageFileName(fn) || !seen.add(fn)) continue;
+                File f = StudyHubStore.resolvePhotoFile(ctx, fn);
+                if (f == null || !f.exists() || f.length() <= 0L) continue;
+                byte[] jpegBytes = compressImageForBackup(f);
+                if (jpegBytes == null || jpegBytes.length == 0) continue;
+                if (totalRaw + jpegBytes.length > MAX_NOTE_IMAGES_RAW_BYTES) continue;
+                totalRaw += jpegBytes.length;
+                out.put(fn, base64Encode(jpegBytes));
+            }
+        }
+        return out;
+    }
+
+    private static byte[] compressImageForBackup(File file) {
+        Bitmap bmp = null;
+        try {
+            bmp = PhotoVaultController.decodeDownsampledFromFile(file, 960);
+            if (bmp == null) return null;
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(64 * 1024);
+            if (!bmp.compress(Bitmap.CompressFormat.JPEG, 76, baos)) return null;
+            return baos.toByteArray();
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+        }
+    }
+
     public static String exportLocalBackupJson(Context ctx) throws Exception {
         String accountId = getActiveAccountId(ctx);
         if (accountId.isEmpty()) {
@@ -245,13 +311,19 @@ public final class BackupRestoreManager {
                 summary.put("bestStreak", stats.bestStreak);
                 summary.put("countdownCount", StudyHubStore.loadCountdowns(ctx).size());
                 summary.put("noteCount", StudyHubStore.loadNotes(ctx).size());
-                summary.put("reminderCount", ReminderManager.loadReminders(ctx).size());
             }
         }
+        // Read ReminderManager outside STATE_LOCK to avoid lock-ordering inversion with ReminderManager.class
+        summary.put("reminderCount", ReminderManager.loadReminders(ctx).size());
+
+        Map<String, String> noteImagesBase64 = isBackupIncludeNoteImages(ctx)
+                ? collectCompressedNoteImagesBase64(ctx)
+                : Collections.emptyMap();
+        summary.put("noteImageCount", noteImagesBase64.size());
 
         return encodeEncryptedBackup(
                 allPrefs, summary, accountId, maskAccountHint(accountLabel),
-                UpdateChecker.getCurrentVersionName(ctx), System.currentTimeMillis());
+                UpdateChecker.getCurrentVersionName(ctx), System.currentTimeMillis(), noteImagesBase64);
     }
 
     /**
@@ -263,6 +335,16 @@ public final class BackupRestoreManager {
                                         String ownerHint,
                                         String appVersion,
                                         long exportedAtMs) throws Exception {
+        return encodeEncryptedBackup(allPrefs, summary, ownerAccountId, ownerHint, appVersion, exportedAtMs, null);
+    }
+
+    static String encodeEncryptedBackup(Map<String, Map<String, Object>> allPrefs,
+                                        JSONObject summary,
+                                        String ownerAccountId,
+                                        String ownerHint,
+                                        String appVersion,
+                                        long exportedAtMs,
+                                        Map<String, String> noteImagesBase64) throws Exception {
         String cleanOwner = normalizeAccountId(ownerAccountId);
         if (cleanOwner.isEmpty()) {
             throw new IllegalArgumentException("未登入 HYJ 帳號，無法建立加密備份");
@@ -316,6 +398,18 @@ public final class BackupRestoreManager {
         JSONObject innerPayload = new JSONObject();
         innerPayload.put("summary", summary != null ? summary : new JSONObject());
         innerPayload.put("prefs", prefsObj);
+        if (noteImagesBase64 != null && !noteImagesBase64.isEmpty()) {
+            JSONObject imgObj = new JSONObject();
+            TreeMap<String, String> sortedImgs = new TreeMap<>(noteImagesBase64);
+            for (Map.Entry<String, String> ie : sortedImgs.entrySet()) {
+                if (StudyHubStore.isValidNoteImageFileName(ie.getKey()) && ie.getValue() != null && !ie.getValue().isEmpty()) {
+                    imgObj.put(ie.getKey(), ie.getValue());
+                }
+            }
+            if (imgObj.length() > 0) {
+                innerPayload.put("noteImages", imgObj);
+            }
+        }
         byte[] plainBytes = innerPayload.toString().getBytes(StandardCharsets.UTF_8);
 
         SecureRandom rng = new SecureRandom();
@@ -336,7 +430,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.7.3");
+        root.put("appVersion", appVersion != null ? appVersion : "1.7.4");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);
@@ -465,6 +559,20 @@ public final class BackupRestoreManager {
         JSONObject summary = inner.optJSONObject("summary");
         if (summary == null) summary = new JSONObject();
 
+        Map<String, String> parsedNoteImages = new LinkedHashMap<>();
+        JSONObject imgObj = inner.optJSONObject("noteImages");
+        if (imgObj != null) {
+            Iterator<String> imgKeys = imgObj.keys();
+            while (imgKeys.hasNext()) {
+                String fn = imgKeys.next();
+                if (!StudyHubStore.isValidNoteImageFileName(fn)) continue;
+                String b64 = imgObj.optString(fn, "");
+                if (b64 != null && !b64.isEmpty()) {
+                    parsedNoteImages.put(fn, b64);
+                }
+            }
+        }
+
         return new ParsedBackup(
                 root.optString("appVersion", "未知"),
                 exportedAtMs,
@@ -476,8 +584,10 @@ public final class BackupRestoreManager {
                 summary.optInt("bestStreak", 0),
                 summary.optInt("countdownCount", 0),
                 summary.optInt("noteCount", 0),
+                parsedNoteImages.size(),
                 summary.optInt("reminderCount", 0),
-                parsedPrefs
+                parsedPrefs,
+                parsedNoteImages
         );
     }
 
@@ -488,28 +598,24 @@ public final class BackupRestoreManager {
     public static void applyBackup(Context ctx, ParsedBackup backup) {
         if (ctx == null || backup == null || backup.prefsByFile == null) return;
 
-        // 1. Cancel existing scheduled alarms & notifications before replacing reminder/countdown prefs
-        if (backup.prefsByFile.containsKey("hyj_reminders_prefs")) {
-            try {
-                List<ReminderManager.ReminderItem> oldReminders = ReminderManager.loadReminders(ctx);
-                for (ReminderManager.ReminderItem r : oldReminders) {
-                    if (r != null && r.id > 0) {
-                        ReminderManager.deleteReminder(ctx, r.id);
-                    }
+        // 1. Always cancel existing scheduled alarms & notifications before clearing/rewriting all whitelisted prefs
+        try {
+            List<ReminderManager.ReminderItem> oldReminders = ReminderManager.loadReminders(ctx);
+            for (ReminderManager.ReminderItem r : oldReminders) {
+                if (r != null && r.id > 0) {
+                    ReminderManager.deleteReminder(ctx, r.id);
                 }
-            } catch (Throwable ignored) {
             }
+        } catch (Throwable ignored) {
         }
-        if (backup.prefsByFile.containsKey("hyj_study_hub_prefs")) {
-            try {
-                List<StudyHubStore.CountdownItem> oldCountdowns = StudyHubStore.loadCountdowns(ctx);
-                for (StudyHubStore.CountdownItem c : oldCountdowns) {
-                    if (c != null && c.id > 0) {
-                        CountdownAlertManager.cancelForItem(ctx, c.id);
-                    }
+        try {
+            List<StudyHubStore.CountdownItem> oldCountdowns = StudyHubStore.loadCountdowns(ctx);
+            for (StudyHubStore.CountdownItem c : oldCountdowns) {
+                if (c != null && c.id > 0) {
+                    CountdownAlertManager.cancelForItem(ctx, c.id);
                 }
-            } catch (Throwable ignored) {
             }
+        } catch (Throwable ignored) {
         }
 
         // 2. Atomically restore all whitelisted preference files (clearing files omitted in older v2 backups too!)
@@ -552,6 +658,26 @@ public final class BackupRestoreManager {
                 StudyStatsManager.resetActiveSessionTimer();
             }
         }
+
+        // 3.5. Restore embedded sticky-note attachment images (strictly allowlisted note_*.jpg) & purge stale orphans
+        if (backup.noteImagesBase64 != null && !backup.noteImagesBase64.isEmpty()) {
+            File photosDir = StudyHubStore.getPhotosDir(ctx);
+            int totalWritten = 0;
+            for (Map.Entry<String, String> ie : backup.noteImagesBase64.entrySet()) {
+                String fn = ie.getKey();
+                if (!StudyHubStore.isValidNoteImageFileName(fn)) continue;
+                byte[] imgBytes = base64Decode(ie.getValue());
+                if (imgBytes == null || imgBytes.length == 0) continue;
+                if (totalWritten + imgBytes.length > MAX_NOTE_IMAGES_RAW_BYTES * 2) break;
+                try {
+                    File dst = new File(photosDir, fn);
+                    ApkFileProvider.writeAtomically(dst, imgBytes);
+                    totalWritten += imgBytes.length;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        StudyHubStore.purgeOrphanNoteImages(ctx, 0L);
 
         // 4. Reschedule restored alarms & refresh widget outside STATE_LOCK
         ReminderManager.rescheduleAll(ctx);
@@ -759,7 +885,12 @@ public final class BackupRestoreManager {
             int lootCount = GamificationManager.getUnlockedLootCount(activity);
             int badgeCount = GamificationManager.getUnlockedBadgeIds(activity).size();
             int cdCount = StudyHubStore.loadCountdowns(activity).size();
-            int noteCount = StudyHubStore.loadNotes(activity).size();
+            List<StudyHubStore.StickyNoteItem> allNotes = StudyHubStore.loadNotes(activity);
+            int noteCount = allNotes.size();
+            int noteImgCount = 0;
+            for (StudyHubStore.StickyNoteItem sn : allNotes) {
+                if (sn != null) noteImgCount += sn.getExistingImageFiles(activity).size();
+            }
             int remCount = ReminderManager.loadReminders(activity).size();
 
             LinearLayout card = new LinearLayout(activity);
@@ -782,7 +913,9 @@ public final class BackupRestoreManager {
                     + "• 🎁 盲盒圖鑑：" + lootCount + " / " + GamificationManager.BLIND_BOX_POOL.length
                     + " 款 ｜ 🏆 成就徽章：" + badgeCount + " / " + GamificationManager.BADGES.length + "\n"
                     + "• 🔥 最高連續打卡：" + stats.bestStreak + " 天（累計 " + stats.totalCheckInDays + " 天）\n"
-                    + "• 📚 學習資料：倒數 " + cdCount + " 個・便利貼 " + noteCount + " 則・提醒 " + remCount + " 個";
+                    + "• 📚 學習資料：倒數 " + cdCount + " 個・便利貼 " + noteCount + " 則"
+                    + (noteImgCount > 0 ? "（含 " + noteImgCount + " 張附圖）" : "")
+                    + "・提醒 " + remCount + " 個";
             TextView cardInfo = new TextView(activity);
             cardInfo.setText(summaryBody);
             cardInfo.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#334155"));
@@ -793,13 +926,30 @@ public final class BackupRestoreManager {
             ciLp.topMargin = dp(activity, 8);
             card.addView(cardInfo, ciLp);
 
+            LinearLayout imgOptRow = new LinearLayout(activity);
+            imgOptRow.setOrientation(LinearLayout.HORIZONTAL);
+            imgOptRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView imgOptLbl = new TextView(activity);
+            imgOptLbl.setText("🖼️ 備份同時封裝便利貼附圖（壓縮打包，換機不遺失）");
+            imgOptLbl.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#334155"));
+            imgOptLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            imgOptRow.addView(imgOptLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Switch imgOptSwitch = new Switch(activity);
+            imgOptSwitch.setChecked(isBackupIncludeNoteImages(activity));
+            imgOptSwitch.setOnCheckedChangeListener((bv, checked) -> setBackupIncludeNoteImages(activity, checked));
+            imgOptRow.addView(imgOptSwitch);
+            LinearLayout.LayoutParams ioLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ioLp.topMargin = dp(activity, 10);
+            card.addView(imgOptRow, ioLp);
+
             TextView noteHint = new TextView(activity);
-            noteHint.setText("※ 採用 AES-256-GCM 帳號加密，防跨帳號複製與竄改；重點圖庫與便利貼附圖保留於本機，不納入加密備份檔。");
+            noteHint.setText("※ 採用 AES-256-GCM 帳號加密，防跨帳號複製與竄改；重點圖庫原圖保留於本機相簿，還原時自動清理舊便利貼孤兒圖檔。");
             noteHint.setTextColor(Color.parseColor(dark ? "#64748B" : "#94A3B8"));
             noteHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             LinearLayout.LayoutParams nhLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            nhLp.topMargin = dp(activity, 8);
+            nhLp.topMargin = dp(activity, 6);
             card.addView(noteHint, nhLp);
 
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
@@ -909,7 +1059,9 @@ public final class BackupRestoreManager {
                     + "• 🐾 EE 寵物：" + backup.petName + "（Lv." + backup.petLevel + "）\n"
                     + "• 🎁 盲盒造型：" + backup.unlockedLootCount + " 款 ｜ 🏆 成就：" + backup.unlockedBadgeCount + " 枚\n"
                     + "• 🔥 最高連續打卡：" + backup.bestStreak + " 天\n"
-                    + "• 📚 倒數 " + backup.countdownCount + " 個・便利貼 " + backup.noteCount + " 則・提醒 " + backup.reminderCount + " 個\n\n"
+                    + "• 📚 倒數 " + backup.countdownCount + " 個・便利貼 " + backup.noteCount + " 則"
+                    + (backup.noteImageCount > 0 ? "（含 " + backup.noteImageCount + " 張附圖）" : "")
+                    + "・提醒 " + backup.reminderCount + " 個\n\n"
                     + "⚠️ 還原後將以這份備份覆蓋本機目前的寵物養成、盲盒、清單與提醒紀錄。";
 
             TextView info = new TextView(activity);
@@ -1033,6 +1185,48 @@ public final class BackupRestoreManager {
             hex[i * 2 + 1] = digits[v & 0x0F];
         }
         return new String(hex);
+    }
+
+    private static final char[] B64_ENC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toCharArray();
+    private static final int[] B64_DEC = new int[128];
+    static {
+        Arrays.fill(B64_DEC, -1);
+        for (int i = 0; i < B64_ENC.length; i++) B64_DEC[B64_ENC[i]] = i;
+    }
+
+    static String base64Encode(byte[] data) {
+        if (data == null || data.length == 0) return "";
+        StringBuilder sb = new StringBuilder(((data.length + 2) / 3) * 4);
+        int i = 0;
+        while (i < data.length) {
+            int b0 = data[i++] & 0xFF;
+            int b1 = (i < data.length) ? (data[i++] & 0xFF) : -1;
+            int b2 = (i < data.length) ? (data[i++] & 0xFF) : -1;
+            sb.append(B64_ENC[b0 >>> 2]);
+            sb.append(B64_ENC[((b0 & 0x03) << 4) | (b1 >= 0 ? (b1 >>> 4) : 0)]);
+            sb.append(b1 >= 0 ? B64_ENC[((b1 & 0x0F) << 2) | (b2 >= 0 ? (b2 >>> 6) : 0)] : '=');
+            sb.append(b2 >= 0 ? B64_ENC[b2 & 0x3F] : '=');
+        }
+        return sb.toString();
+    }
+
+    static byte[] base64Decode(String s) {
+        if (s == null || s.isEmpty()) return null;
+        int len = s.length();
+        ByteArrayOutputStream out = new ByteArrayOutputStream((len * 3) / 4);
+        int buf = 0, bits = 0;
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c == '=' || c == '\n' || c == '\r' || c == ' ') continue;
+            if (c >= 128 || B64_DEC[c] < 0) return null;
+            buf = (buf << 6) | B64_DEC[c];
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                out.write((buf >>> bits) & 0xFF);
+            }
+        }
+        return out.toByteArray();
     }
 
     private static byte[] hexToBytes(String s) {

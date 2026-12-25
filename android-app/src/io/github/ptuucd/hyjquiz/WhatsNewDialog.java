@@ -34,12 +34,12 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🖼️", "#DBEAFE", "重點便利貼支援上傳圖片與全螢幕縮放",
-                    "新增與編輯考前重點便利貼時可直接從相簿附加圖片（自動壓縮節省空間），卡片與全文預覽可直接點開雙指縮放檢視，更換或刪除便利貼也會同步清理舊圖檔！"},
-            {"✨", "#DCFCE7", "全站與 App 支援 Discord 風格排版語法",
-                    "便利貼、倒數牌、讀書清單、考程表、課表、圖庫備註、自訂提醒與公告通知全面支援 # / ## / ### 標題（井字號後加空格）、- 清單、**粗體**、*斜體*、***粗斜體***、__底線__ 與 ----- 分隔線！"},
-            {"📖", "#FEF3C7", "便利貼全文閱讀卡片＋智慧搜尋升級",
-                    "點開便利貼即可舒適瀏覽完整排版內容與附圖，原字儲存、編輯無損，搜尋同時比對排版前後文字，找公式口訣更順手。"}
+            {"⌨️", "#DBEAFE", "Discord 語法一鍵工具列＋即時預覽＋新語法",
+                    "便利貼、提醒、錯題備註與網站輸入區全面加上快捷排版列與「👁️ 預覽」即時切換，同步新增 `公式／程式碼`、> 引用與 ~~刪除線~~！"},
+            {"📸", "#DCFCE7", "便利貼升級 4 圖附件、直接拍照＋一鍵分享重點圖卡",
+                    "每張便利貼可附最多 4 張圖（支援相簿多選、直接拍照或從錯題圖庫挑選），全螢幕支援上下張切換縮放，並可一鍵產出高解析重點圖卡分享給同學！"},
+            {"🔒", "#FEF3C7", "換機加密備份含附圖＋桌面電寶相容模式＋全 App 穩定性強化",
+                    "加密備份可選一併打包便利貼附圖並自動清理孤兒圖檔；桌面小工具新增相容模式開關防止特定手機空白，並完成全 App 併發鎖定、深色模式與安全檢修。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -77,7 +77,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 31L;
+        return 32L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

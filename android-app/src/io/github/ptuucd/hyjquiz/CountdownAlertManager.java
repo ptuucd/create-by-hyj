@@ -242,7 +242,7 @@ public final class CountdownAlertManager {
                 return null;
             }
             prefs.edit().putString(KEY_LAST_INAPP_KEY, key).apply();
-            return formatAlertTitle(candidate.title, candidateDays);
+            return formatAlertTitle(DiscordMarkdown.strip(candidate.title), candidateDays);
         } catch (Throwable ignored) {
             return null;
         }

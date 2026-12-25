@@ -69,6 +69,7 @@ public final class FunArcadeManager {
     private static final String KEY_UNLOCKED_WIDGET_SKINS = "unlocked_widget_skins_json";
     private static final String KEY_SELECTED_WIDGET_SKIN = "selected_widget_skin";
     private static final String KEY_WIDGET_ANIM_ENABLED = "widget_anim_enabled";
+    private static final String KEY_WIDGET_COMPAT_BITMAP = "widget_compat_bitmap_mode";
     private static final String KEY_WIDGET_SHOW_FORTUNE = "widget_show_fortune";
 
     public static final int MAX_COINS = 999_999;
@@ -1284,6 +1285,32 @@ public final class FunArcadeManager {
             }
         }
         HYJHomeWidgetProvider.requestUpdate(ctx);
+    }
+
+    public static boolean isWidgetCompatBitmapMode(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return false;
+            try {
+                return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getBoolean(KEY_WIDGET_COMPAT_BITMAP, false);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+    }
+
+    public static void setWidgetCompatBitmapMode(Context ctx, boolean enabled) {
+        if (ctx == null) return;
+        synchronized (EEPetManager.STATE_LOCK) {
+            try {
+                ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_WIDGET_COMPAT_BITMAP, enabled)
+                        .apply();
+            } catch (Throwable ignored) {
+            }
+        }
+        HYJHomeWidgetProvider.requestForceUpdate(ctx);
     }
 
     public static boolean isWidgetFortuneEnabled(Context ctx) {

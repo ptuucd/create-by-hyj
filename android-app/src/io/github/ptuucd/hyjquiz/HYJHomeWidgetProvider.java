@@ -542,34 +542,37 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
             String cachedSig = cachePrefs.getString(sigKey, "");
             long cachedGen = cachePrefs.getLong(genKey, 0L);
 
+            boolean compatBitmapMode = FunArcadeManager.isWidgetCompatBitmapMode(ctx);
             Uri[] frameUris = null;
             long activeGen = 0L;
             long prevGenToPrune = 0L;
 
-            if (!forceRedraw && visualSig.equals(cachedSig) && cachedGen > 0L
-                    && WidgetFrameProvider.allFramesPresent(ctx, appWidgetId, cachedGen, frameCount)) {
-                frameUris = new Uri[frameCount];
-                for (int i = 0; i < frameCount; i++) {
-                    frameUris[i] = WidgetFrameProvider.buildFrameUri(appWidgetId, cachedGen, i);
-                }
-                activeGen = cachedGen;
-            } else {
-                final long newGen = Math.max(cachedGen + 1L, System.currentTimeMillis());
-                final Uri[] built = new Uri[frameCount];
-                int written = EEPetView.renderWidgetShowcaseFramesStreaming(
-                        ctx, pet, renderW, renderH, frameCount, roomDecorMask,
-                        (idx, bmp) -> {
-                            Uri uri = WidgetFrameProvider.writeFramePng(ctx, appWidgetId, newGen, idx, bmp);
-                            if (uri == null) return false;
-                            built[idx] = uri;
-                            return true;
-                        });
-                if (written == frameCount) {
-                    frameUris = built;
-                    activeGen = newGen;
-                    prevGenToPrune = cachedGen;
+            if (!compatBitmapMode) {
+                if (!forceRedraw && visualSig.equals(cachedSig) && cachedGen > 0L
+                        && WidgetFrameProvider.allFramesPresent(ctx, appWidgetId, cachedGen, frameCount)) {
+                    frameUris = new Uri[frameCount];
+                    for (int i = 0; i < frameCount; i++) {
+                        frameUris[i] = WidgetFrameProvider.buildFrameUri(appWidgetId, cachedGen, i);
+                    }
+                    activeGen = cachedGen;
                 } else {
-                    WidgetFrameProvider.pruneWidgetFrames(ctx, appWidgetId, cachedGen, -1L);
+                    final long newGen = Math.max(cachedGen + 1L, System.currentTimeMillis());
+                    final Uri[] built = new Uri[frameCount];
+                    int written = EEPetView.renderWidgetShowcaseFramesStreaming(
+                            ctx, pet, renderW, renderH, frameCount, roomDecorMask,
+                            (idx, bmp) -> {
+                                Uri uri = WidgetFrameProvider.writeFramePng(ctx, appWidgetId, newGen, idx, bmp);
+                                if (uri == null) return false;
+                                built[idx] = uri;
+                                return true;
+                            });
+                    if (written == frameCount) {
+                        frameUris = built;
+                        activeGen = newGen;
+                        prevGenToPrune = cachedGen;
+                    } else {
+                        WidgetFrameProvider.pruneWidgetFrames(ctx, appWidgetId, cachedGen, -1L);
+                    }
                 }
             }
 
