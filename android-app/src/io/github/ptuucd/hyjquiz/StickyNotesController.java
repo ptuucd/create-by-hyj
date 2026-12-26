@@ -75,7 +75,11 @@ final class StickyNotesController {
     private final StudyHubActivity host;
     private final PhotoVaultController photoVault;
     private LinearLayout notesListHolder;
+    private LinearLayout noteBatchBarHolder;
     private String noteSearchQuery = "";
+    private String selectedNoteFilter = "全部";
+    private boolean batchMode = false;
+    private final Set<Integer> selectedNoteIds = new HashSet<>();
     private PendingImageSink activeImageSink;
 
     StickyNotesController(StudyHubActivity host, PhotoVaultController photoVault) {
@@ -85,11 +89,16 @@ final class StickyNotesController {
 
     void clearTransientState() {
         notesListHolder = null;
+        noteBatchBarHolder = null;
+        batchMode = false;
+        selectedNoteIds.clear();
     }
 
     void onDestroy() {
         activeImageSink = null;
         notesListHolder = null;
+        noteBatchBarHolder = null;
+        selectedNoteIds.clear();
         ApkFileProvider.cleanupAllCameraTempFiles(host);
     }
 
@@ -124,6 +133,11 @@ final class StickyNotesController {
     }
 
     void renderNotesTab() {
+        // Search row + Batch mode toggle
+        LinearLayout searchRow = new LinearLayout(host);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+
         EditText searchEt = host.createStyledInput("🔍 搜尋標題、科目或公式關鍵字...", noteSearchQuery);
         searchEt.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -134,7 +148,52 @@ final class StickyNotesController {
                 populateNotesList();
             }
         });
-        host.contentContainer.addView(searchEt, host.createMarginLp(0, 0, 0, host.dp(12)));
+        searchRow.addView(searchEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button batchToggle = host.createSmallChipButton(batchMode ? "完成" : "☑️ 批次", batchMode);
+        batchToggle.setOnClickListener(v -> {
+            batchMode = !batchMode;
+            if (!batchMode) selectedNoteIds.clear();
+            host.renderActiveTab();
+        });
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btLp.leftMargin = host.dp(8);
+        searchRow.addView(batchToggle, btLp);
+        host.contentContainer.addView(searchRow, host.createMarginLp(0, 0, 0, host.dp(9)));
+
+        // Subject + smart filter chips
+        HorizontalScrollView fScroll = new HorizontalScrollView(host);
+        fScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout fRow = new LinearLayout(host);
+        fRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        List<String> filterOpts = new ArrayList<>();
+        filterOpts.add("全部");
+        filterOpts.add("📌 已置頂");
+        filterOpts.add("🖼️ 含附圖");
+        for (String s : StudyHubStore.SUBJECT_PRESETS) filterOpts.add(s);
+
+        for (int i = 0; i < filterOpts.size(); i++) {
+            final String f = filterOpts.get(i);
+            TextView chip = host.createSelectableChip(f, f.equals(selectedNoteFilter));
+            chip.setOnClickListener(v -> {
+                selectedNoteFilter = f;
+                host.renderActiveTab();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < filterOpts.size() - 1) lp.rightMargin = host.dp(6);
+            fRow.addView(chip, lp);
+        }
+        fScroll.addView(fRow);
+        host.contentContainer.addView(fScroll, host.createMarginLp(0, 0, 0, host.dp(10)));
+
+        // Dynamic batch action bar container
+        noteBatchBarHolder = new LinearLayout(host);
+        noteBatchBarHolder.setOrientation(LinearLayout.VERTICAL);
+        host.contentContainer.addView(noteBatchBarHolder, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         notesListHolder = new LinearLayout(host);
         notesListHolder.setOrientation(LinearLayout.VERTICAL);
@@ -151,6 +210,14 @@ final class StickyNotesController {
         String q = noteSearchQuery.toLowerCase(Locale.ROOT);
         List<StudyHubStore.StickyNoteItem> filtered = new ArrayList<>();
         for (StudyHubStore.StickyNoteItem n : all) {
+            if ("📌 已置頂".equals(selectedNoteFilter) && !n.pinned) continue;
+            if ("🖼️ 含附圖".equals(selectedNoteFilter) && n.getExistingImageFiles(host).isEmpty()) continue;
+            if (!"全部".equals(selectedNoteFilter)
+                    && !"📌 已置頂".equals(selectedNoteFilter)
+                    && !"🖼️ 含附圖".equals(selectedNoteFilter)
+                    && !selectedNoteFilter.equals(n.subject)) {
+                continue;
+            }
             if (q.isEmpty()
                     || (n.title != null && (n.title.toLowerCase(Locale.ROOT).contains(q)
                         || DiscordMarkdown.strip(n.title).toLowerCase(Locale.ROOT).contains(q)))
@@ -161,13 +228,23 @@ final class StickyNotesController {
             }
         }
 
+        renderNoteBatchBar(filtered);
+
         if (filtered.isEmpty()) {
+            String emptyTitle;
+            if (all.isEmpty()) {
+                emptyTitle = "還沒有任何考前重點便利貼";
+            } else if (!noteSearchQuery.isEmpty()) {
+                emptyTitle = "找不到符合「" + noteSearchQuery + "」的便利貼";
+            } else {
+                emptyTitle = "「" + selectedNoteFilter + "」目前沒有便利貼";
+            }
             notesListHolder.addView(host.createEmptyStateCard(
                     "🗒️",
-                    all.isEmpty() ? "還沒有任何考前重點便利貼" : "找不到符合「" + noteSearchQuery + "」的便利貼",
+                    emptyTitle,
                     all.isEmpty()
-                            ? "把容易忘的公式、腳位表、考前重點記在這裡，支援最多 4 張附圖、直接拍照、Discord 排版、分享重點圖卡與瞬搜！"
-                            : "換個關鍵字試試，或按右下角新增一張新的便利貼。",
+                            ? "把容易忘的公式、腳位表、考前重點記在這裡，支援最多 4 張附圖、直接拍照、Discord 排版、批次整理、分享重點圖卡與瞬搜！"
+                            : "切換篩選條件或換個關鍵字試試，或按右下角新增便利貼。",
                     "＋ 新增重點便利貼",
                     v -> showNoteEditor(null)
             ));
@@ -175,6 +252,7 @@ final class StickyNotesController {
         }
 
         for (final StudyHubStore.StickyNoteItem note : filtered) {
+            final boolean isSelected = batchMode && selectedNoteIds.contains(note.id);
             String[] theme = StudyHubStore.resolveNoteColorTheme(note.colorKey);
             String bgHex = host.darkMode ? theme[5] : theme[2];
             String strokeHex = host.darkMode ? theme[6] : theme[3];
@@ -186,13 +264,38 @@ final class StickyNotesController {
             GradientDrawable cBg = new GradientDrawable();
             cBg.setColor(Color.parseColor(bgHex));
             cBg.setCornerRadius(host.dp(16));
-            cBg.setStroke(host.dp(1), Color.parseColor(strokeHex));
+            cBg.setStroke(host.dp(isSelected ? 2 : 1),
+                    isSelected ? Color.parseColor("#3B82F6") : Color.parseColor(strokeHex));
             card.setBackground(cBg);
-            card.setOnClickListener(v -> showNoteDetailSheet(note));
+            card.setOnClickListener(v -> {
+                if (batchMode) {
+                    toggleNoteSelection(note.id);
+                } else {
+                    showNoteDetailSheet(note);
+                }
+            });
+            card.setOnLongClickListener(v -> {
+                if (!batchMode) {
+                    batchMode = true;
+                    selectedNoteIds.clear();
+                    selectedNoteIds.add(note.id);
+                    host.renderActiveTab();
+                } else {
+                    toggleNoteSelection(note.id);
+                }
+                return true;
+            });
 
             LinearLayout headRow = new LinearLayout(host);
             headRow.setOrientation(LinearLayout.HORIZONTAL);
             headRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            if (batchMode) {
+                TextView chk = new TextView(host);
+                chk.setText(isSelected ? "☑️" : "⬜");
+                chk.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                headRow.addView(chk, host.createMarginLp(0, 0, host.dp(8), 0));
+            }
 
             TextView subjPill = new TextView(host);
             subjPill.setText((note.pinned ? "📌 " : "") + note.subject);
@@ -207,13 +310,15 @@ final class StickyNotesController {
             headRow.addView(subjPill);
             headRow.addView(new View(host), new LinearLayout.LayoutParams(0, 1, 1f));
 
-            Button pinBtn = host.createSmallChipButton(note.pinned ? "取消置頂" : "📌 置頂", false);
-            pinBtn.setOnClickListener(v -> {
-                note.pinned = !note.pinned;
-                StudyHubStore.saveNote(host, note, false);
-                populateNotesList();
-            });
-            headRow.addView(pinBtn);
+            if (!batchMode) {
+                Button pinBtn = host.createSmallChipButton(note.pinned ? "取消置頂" : "📌 置頂", false);
+                pinBtn.setOnClickListener(v -> {
+                    note.pinned = !note.pinned;
+                    StudyHubStore.saveNote(host, note, false);
+                    populateNotesList();
+                });
+                headRow.addView(pinBtn);
+            }
             card.addView(headRow);
 
             if (note.title != null && !note.title.trim().isEmpty()) {
@@ -242,50 +347,216 @@ final class StickyNotesController {
                         host.createMarginLp(0, host.dp(4), 0, host.dp(10)));
             }
 
-            LinearLayout footRow = new LinearLayout(host);
-            footRow.setOrientation(LinearLayout.HORIZONTAL);
-            footRow.setGravity(Gravity.END);
+            if (!batchMode) {
+                LinearLayout footRow = new LinearLayout(host);
+                footRow.setOrientation(LinearLayout.HORIZONTAL);
+                footRow.setGravity(Gravity.END);
 
-            Button shareBtn = host.createSmallChipButton("📤 圖卡", false);
-            shareBtn.setOnClickListener(v -> StickyNoteCardExporter.shareNoteCardAsync(host, note, host.darkMode));
-            footRow.addView(shareBtn);
+                Button shareBtn = host.createSmallChipButton("📤 圖卡", false);
+                shareBtn.setOnClickListener(v -> StickyNoteCardExporter.shareNoteCardAsync(host, note, host.darkMode));
+                footRow.addView(shareBtn);
 
-            Button copyBtn = host.createSmallChipButton("📋 複製", false);
-            copyBtn.setOnClickListener(v -> copyTextToClipboard(
-                    (note.title != null && !note.title.isEmpty() ? note.title + "\n" : "") + note.content));
-            LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cpLp.leftMargin = host.dp(6);
-            footRow.addView(copyBtn, cpLp);
+                Button copyBtn = host.createSmallChipButton("📋 複製", false);
+                copyBtn.setOnClickListener(v -> copyTextToClipboard(
+                        (note.title != null && !note.title.isEmpty() ? note.title + "\n" : "") + note.content));
+                LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cpLp.leftMargin = host.dp(6);
+                footRow.addView(copyBtn, cpLp);
 
-            Button editBtn = host.createSmallChipButton("✏️ 編輯", false);
-            editBtn.setOnClickListener(v -> showNoteEditor(note));
-            LinearLayout.LayoutParams edLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            edLp.leftMargin = host.dp(6);
-            footRow.addView(editBtn, edLp);
+                Button editBtn = host.createSmallChipButton("✏️ 編輯", false);
+                editBtn.setOnClickListener(v -> showNoteEditor(note));
+                LinearLayout.LayoutParams edLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                edLp.leftMargin = host.dp(6);
+                footRow.addView(editBtn, edLp);
 
-            Button delBtn = host.createSmallChipButton("🗑️", true);
-            delBtn.setOnClickListener(v -> host.showConfirmDeleteSheet(
-                    "刪除便利貼",
-                    "確定要刪除這張重點便利貼嗎？" + (!imgs.isEmpty() ? "（" + imgs.size() + " 張附圖也會一併移除）" : ""),
-                    () -> {
-                        if (host.thumbCache != null) {
-                            for (String fn : note.getNormalizedImageFiles()) {
-                                host.thumbCache.remove(fn);
+                Button delBtn = host.createSmallChipButton("🗑️", true);
+                delBtn.setOnClickListener(v -> host.showConfirmDeleteSheet(
+                        "刪除便利貼",
+                        "確定要刪除這張重點便利貼嗎？" + (!imgs.isEmpty() ? "（" + imgs.size() + " 張附圖也會一併移除）" : ""),
+                        () -> {
+                            if (host.thumbCache != null) {
+                                for (String fn : note.getNormalizedImageFiles()) {
+                                    host.thumbCache.remove(fn);
+                                }
                             }
-                        }
-                        StudyHubStore.deleteNote(host, note.id);
-                        populateNotesList();
-                    }));
-            LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dlLp.leftMargin = host.dp(6);
-            footRow.addView(delBtn, dlLp);
+                            StudyHubStore.deleteNote(host, note.id);
+                            populateNotesList();
+                        }));
+                LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dlLp.leftMargin = host.dp(6);
+                footRow.addView(delBtn, dlLp);
 
-            card.addView(footRow);
+                card.addView(footRow);
+            }
             notesListHolder.addView(card, host.createMarginLp(0, 0, 0, host.dp(11)));
         }
+    }
+
+    private void toggleNoteSelection(int id) {
+        if (selectedNoteIds.contains(id)) selectedNoteIds.remove(id);
+        else selectedNoteIds.add(id);
+        populateNotesList();
+    }
+
+    private void renderNoteBatchBar(final List<StudyHubStore.StickyNoteItem> visible) {
+        if (noteBatchBarHolder == null) return;
+        noteBatchBarHolder.removeAllViews();
+        if (!batchMode) return;
+
+        LinearLayout bar = new LinearLayout(host);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setPadding(host.dp(12), host.dp(10), host.dp(12), host.dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(host.darkMode ? "#162544" : "#EFF6FF"));
+        bg.setCornerRadius(host.dp(14));
+        bg.setStroke(host.dp(1), Color.parseColor(host.darkMode ? "#3B82F6" : "#93C5FD"));
+        bar.setBackground(bg);
+
+        LinearLayout top = new LinearLayout(host);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView countTv = new TextView(host);
+        countTv.setText("☑️ 批次整理：已選 " + selectedNoteIds.size() + " / " + visible.size() + " 張");
+        countTv.setTextColor(host.textPrimary());
+        countTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        countTv.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(countTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        boolean allSelected = !visible.isEmpty() && selectedNoteIds.size() >= visible.size();
+        Button selAllBtn = host.createSmallChipButton(allSelected ? "取消全選" : "全選", false);
+        selAllBtn.setOnClickListener(v -> {
+            if (allSelected) {
+                selectedNoteIds.clear();
+            } else {
+                for (StudyHubStore.StickyNoteItem n : visible) selectedNoteIds.add(n.id);
+            }
+            populateNotesList();
+        });
+        top.addView(selAllBtn);
+        bar.addView(top);
+
+        HorizontalScrollView actScroll = new HorizontalScrollView(host);
+        actScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout actRow = new LinearLayout(host);
+        actRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button subjBtn = host.createSmallChipButton("🏷️ 改科目", false);
+        subjBtn.setOnClickListener(v -> showBatchNoteSubjectSheet());
+        actRow.addView(subjBtn, host.createMarginLp(0, 0, host.dp(6), 0));
+
+        Button colorBtn = host.createSmallChipButton("🎨 改底色", false);
+        colorBtn.setOnClickListener(v -> showBatchNoteColorSheet());
+        actRow.addView(colorBtn, host.createMarginLp(0, 0, host.dp(6), 0));
+
+        Button exportBtn = host.createSmallChipButton("📤 匯出總複習卡", false);
+        exportBtn.setOnClickListener(v -> {
+            List<StudyHubStore.StickyNoteItem> picked = collectSelectedNotes(visible);
+            if (picked.isEmpty()) {
+                Toast.makeText(host, "請先勾選至少 1 張便利貼", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            StickyNoteCardExporter.shareBatchReviewCardsAsync(host, picked, host.darkMode);
+        });
+        actRow.addView(exportBtn, host.createMarginLp(0, 0, host.dp(6), 0));
+
+        Button delBtn = host.createSmallChipButton("🗑️ 批次刪除", true);
+        delBtn.setOnClickListener(v -> {
+            if (selectedNoteIds.isEmpty()) {
+                Toast.makeText(host, "請先勾選要刪除的便利貼", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            final int cnt = selectedNoteIds.size();
+            host.showConfirmDeleteSheet(
+                    "批次刪除便利貼",
+                    "確定要刪除已勾選的 " + cnt + " 張便利貼（含所有附圖）嗎？",
+                    () -> {
+                        Set<Integer> toDel = new HashSet<>(selectedNoteIds);
+                        if (host.thumbCache != null) {
+                            for (StudyHubStore.StickyNoteItem n : visible) {
+                                if (toDel.contains(n.id)) {
+                                    for (String fn : n.getNormalizedImageFiles()) host.thumbCache.remove(fn);
+                                }
+                            }
+                        }
+                        int removed = StudyHubStore.batchDeleteNotes(host, toDel);
+                        selectedNoteIds.clear();
+                        batchMode = false;
+                        Toast.makeText(host, "已刪除 " + removed + " 張便利貼", Toast.LENGTH_SHORT).show();
+                        host.renderActiveTab();
+                    });
+        });
+        actRow.addView(delBtn);
+        actScroll.addView(actRow);
+        bar.addView(actScroll, host.createMarginLp(0, host.dp(8), 0, 0));
+
+        noteBatchBarHolder.addView(bar, host.createMarginLp(0, 0, 0, host.dp(10)));
+    }
+
+    private List<StudyHubStore.StickyNoteItem> collectSelectedNotes(List<StudyHubStore.StickyNoteItem> visible) {
+        List<StudyHubStore.StickyNoteItem> out = new ArrayList<>();
+        for (StudyHubStore.StickyNoteItem n : visible) {
+            if (selectedNoteIds.contains(n.id)) out.add(n);
+        }
+        return out;
+    }
+
+    private void showBatchNoteSubjectSheet() {
+        if (selectedNoteIds.isEmpty()) {
+            Toast.makeText(host, "請先勾選至少 1 張便利貼", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Dialog sheet = host.createBottomSheetDialog();
+        LinearLayout root = host.createSheetRoot();
+        root.addView(host.createSheetTitle("🏷️ 批次修改科目（" + selectedNoteIds.size() + " 張）"));
+        final String[] picked = {StudyHubStore.SUBJECT_PRESETS[0]};
+        root.addView(host.createSubjectSelectorScroll(picked, null), host.createMarginLp(0, host.dp(8), 0, host.dp(14)));
+        root.addView(host.createSheetButtonRow(sheet, "套用新科目", () -> {
+            int n = StudyHubStore.batchUpdateNotes(host, new HashSet<>(selectedNoteIds), picked[0], null);
+            sheet.dismiss();
+            Toast.makeText(host, "已將 " + n + " 張便利貼移至「" + picked[0] + "」", Toast.LENGTH_SHORT).show();
+            populateNotesList();
+        }));
+        host.finishBottomSheet(sheet, root);
+    }
+
+    private void showBatchNoteColorSheet() {
+        if (selectedNoteIds.isEmpty()) {
+            Toast.makeText(host, "請先勾選至少 1 張便利貼", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Dialog sheet = host.createBottomSheetDialog();
+        LinearLayout root = host.createSheetRoot();
+        root.addView(host.createSheetTitle("🎨 批次更換底色（" + selectedNoteIds.size() + " 張）"));
+        final String[] picked = {"amber"};
+        LinearLayout cRow = new LinearLayout(host);
+        cRow.setOrientation(LinearLayout.HORIZONTAL);
+        final List<TextView> chips = new ArrayList<>();
+        for (int i = 0; i < StudyHubStore.NOTE_COLORS.length; i++) {
+            final String[] c = StudyHubStore.NOTE_COLORS[i];
+            TextView chip = host.createSelectableChip(c[1], c[0].equals(picked[0]));
+            chips.add(chip);
+            chip.setOnClickListener(v -> {
+                picked[0] = c[0];
+                for (int j = 0; j < chips.size(); j++) {
+                    host.styleChipView(chips.get(j), StudyHubStore.NOTE_COLORS[j][0].equals(picked[0]));
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < StudyHubStore.NOTE_COLORS.length - 1) lp.rightMargin = host.dp(5);
+            cRow.addView(chip, lp);
+        }
+        root.addView(cRow, host.createMarginLp(0, host.dp(8), 0, host.dp(14)));
+        root.addView(host.createSheetButtonRow(sheet, "套用新底色", () -> {
+            int n = StudyHubStore.batchUpdateNotes(host, new HashSet<>(selectedNoteIds), null, picked[0]);
+            sheet.dismiss();
+            Toast.makeText(host, "已更新 " + n + " 張便利貼底色", Toast.LENGTH_SHORT).show();
+            populateNotesList();
+        }));
+        host.finishBottomSheet(sheet, root);
     }
 
     private View buildNoteImagesPreview(StudyHubStore.StickyNoteItem note, List<String> imgs,

@@ -31,7 +31,11 @@ public final class ApkFileProvider extends ContentProvider {
     private static final String SCRATCHPAD_FILE_NAME = "HYJ-Scratchpad-Note.png";
     private static final String FORTUNE_SLIP_FILE_NAME = "HYJ-Fortune-Slip.png";
     private static final String NOTE_CARD_FILE_NAME = "HYJ-Note-Card.png";
+    private static final String SCHEDULE_CARD_FILE_NAME = "HYJ-Schedule-Card.png";
+    private static final String PET_PHOTO_FILE_NAME = "HYJ-Pet-Photo.png";
+    private static final String SCHEDULE_TEMPLATE_FILE_NAME = "HYJ-Schedule-Template.csv";
     private static final String PNG_MIME = "image/png";
+    private static final String CSV_MIME = "text/csv";
 
     private static final String CAMERA_DIR_NAME = "camera_tmp";
     private static final String CAMERA_CAPTURE_FILE_NAME = "HYJ-Camera-Capture.jpg";
@@ -106,6 +110,57 @@ public final class ApkFileProvider extends ContentProvider {
                 .scheme("content")
                 .authority(AUTHORITY)
                 .appendPath(NOTE_CARD_FILE_NAME)
+                .build();
+    }
+
+    public static File getScheduleCardFile(Context context) {
+        File dir = new File(context.getCacheDir(), SHARE_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return new File(dir, SCHEDULE_CARD_FILE_NAME);
+    }
+
+    public static Uri getScheduleCardUri(Context context) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath(SCHEDULE_CARD_FILE_NAME)
+                .build();
+    }
+
+    public static File getPetPhotoFile(Context context) {
+        File dir = new File(context.getCacheDir(), SHARE_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return new File(dir, PET_PHOTO_FILE_NAME);
+    }
+
+    public static Uri getPetPhotoUri(Context context) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath(PET_PHOTO_FILE_NAME)
+                .build();
+    }
+
+    public static File getScheduleTemplateFile(Context context) {
+        File dir = new File(context.getCacheDir(), SHARE_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return new File(dir, SCHEDULE_TEMPLATE_FILE_NAME);
+    }
+
+    public static Uri getScheduleTemplateUri(Context context) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath(SCHEDULE_TEMPLATE_FILE_NAME)
                 .build();
     }
 
@@ -296,6 +351,15 @@ public final class ApkFileProvider extends ContentProvider {
         } else if (NOTE_CARD_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
             file = new File(dir, NOTE_CARD_FILE_NAME);
+        } else if (SCHEDULE_CARD_FILE_NAME.equals(singleSeg)) {
+            dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
+            file = new File(dir, SCHEDULE_CARD_FILE_NAME);
+        } else if (PET_PHOTO_FILE_NAME.equals(singleSeg)) {
+            dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
+            file = new File(dir, PET_PHOTO_FILE_NAME);
+        } else if (SCHEDULE_TEMPLATE_FILE_NAME.equals(singleSeg)) {
+            dir = new File(ctx.getCacheDir(), SHARE_DIR_NAME);
+            file = new File(dir, SCHEDULE_TEMPLATE_FILE_NAME);
         } else if (BACKUP_FILE_NAME.equals(singleSeg)) {
             dir = new File(ctx.getCacheDir(), BACKUP_DIR_NAME);
             file = new File(dir, BACKUP_FILE_NAME);
@@ -341,8 +405,13 @@ public final class ApkFileProvider extends ContentProvider {
         if (SHARE_CARD_FILE_NAME.equals(seg)
                 || SCRATCHPAD_FILE_NAME.equals(seg)
                 || FORTUNE_SLIP_FILE_NAME.equals(seg)
-                || NOTE_CARD_FILE_NAME.equals(seg)) {
+                || NOTE_CARD_FILE_NAME.equals(seg)
+                || SCHEDULE_CARD_FILE_NAME.equals(seg)
+                || PET_PHOTO_FILE_NAME.equals(seg)) {
             return PNG_MIME;
+        }
+        if (SCHEDULE_TEMPLATE_FILE_NAME.equals(seg)) {
+            return CSV_MIME;
         }
         if (CAMERA_CAPTURE_FILE_NAME.equals(seg)) {
             return JPEG_MIME;

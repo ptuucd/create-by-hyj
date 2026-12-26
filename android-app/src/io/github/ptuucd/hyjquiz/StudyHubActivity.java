@@ -78,6 +78,7 @@ public class StudyHubActivity extends Activity {
     static final int REQ_PICK_PHOTO = 4001;
     static final int REQ_PICK_NOTE_IMAGE = 4002;
     static final int REQ_CAPTURE_NOTE_CAMERA = 4003;
+    static final int REQ_IMPORT_SCHEDULE_FILE = 4004;
     private static final String PREFS_UI = "hyj_app_ui_prefs";
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
@@ -85,6 +86,16 @@ public class StudyHubActivity extends Activity {
             "🐾 EE寵物", "⏳ 倒數牌", "✅ 清單", "🗓️ 考程表", "🗒️ 便利貼", "📷 圖庫"
     };
     private static final String[] WEEKDAY_LABELS = {"週一", "週二", "週三", "週四", "週五"};
+    private static final int[][] CLASS_PERIOD_MINS = {
+            {8 * 60 + 10, 9 * 60},      // 第1節 08:10-09:00
+            {9 * 60 + 10, 10 * 60},     // 第2節 09:10-10:00
+            {10 * 60 + 10, 11 * 60},    // 第3節 10:10-11:00
+            {11 * 60 + 10, 12 * 60},    // 第4節 11:10-12:00
+            {13 * 60 + 10, 14 * 60},    // 第5節 13:10-14:00
+            {14 * 60 + 10, 15 * 60},    // 第6節 14:10-15:00
+            {15 * 60 + 10, 16 * 60},    // 第7節 15:10-16:00
+            {16 * 60 + 10, 17 * 60}     // 第8節 16:10-17:00
+    };
 
     boolean darkMode = false;
     private int activeTab = TAB_PET;
@@ -106,9 +117,10 @@ public class StudyHubActivity extends Activity {
     LinearLayout contentContainer;
     private Button fabButton;
 
-    // Modular Tab Controllers (Tab 4 Sticky Notes & Tab 5 Photo Vault)
+    // Modular Tab Controllers (Tab 3 Schedule AI Import, Tab 4 Sticky Notes & Tab 5 Photo Vault)
     private PhotoVaultController photoVaultController;
     private StickyNotesController stickyNotesController;
+    private ScheduleAiImportSheet scheduleAiImportSheet;
 
     // Live Pet tab views (kept in sync on tap, customization, evolution, and onResume)
     private EEPetView petViewRef;
@@ -181,6 +193,7 @@ public class StudyHubActivity extends Activity {
 
             photoVaultController = new PhotoVaultController(this);
             stickyNotesController = new StickyNotesController(this, photoVaultController);
+            scheduleAiImportSheet = new ScheduleAiImportSheet(this);
             // Quiet background cleanup of any orphan sticky-note images (>10s old)
             final Context appCtx = getApplicationContext();
             thumbExecutor.execute(() -> StudyHubStore.purgeOrphanNoteImages(appCtx, 10_000L));
@@ -269,6 +282,9 @@ public class StudyHubActivity extends Activity {
         if (stickyNotesController != null) {
             stickyNotesController.onDestroy();
         }
+        if (scheduleAiImportSheet != null) {
+            scheduleAiImportSheet.onDestroy();
+        }
         if (thumbCache != null) {
             thumbCache.evictAll();
         }
@@ -286,6 +302,10 @@ public class StudyHubActivity extends Activity {
         } else if (requestCode == REQ_PICK_NOTE_IMAGE || requestCode == REQ_CAPTURE_NOTE_CAMERA) {
             if (stickyNotesController != null) {
                 stickyNotesController.handleActivityResult(requestCode, resultCode, data);
+            }
+        } else if (requestCode == REQ_IMPORT_SCHEDULE_FILE) {
+            if (scheduleAiImportSheet != null) {
+                scheduleAiImportSheet.handleFilePickerResult(resultCode, data);
             }
         }
     }
@@ -850,17 +870,46 @@ public class StudyHubActivity extends Activity {
 
         contentContainer.addView(metersCard);
 
-        // 4. Evolution Roadmap Card (All 10 Stages Lv.1 ~ Lv.10!)
+        // 4. Evolution Roadmap Card (All 15 Stages Lv.1 ~ Lv.15!) + Codex Story & Base Photo Bar
         LinearLayout evoCard = createCard(false);
         TextView evoTitle = new TextView(this);
-        evoTitle.setText("⚡ 進化圖鑑（Lv.1 ～ Lv.10・點擊已解鎖形態可設為外觀）");
+        evoTitle.setText("⚡ 進化圖鑑（Lv.1 ～ Lv.15・點擊已解鎖形態可設為外觀）");
         evoTitle.setTextColor(textPrimary());
         evoTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         evoTitle.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        etLp.bottomMargin = dp(10);
+        etLp.bottomMargin = dp(8);
         evoCard.addView(evoTitle, etLp);
+
+        LinearLayout codexBar = new LinearLayout(this);
+        codexBar.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button codexBtn = createSmallChipButton("📖 15階圖鑑故事", true);
+        codexBtn.setOnClickListener(v -> PetCodexAndPhotoSheet.showCodexSheet(this, () -> {
+            if (petViewRef != null) petViewRef.triggerCelebration();
+            refreshPetLiveViews(false);
+        }));
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f);
+        cbLp.rightMargin = dp(6);
+        codexBar.addView(codexBtn, cbLp);
+
+        Button photoBtn = createSmallChipButton("📸 基地合照", false);
+        photoBtn.setOnClickListener(v -> PetCodexAndPhotoSheet.shareBasePhotoAsync(this, darkMode, lastPetQuote));
+        LinearLayout.LayoutParams phLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        phLp.rightMargin = dp(6);
+        codexBar.addView(photoBtn, phLp);
+
+        Button quoteBtn = createSmallChipButton("💬 換語錄", false);
+        quoteBtn.setOnClickListener(v -> {
+            EEPetManager.PetState curP = EEPetManager.getState(this);
+            lastPetQuote = EEPetManager.getContextualQuote(this, curP);
+            if (petBubbleTv != null) petBubbleTv.setText(lastPetQuote);
+            if (petViewRef != null) petViewRef.triggerReaction(EEPetView.REACTION_NORMAL);
+            SoundFxManager.playPetPat(this);
+        });
+        codexBar.addView(quoteBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f));
+        evoCard.addView(codexBar, createMarginLp(0, 0, 0, dp(10)));
 
         petEvoRowsContainer = new LinearLayout(this);
         petEvoRowsContainer.setOrientation(LinearLayout.VERTICAL);
@@ -947,9 +996,10 @@ public class StudyHubActivity extends Activity {
             petStageTv.setText(isCustomFormLocked ? (baseText + "（套裝 Lv." + displayLevel + "）") : baseText);
         }
         if (petBubbleTv != null) {
-            petBubbleTv.setText((fromTap && lastPetQuote != null)
-                    ? lastPetQuote
-                    : (lastPetQuote != null ? lastPetQuote : EEPetManager.getAmbientGreeting(pet)));
+            if (!fromTap && lastPetQuote == null) {
+                lastPetQuote = EEPetManager.getContextualQuote(this, pet);
+            }
+            petBubbleTv.setText(lastPetQuote != null ? lastPetQuote : EEPetManager.getContextualQuote(this, pet));
         }
         if (petAppearanceSummaryTv != null) {
             StringBuilder sum = new StringBuilder();
@@ -976,7 +1026,7 @@ public class StudyHubActivity extends Activity {
         boolean maxLv = pet.level >= EEPetManager.MAX_LEVEL;
         if (petExpLabel != null) {
             petExpLabel.setText(maxLv
-                    ? ("🌠 已達終極最高階 Lv.10！總經驗值 " + pet.totalExp + " EXP")
+                    ? ("🌠 已達傳說最高階 Lv." + EEPetManager.MAX_LEVEL + "！總經驗值 " + pet.totalExp + " EXP")
                     : ("✨ 進化經驗值  " + pet.currentLevelExp + " / " + pet.nextLevelExp + " EXP（總計 " + pet.totalExp + "）"));
         }
         if (petExpBar != null) {
@@ -1241,9 +1291,10 @@ public class StudyHubActivity extends Activity {
                     petViewRef.triggerCelebration();
                 }
                 refreshPetLiveViews(false);
+                int bgIdx = EEPetManager.defaultBackdropForLevel(stageLv) - 1;
                 Toast.makeText(this, targetForm == 0
                         ? "⚡ 已切回目前最高階段背景與專屬套裝"
-                        : ("🎨 已切換為 Lv." + stageLv + "「" + EEPetManager.STAGE_BACKDROP_NAMES[stageLv - 1] + "」套裝"),
+                        : ("🎨 已切換為 Lv." + stageLv + "「" + EEPetManager.STAGE_BACKDROP_NAMES[bgIdx] + "」套裝"),
                         Toast.LENGTH_SHORT).show();
             });
 
@@ -1262,16 +1313,16 @@ public class StudyHubActivity extends Activity {
     private void showCustomizePetSheet() {
         if (isFinishing() || isDestroyed()) return;
         final EEPetManager.PetState pet = EEPetManager.getState(this);
-        final int[] bgSel = {pet.appearance.backgroundStyle};     // 0=auto, 1..10=Lv, 11..13=blind-box
-        final int[] headSel = {pet.appearance.headStyle};         // 0=auto, 1=none, 2..6=Lv, 7..9=blind-box
-        final int[] backSel = {pet.appearance.backStyle};         // 0=auto, 1=none, 2..6=Lv, 7..9=blind-box
+        final int[] bgSel = {pet.appearance.backgroundStyle};     // 0=auto, 1..10=Lv.1-10, 11..15=blind-box, 16..20=Lv.11-15
+        final int[] headSel = {pet.appearance.headStyle};         // 0=auto, 1=none, 2..6/13..15=Lv, 7..12=blind-box
+        final int[] backSel = {pet.appearance.backStyle};         // 0=auto, 1=none, 2..6/13..15=Lv, 7..12=blind-box
         final int[] bodySel = {pet.appearance.bodyStyle};         // 0..3
-        final int[] colorSel = {pet.appearance.colorTheme};       // 0..5 free, 6..7=blind-box
+        final int[] colorSel = {pet.appearance.colorTheme};       // 0..5 free, 6..8=blind-box
         final int[] eyeSel = {pet.appearance.eyeStyle};           // 0..3
         final int equippedForm = pet.appearance.equippedFormLv;
         final int baseDispLv = pet.effectiveDisplayLevel();
 
-        // 1. Backdrops (0 = auto, 1..10 = Lv.1..10, 11..13 = blind-box)
+        // 1. Backdrops (0 = auto, 1..10 = Lv.1..10, 11..15 = blind-box, 16..20 = Lv.11..15)
         int bgCount = EEPetManager.MAX_BACKDROP_ID + 1;
         String[] bgLabels = new String[bgCount];
         boolean[] bgUnlocked = new boolean[bgCount];
@@ -1282,7 +1333,8 @@ public class StudyHubActivity extends Activity {
         for (int i = 1; i < bgCount; i++) {
             bgLabels[i] = EEPetManager.STAGE_BACKDROP_NAMES[i - 1];
             bgUnlocked[i] = GamificationManager.isBackdropUnlocked(this, i, pet.level);
-            bgLockTag[i] = (i <= EEPetManager.MAX_LEVEL) ? ("Lv." + i) : "🎁 盲盒";
+            int reqBgLv = EEPetManager.backdropUnlockLevel(i);
+            bgLockTag[i] = (reqBgLv > 0) ? ("Lv." + reqBgLv) : "🎁 盲盒";
         }
 
         // 2. Headgear (0..9)
@@ -1366,7 +1418,7 @@ public class StudyHubActivity extends Activity {
         outerRoot.addView(topArea);
 
         final Runnable updatePreview = () -> {
-            int previewBgLv = (bgSel[0] == 0) ? baseDispLv : bgSel[0];
+            int previewBgLv = (bgSel[0] == 0) ? EEPetManager.defaultBackdropForLevel(baseDispLv) : bgSel[0];
             int previewHead = (headSel[0] == 0)
                     ? EEPetManager.defaultHeadForLevel(baseDispLv) : headSel[0];
             int previewBack = (backSel[0] == 0)
@@ -1689,7 +1741,7 @@ public class StudyHubActivity extends Activity {
         nextLvBtn.setOnClickListener(v -> {
             EEPetManager.PetState cur = EEPetManager.getState(this);
             if (cur.level >= EEPetManager.MAX_LEVEL) {
-                Toast.makeText(this, "🌠 已達終極最高階 Lv.10！", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "🌠 已達傳說最高階 Lv." + EEPetManager.MAX_LEVEL + "！", Toast.LENGTH_SHORT).show();
                 return;
             }
             int needed = Math.max(1, EEPetManager.LEVEL_EXP_THRESHOLDS[cur.level] - cur.totalExp);
@@ -2507,7 +2559,45 @@ public class StudyHubActivity extends Activity {
 
         segWrap.addView(examSeg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         segWrap.addView(weekSeg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        contentContainer.addView(segWrap, createMarginLp(0, 0, 0, dp(14)));
+        contentContainer.addView(segWrap, createMarginLp(0, 0, 0, dp(10)));
+
+        // Quick AI Import & HD Wallpaper / Card Export Row
+        LinearLayout quickBar = new LinearLayout(this);
+        quickBar.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button aiImportBtn = new Button(this);
+        aiImportBtn.setText("🤖 AI 提示詞＆Excel匯入");
+        aiImportBtn.setAllCaps(false);
+        aiImportBtn.setTextColor(Color.WHITE);
+        aiImportBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        aiImportBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        aiImportBtn.setPadding(dp(10), dp(9), dp(10), dp(9));
+        GradientDrawable aiBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#0D9488"), Color.parseColor("#2563EB")}
+        );
+        aiBg.setCornerRadius(dp(12));
+        aiImportBtn.setBackground(aiBg);
+        aiImportBtn.setOnClickListener(v -> {
+            if (scheduleAiImportSheet != null) {
+                scheduleAiImportSheet.show(weeklyScheduleMode, this::renderActiveTab);
+            }
+        });
+        LinearLayout.LayoutParams aiLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f);
+        aiLp.rightMargin = dp(8);
+        quickBar.addView(aiImportBtn, aiLp);
+
+        Button exportCardBtn = createSmallChipButton(weeklyScheduleMode ? "🖼️ 課表桌布" : "🖼️ 考程圖卡", false);
+        exportCardBtn.setPadding(dp(10), dp(9), dp(10), dp(9));
+        exportCardBtn.setOnClickListener(v -> {
+            if (weeklyScheduleMode) {
+                ScheduleCardExporter.shareWeeklyWallpaperAsync(this, StudyHubStore.loadWeeklyTimetable(this), darkMode);
+            } else {
+                ScheduleCardExporter.shareExamScheduleCardAsync(this, StudyHubStore.loadExamSchedule(this), darkMode);
+            }
+        });
+        quickBar.addView(exportCardBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f));
+        contentContainer.addView(quickBar, createMarginLp(0, 0, 0, dp(12)));
 
         if (weeklyScheduleMode) {
             renderWeeklyTimetableContent();
@@ -2727,12 +2817,18 @@ public class StudyHubActivity extends Activity {
     }
 
     private void renderWeeklyTimetableContent() {
-        // Mon..Fri chips
+        Calendar nowCal = Calendar.getInstance();
+        int dow = nowCal.get(Calendar.DAY_OF_WEEK);
+        int actualTodayWd = (dow >= Calendar.MONDAY && dow <= Calendar.FRIDAY) ? (dow - Calendar.MONDAY + 1) : -1;
+        int nowMins = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE);
+
+        // Mon..Fri chips (marks Today with a subtle dot!)
         LinearLayout dayRow = new LinearLayout(this);
         dayRow.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < WEEKDAY_LABELS.length; i++) {
             final int wd = i + 1;
-            TextView chip = createSelectableChip(WEEKDAY_LABELS[i], selectedWeekday == wd);
+            String label = WEEKDAY_LABELS[i] + (wd == actualTodayWd ? "·今" : "");
+            TextView chip = createSelectableChip(label, selectedWeekday == wd);
             chip.setGravity(Gravity.CENTER);
             chip.setOnClickListener(v -> {
                 selectedWeekday = wd;
@@ -2754,28 +2850,101 @@ public class StudyHubActivity extends Activity {
             contentContainer.addView(createEmptyStateCard(
                     "📅",
                     WEEKDAY_LABELS[selectedWeekday - 1] + " 還沒有排入課程",
-                    "把每天第 1～8 節的課表與教室記錄下來，滑開就能快速查詢！",
+                    "可以按上方「🤖 AI 提示詞＆Excel匯入」讓 AI 直接幫你轉整週課表，或手動新增單節課程！",
                     "＋ 新增 " + WEEKDAY_LABELS[selectedWeekday - 1] + " 課程",
                     v -> showClassSlotEditor(null)
             ));
             return;
         }
 
+        // Detect live in-progress class & next class when viewing Today
+        int activePeriod = -1;
+        int nextPeriod = -1;
+        StudyHubStore.ClassSlotItem liveSlot = null;
+        StudyHubStore.ClassSlotItem nextSlot = null;
+        if (selectedWeekday == actualTodayWd) {
+            for (StudyHubStore.ClassSlotItem s : dayList) {
+                int pIdx = clamp(s.period - 1, 0, CLASS_PERIOD_MINS.length - 1);
+                int startM = CLASS_PERIOD_MINS[pIdx][0];
+                int endM = CLASS_PERIOD_MINS[pIdx][1];
+                if (nowMins >= startM && nowMins <= endM) {
+                    activePeriod = s.period;
+                    liveSlot = s;
+                } else if (nowMins < startM && nextPeriod < 0) {
+                    nextPeriod = s.period;
+                    nextSlot = s;
+                }
+            }
+            if (liveSlot != null || nextSlot != null) {
+                LinearLayout statusBanner = new LinearLayout(this);
+                statusBanner.setOrientation(LinearLayout.HORIZONTAL);
+                statusBanner.setGravity(Gravity.CENTER_VERTICAL);
+                statusBanner.setPadding(dp(13), dp(10), dp(13), dp(10));
+                GradientDrawable sbBg = new GradientDrawable();
+                boolean isNow = liveSlot != null;
+                sbBg.setColor(Color.parseColor(isNow
+                        ? (darkMode ? "#2E1C14" : "#FFF7ED")
+                        : (darkMode ? "#162544" : "#EFF6FF")));
+                sbBg.setCornerRadius(dp(14));
+                sbBg.setStroke(dp(1), Color.parseColor(isNow ? "#F97316" : "#3B82F6"));
+                statusBanner.setBackground(sbBg);
+
+                StudyHubStore.ClassSlotItem target = isNow ? liveSlot : nextSlot;
+                int tIdx = clamp(target.period - 1, 0, CLASS_PERIOD_MINS.length - 1);
+                String tStr = String.format(Locale.US, "%02d:%02d",
+                        CLASS_PERIOD_MINS[tIdx][0] / 60, CLASS_PERIOD_MINS[tIdx][0] % 60);
+                TextView statusTv = new TextView(this);
+                statusTv.setText((isNow ? "🔥 上課中：" : "⚡ 下堂課：")
+                        + "第 " + target.period + " 節 " + target.subject
+                        + "（" + tStr + "）"
+                        + (target.roomOrNote != null && !target.roomOrNote.isEmpty() ? " · 📍 " + target.roomOrNote : ""));
+                statusTv.setTextColor(Color.parseColor(isNow
+                        ? (darkMode ? "#FDBA74" : "#C2410C")
+                        : (darkMode ? "#93C5FD" : "#1D4ED8")));
+                statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                statusTv.setTypeface(Typeface.DEFAULT_BOLD);
+                statusBanner.addView(statusTv);
+                contentContainer.addView(statusBanner, createMarginLp(0, 0, 0, dp(10)));
+            }
+        }
+
         for (StudyHubStore.ClassSlotItem slot : dayList) {
-            LinearLayout card = createCard(false);
+            boolean isLive = (slot.period == activePeriod);
+            boolean isNext = (!isLive && slot.period == nextPeriod);
+
+            LinearLayout card = createCard(isLive || isNext);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
+            if (isLive) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor(darkMode ? "#2E1C14" : "#FFF7ED"));
+                bg.setCornerRadius(dp(16));
+                bg.setStroke(dp(2), Color.parseColor("#F97316"));
+                card.setBackground(bg);
+            } else if (isNext) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor(darkMode ? "#162544" : "#EFF6FF"));
+                bg.setCornerRadius(dp(16));
+                bg.setStroke(dp(2), Color.parseColor("#3B82F6"));
+                card.setBackground(bg);
+            }
+
+            int pIdx = clamp(slot.period - 1, 0, CLASS_PERIOD_MINS.length - 1);
+            String periodStartStr = String.format(Locale.US, "%02d:%02d",
+                    CLASS_PERIOD_MINS[pIdx][0] / 60, CLASS_PERIOD_MINS[pIdx][0] % 60);
 
             TextView periodBadge = new TextView(this);
-            periodBadge.setText("第 " + slot.period + " 節");
+            periodBadge.setText("第 " + slot.period + " 節\n" + periodStartStr);
             periodBadge.setGravity(Gravity.CENTER);
             periodBadge.setTextColor(Color.WHITE);
-            periodBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            periodBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             periodBadge.setTypeface(Typeface.DEFAULT_BOLD);
-            periodBadge.setPadding(dp(11), dp(8), dp(11), dp(8));
+            periodBadge.setPadding(dp(11), dp(7), dp(11), dp(7));
             GradientDrawable pbBg = new GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")}
+                    isLive
+                            ? new int[]{Color.parseColor("#EA580C"), Color.parseColor("#F59E0B")}
+                            : new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")}
             );
             pbBg.setCornerRadius(dp(12));
             periodBadge.setBackground(pbBg);
@@ -2788,7 +2957,7 @@ public class StudyHubActivity extends Activity {
             col.setOrientation(LinearLayout.VERTICAL);
 
             TextView subjTv = new TextView(this);
-            subjTv.setText(slot.subject);
+            subjTv.setText(slot.subject + (isLive ? "  🔥" : (isNext ? "  ⚡" : "")));
             subjTv.setTextColor(textPrimary());
             subjTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
             subjTv.setTypeface(Typeface.DEFAULT_BOLD);
@@ -3079,7 +3248,7 @@ public class StudyHubActivity extends Activity {
         return box;
     }
 
-    private LinearLayout createProgressBar(int value, int max, String fillHex) {
+    LinearLayout createProgressBar(int value, int max, String fillHex) {
         LinearLayout track = new LinearLayout(this);
         track.setOrientation(LinearLayout.HORIZONTAL);
         GradientDrawable tBg = new GradientDrawable();
@@ -3137,7 +3306,7 @@ public class StudyHubActivity extends Activity {
         return tv;
     }
 
-    private void styleChipView(TextView tv, boolean selected) {
+    void styleChipView(TextView tv, boolean selected) {
         tv.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         tv.setTextColor(selected ? Color.WHITE : textSecondary());
         GradientDrawable bg = new GradientDrawable();

@@ -54,8 +54,8 @@ public final class EEPetManager {
     private static final String KEY_ADMIN_ACTIVE = "pet_admin_session_active";
     private static final String KEY_ADMIN_LABEL = "pet_admin_session_label";
 
-    public static final int MAX_LEVEL = 10;
-    public static final int MAX_BACKDROP_ID = 15; // 1..10 level-unlocked, 11..15 blind-box exclusive
+    public static final int MAX_LEVEL = 15;
+    public static final int MAX_BACKDROP_ID = 20; // 1..10 Lv.1-10, 11..15 blind-box exclusive, 16..20 Lv.11-15
     public static final int MAX_BONUS_CHARGE = 62;
     public static final long PAT_REWARD_COOLDOWN_MS = 30_000L;
     public static final int MAX_DAILY_PAT_REWARDS = 5;
@@ -75,7 +75,12 @@ public final class EEPetManager {
             1350,   // Lv.7
             1950,   // Lv.8
             2700,   // Lv.9
-            3600    // Lv.10
+            3600,   // Lv.10
+            4700,   // Lv.11
+            6000,   // Lv.12
+            7600,   // Lv.13
+            9500,   // Lv.14
+            12000   // Lv.15
     };
 
     public static final String[] STAGE_TITLES = {
@@ -88,12 +93,18 @@ public final class EEPetManager {
             "等離子蒼龍",
             "量子超導霸主",
             "天穹電磁帝尊",
-            "終極創世雷皇"
+            "終極創世雷皇",
+            "恆星核能導師",
+            "時空超頻行者",
+            "銀翼雷霆聖王",
+            "宇宙奇點主宰",
+            "永恆電機創世神"
     };
 
     public static final String[] STAGE_ICONS = {
             "⚡", "🌅", "🌃", "🌙", "🏔️",
-            "⛈️", "🌸", "💠", "🪐", "👑"
+            "⛈️", "🌸", "💠", "🪐", "👑",
+            "🌟", "🌀", "⚔️", "🌌", "✨"
     };
 
     public static final String[] STAGE_BACKDROP_NAMES = {
@@ -111,7 +122,12 @@ public final class EEPetManager {
             "🌌 賽博雨夜霓虹",
             "🌋 雷霆熔岩殿堂",
             "🌊 深海電磁遺跡",
-            "🏯 雷鳴神社鳥居"
+            "🏯 雷鳴神社鳥居",
+            "🌟 超新星耀殿",
+            "🌀 時空裂隙門",
+            "⚡ 蒼穹雷霆塔",
+            "🌌 黑洞奇點海",
+            "👑 永恆神域天穹"
     };
 
     public static final String[] STAGE_TRAITS = {
@@ -124,7 +140,30 @@ public final class EEPetManager {
             "解鎖背景：🌸 月下櫻庭 ＋ 頭飾 😈 賽博電角",
             "解鎖背景：💠 量子視界 ＋ 背飾 💠 浮游光翼砲",
             "解鎖背景：🪐 深空星雲 ＋ 頭飾 💫 量子光環",
-            "解鎖背景：👑 創世極光殿 ＋ 背飾 ⭕ 雷紋神輪"
+            "解鎖背景：👑 創世極光殿 ＋ 背飾 ⭕ 雷紋神輪",
+            "解鎖背景：🌟 超新星耀殿 ＋ 頭飾 🌟 星耀冠冕",
+            "解鎖背景：🌀 時空裂隙門 ＋ 背飾 🌀 時空光環陣",
+            "解鎖背景：⚡ 蒼穹雷霆塔 ＋ 頭飾 ⚡ 聖王雙雷角",
+            "解鎖背景：🌌 黑洞奇點海 ＋ 背飾 🌌 星環神翼矩陣",
+            "解鎖背景：👑 永恆神域天穹 ＋ 頭飾 👑 創世星神冠 ＋ 背飾 ✨ 創世十二光輪"
+    };
+
+    public static final String[] STAGE_LORE = {
+            "誕生於實習室麵包板上的第一道微弱電弧，只要你答對一題，它就會開心地劈啪發光。",
+            "戴上耳機在晨光中開始背歐姆定律與邏輯閘，已經能穩定輸出 5V 數位準位！",
+            "穿梭於霓虹城市電網的見習高壓工程師，隨手就能化簡四變數卡諾圖。",
+            "體內電容突破臨界值，進入高頻超載狀態，考前衝刺時散發耀眼電弧。",
+            "展開機械光翼俯瞰極光雪峰，所有串並聯與戴維寧等效電路一眼看穿。",
+            "駕馭磁暴雲海的重裝機甲形態，雙雷光刃出鞘，錯題本瞬間清空一半！",
+            "於月下櫻庭領悟等離子共振之術，動靜之間如雷龍騰空，連勝氣勢無可阻擋。",
+            "進入零電阻超導領域，四枚浮游光翼砲同步運算，每個選項都能精準命中。",
+            "頭頂量子光環遨遊深空星雲，已掌握電磁學與數位系統的終極真理。",
+            "立於創世極光殿之巔，雷紋神輪轉動之際，萬道考題盡歸掌中。",
+            "吸收超新星核心能量的星界導師，能把千題精華凝縮成一道金色核能閃光。",
+            "突破考場時間限制的時空超頻者，背後時空光環一轉，總能從容寫完壓軸題。",
+            "登上蒼穹雷霆塔頂端的銀翼聖王，雙雷角引動九天閃電，百題連勝如履平地。",
+            "凝視黑洞奇點海的宇宙主宰，星環神翼矩陣張開，將一切難題吸入並轉化為滿分。",
+            "登頂永恆神域天穹的傳說終點——十二道創世光輪齊鳴，見證你一路刷題的傳奇里程碑！"
     };
 
     public static final String[] COLOR_THEME_NAMES = {
@@ -153,7 +192,7 @@ public final class EEPetManager {
             "😎 酷炫墨鏡"
     };
 
-    // Headpieces: 0=Auto, 1=None, 2..6=Level-unlocked, 7..12=Blind-Box / Christmas Limited (-1)
+    // Headpieces: 0=Auto, 1=None, 2..6=Lv.2-9, 7..12=Blind-Box (-1), 13..15=Lv.11/13/15
     public static final String[] HEAD_STYLE_NAMES = {
             "⚡ 依等級自動",
             "🚫 無頭飾",
@@ -167,11 +206,14 @@ public final class EEPetManager {
             "🕶️ 全息電音冠",
             "🧙 星辰法師帽",
             "🦊 賽博九尾耳",
-            "👒 雷霆武士斗笠"
+            "👒 雷霆武士斗笠",
+            "🌟 星耀冠冕",
+            "⚡ 聖王雙雷角",
+            "👑 創世星神冠"
     };
-    public static final int[] HEAD_UNLOCK_LEVELS = {1, 1, 2, 3, 6, 7, 9, -1, -1, -1, -1, -1, -1};
+    public static final int[] HEAD_UNLOCK_LEVELS = {1, 1, 2, 3, 6, 7, 9, -1, -1, -1, -1, -1, -1, 11, 13, 15};
 
-    // Back Gear / Weapons: 0=Auto, 1=None, 2..6=Level-unlocked, 7..12=Blind-Box / Christmas Limited (-1)
+    // Back Gear / Weapons: 0=Auto, 1=None, 2..6=Lv.4-10, 7..12=Blind-Box (-1), 13..15=Lv.12/14/15
     public static final String[] BACK_STYLE_NAMES = {
             "⚡ 依等級自動",
             "🚫 無背飾",
@@ -185,9 +227,12 @@ public final class EEPetManager {
             "⚔️ 雷神六劍陣",
             "🐉 蒼藍雷龍尾",
             "☄️ 軌道行星環",
-            "🪽 熾天使六光翼"
+            "🪽 熾天使六光翼",
+            "🌀 時空光環陣",
+            "🌌 星環神翼矩陣",
+            "✨ 創世十二光輪"
     };
-    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10, -1, -1, -1, -1, -1, -1};
+    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10, -1, -1, -1, -1, -1, -1, 12, 14, 15};
 
     public static final String[] ACCESSORY_STYLE_NAMES = {
             "⚡ 依等級自動",
@@ -245,6 +290,19 @@ public final class EEPetManager {
     private EEPetManager() {
     }
 
+    /** Maps evolution level (1..15) to its scenic backdrop ID (1..10, 16..20; keeping 11..15 blind-box). */
+    public static int defaultBackdropForLevel(int lv) {
+        int c = clamp(lv, 1, MAX_LEVEL);
+        return c <= 10 ? c : (c + 5);
+    }
+
+    /** Returns required pet level for a backdrop ID (1..10 -> 1..10, 16..20 -> 11..15), or -1 for blind-box (11..15). */
+    public static int backdropUnlockLevel(int backdropId) {
+        if (backdropId >= 1 && backdropId <= 10) return backdropId;
+        if (backdropId >= 16 && backdropId <= MAX_BACKDROP_ID) return backdropId - 5;
+        return -1;
+    }
+
     public static int defaultHeadForLevel(int lv) {
         if (lv <= 1) return 1; // None
         if (lv == 2) return 2; // Gaming Headphones
@@ -252,7 +310,10 @@ public final class EEPetManager {
         if (lv == 6 || lv == 8) return 4; // V-Fin Mecha Crest
         if (lv == 7) return 5; // Cyber Horns
         if (lv == 9) return 6; // Quantum Halo
-        return 3;              // Lv.10 Imperial Crown
+        if (lv == 10) return 3; // Lv.10 Imperial Crown
+        if (lv == 11 || lv == 12) return 13; // 🌟 星耀冠冕
+        if (lv == 13 || lv == 14) return 14; // ⚡ 聖王雙雷角
+        return 15;             // Lv.15 👑 創世星神冠
     }
 
     public static int defaultBackForLevel(int lv) {
@@ -261,7 +322,10 @@ public final class EEPetManager {
         if (lv == 5 || lv == 7 || lv == 9) return 3; // Mecha Energy Wings
         if (lv == 6) return 4; // Twin Plasma Katanas
         if (lv == 8) return 5; // Floating Fin Funnels
-        return 6;              // Lv.10 Raijin Thunder Ring
+        if (lv == 10 || lv == 11) return 6; // Raijin Thunder Ring
+        if (lv == 12 || lv == 13) return 13; // 🌀 時空光環陣
+        if (lv == 14) return 14; // 🌌 星環神翼矩陣
+        return 15;             // Lv.15 ✨ 創世十二光輪
     }
 
     public static final class PetAppearance {
@@ -305,13 +369,13 @@ public final class EEPetManager {
         }
 
         public int resolveBackdropLevel(int actualLevel) {
-            if (backgroundStyle > MAX_LEVEL && backgroundStyle <= MAX_BACKDROP_ID) {
-                return backgroundStyle;
+            if (backgroundStyle >= 1 && backgroundStyle <= MAX_BACKDROP_ID) {
+                int req = backdropUnlockLevel(backgroundStyle);
+                if (req < 0 || actualLevel >= req) {
+                    return backgroundStyle;
+                }
             }
-            if (backgroundStyle >= 1 && backgroundStyle <= actualLevel) {
-                return backgroundStyle;
-            }
-            return resolveDisplayLevel(actualLevel);
+            return defaultBackdropForLevel(resolveDisplayLevel(actualLevel));
         }
 
         public int resolveEffectiveHead(int actualLevel, int displayLevel) {
@@ -544,7 +608,7 @@ public final class EEPetManager {
         if (colorTheme > 5 && !GamificationManager.isColorThemeUnlocked(ctx, colorTheme)) {
             colorTheme = 0;
         }
-        if (bgStyle > MAX_LEVEL && !GamificationManager.isBackdropUnlocked(ctx, bgStyle, level)) {
+        if (bgStyle > 0 && !GamificationManager.isBackdropUnlocked(ctx, bgStyle, level)) {
             bgStyle = 0;
         }
         if (headStyle >= 2 && headStyle < HEAD_UNLOCK_LEVELS.length && HEAD_UNLOCK_LEVELS[headStyle] < 0
@@ -566,6 +630,68 @@ public final class EEPetManager {
                 headStyle,
                 backStyle
         );
+    }
+
+    /**
+     * Generates a lively contextual greeting reacting to time of day, upcoming exam countdown,
+     * study streak, and Lv.11-15 legendary evolution milestones.
+     */
+    public static String getContextualQuote(Context ctx, PetState pet) {
+        if (ctx == null || pet == null) return "⚡ 準備好一起刷題了嗎？";
+        java.util.List<String> pool = new java.util.ArrayList<>();
+
+        // 1. Time-of-day reactions
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        if (hour >= 5 && hour < 10) {
+            pool.add("🌅 早安！趁早上頭腦最清醒，先刷 5 題暖機開電吧 ⚡");
+            pool.add("☀️ 早起的電寶有電吃～今天也要穩穩拿下滿分手感！");
+        } else if (hour >= 11 && hour < 14) {
+            pool.add("🍱 午安～吃飽別急著打瞌睡，看兩張便利貼再午休剛剛好！");
+        } else if (hour >= 17 && hour < 20) {
+            pool.add("🌇 放學後黃金複習時間！把今天教的新公式馬上刷進腦袋裡 ✨");
+        } else if (hour >= 22 || hour < 5) {
+            pool.add("🌙 深夜還在努力呀！記得開護眼深色模式，刷完這回就早點睡喔 💤");
+            pool.add("🌌 夜深人靜電阻最低、專注力最高～但別熬太晚，我會擔心你的電量！");
+        }
+
+        // 2. Upcoming exam countdown reactions
+        try {
+            java.util.List<StudyHubStore.CountdownItem> upcoming = StudyHubStore.getUpcomingCountdowns(ctx);
+            if (!upcoming.isEmpty()) {
+                StudyHubStore.CountdownItem first = upcoming.get(0);
+                int days = first.daysRemainingFrom(Calendar.getInstance());
+                String title = DiscordMarkdown.strip(first.title != null ? first.title : "段考");
+                if (days == 0) {
+                    pool.add("🔥 今天就是「" + title + "」！別緊張，你的實力早就滿格，放心衝吧 ⚡");
+                } else if (days <= 3) {
+                    pool.add("⏳ 距離「" + title + "」只剩 " + days + " 天！最後衝刺，把錯題圖庫全掃過一遍！");
+                } else if (days <= 7) {
+                    pool.add("📅 離「" + title + "」還有 " + days + " 天，每天穩穩刷個 15 題就超穩！");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 3. Streak & Lv.11-15 special reactions
+        try {
+            StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(ctx);
+            if (stats.currentStreak >= 7) {
+                pool.add("🔥 連續打卡 " + stats.currentStreak + " 天！這股恆心連高壓變電所都甘拜下風！");
+            } else if (stats.currentStreak >= 3) {
+                pool.add("⚡ 已經連刷 " + stats.currentStreak + " 天啦！手感正燙，繼續保持！");
+            }
+        } catch (Throwable ignored) {
+        }
+
+        if (pet.level >= 15) {
+            pool.add("✨ 十二道創世光輪為你綻放！Lv.15 永恆電機創世神隨時待命 👑");
+        } else if (pet.level >= 11) {
+            pool.add(STAGE_ICONS[pet.level - 1] + " 已踏入超凡星域 Lv." + pet.level + "「" + pet.stageTitle + "」！目標直指 Lv.15！");
+        }
+
+        // Mix with mood quote so repeated taps stay fresh
+        pool.add(getAmbientGreeting(pet));
+        return pool.get(RANDOM.nextInt(pool.size()));
     }
 
     public static void saveAppearance(Context ctx, int colorTheme, int bodyStyle,

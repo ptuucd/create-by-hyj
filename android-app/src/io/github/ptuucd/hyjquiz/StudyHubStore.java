@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Local JSON persistence & domain logic for the HYJ Exam Command Center:
@@ -840,6 +841,161 @@ public final class StudyHubStore {
         }
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_PHOTOS, arr.toString()).apply();
+    }
+
+    public static synchronized int replaceOrMergeExamSchedule(
+            Context ctx, List<ExamSessionItem> incoming, boolean replaceAll) {
+        if (incoming == null || incoming.isEmpty()) return 0;
+        List<ExamSessionItem> base = replaceAll ? new ArrayList<>() : loadExamSchedule(ctx);
+        int count = 0;
+        for (ExamSessionItem item : incoming) {
+            if (item == null || item.subject == null || item.subject.trim().isEmpty()) continue;
+            item.subject = item.subject.trim();
+            if (item.scope == null) item.scope = "";
+            item.dateLabel = String.format(Locale.US, "%04d/%02d/%02d", item.year, item.month, item.day);
+            if (item.periodLabel == null || item.periodLabel.trim().isEmpty()) item.periodLabel = "第 1 節";
+            // Merge deduplication by same date + start time + subject
+            boolean replaced = false;
+            if (!replaceAll) {
+                for (int i = 0; i < base.size(); i++) {
+                    ExamSessionItem ex = base.get(i);
+                    if (ex.year == item.year && ex.month == item.month && ex.day == item.day
+                            && ex.startHour == item.startHour && ex.startMinute == item.startMinute) {
+                        item.id = ex.id;
+                        base.set(i, item);
+                        replaced = true;
+                        break;
+                    }
+                }
+            }
+            if (!replaced) {
+                item.id = allocateId(ctx);
+                base.add(item);
+            }
+            count++;
+        }
+        Collections.sort(base, Comparator.comparingLong(ExamSessionItem::getStartMillis));
+        JSONArray arr = new JSONArray();
+        for (ExamSessionItem s : base) arr.put(s.toJson());
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_EXAM_SCHEDULE, arr.toString()).apply();
+        return count;
+    }
+
+    public static synchronized int replaceOrMergeWeeklyTimetable(
+            Context ctx, List<ClassSlotItem> incoming, boolean replaceAll) {
+        if (incoming == null || incoming.isEmpty()) return 0;
+        List<ClassSlotItem> base = replaceAll ? new ArrayList<>() : loadWeeklyTimetable(ctx);
+        int count = 0;
+        for (ClassSlotItem item : incoming) {
+            if (item == null || item.subject == null || item.subject.trim().isEmpty()) continue;
+            item.weekday = clamp(item.weekday, 1, 5);
+            item.period = clamp(item.period, 1, 8);
+            item.subject = item.subject.trim();
+            if (item.roomOrNote == null) item.roomOrNote = "";
+            boolean replaced = false;
+            for (int i = 0; i < base.size(); i++) {
+                ClassSlotItem ex = base.get(i);
+                if (ex.weekday == item.weekday && ex.period == item.period) {
+                    item.id = ex.id > 0 ? ex.id : allocateId(ctx);
+                    base.set(i, item);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                item.id = allocateId(ctx);
+                base.add(item);
+            }
+            count++;
+        }
+        Collections.sort(base, (a, b) -> {
+            if (a.weekday != b.weekday) return Integer.compare(a.weekday, b.weekday);
+            return Integer.compare(a.period, b.period);
+        });
+        JSONArray arr = new JSONArray();
+        for (ClassSlotItem c : base) arr.put(c.toJson());
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_WEEKLY_TIMETABLE, arr.toString()).apply();
+        return count;
+    }
+
+    public static synchronized int batchDeleteNotes(Context ctx, Set<Integer> ids) {
+        if (ids == null || ids.isEmpty()) return 0;
+        List<StickyNoteItem> list = loadNotes(ctx);
+        JSONArray arr = new JSONArray();
+        int removed = 0;
+        for (StickyNoteItem n : list) {
+            if (ids.contains(n.id)) {
+                removed++;
+                for (String img : n.getNormalizedImageFiles()) {
+                    deleteStoredImage(ctx, img);
+                }
+            } else {
+                arr.put(n.toJson());
+            }
+        }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_NOTES, arr.toString()).apply();
+        return removed;
+    }
+
+    public static synchronized int batchUpdateNotes(
+            Context ctx, Set<Integer> ids, String newSubject, String newColorKey) {
+        if (ids == null || ids.isEmpty()) return 0;
+        List<StickyNoteItem> list = loadNotes(ctx);
+        int updated = 0;
+        JSONArray arr = new JSONArray();
+        for (StickyNoteItem n : list) {
+            if (ids.contains(n.id)) {
+                if (newSubject != null && !newSubject.isEmpty()) n.subject = newSubject;
+                if (newColorKey != null && !newColorKey.isEmpty()) n.colorKey = newColorKey;
+                updated++;
+            }
+            arr.put(n.toJson());
+        }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_NOTES, arr.toString()).apply();
+        return updated;
+    }
+
+    public static synchronized int batchDeletePhotos(Context ctx, Set<Integer> ids) {
+        if (ids == null || ids.isEmpty()) return 0;
+        List<PhotoNoteItem> list = loadPhotos(ctx);
+        JSONArray arr = new JSONArray();
+        int removed = 0;
+        for (PhotoNoteItem p : list) {
+            if (ids.contains(p.id)) {
+                removed++;
+                File f = resolvePhotoFile(ctx, p.fileName);
+                if (f != null && f.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            } else {
+                arr.put(p.toJson());
+            }
+        }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_PHOTOS, arr.toString()).apply();
+        return removed;
+    }
+
+    public static synchronized int batchMovePhotosSubject(Context ctx, Set<Integer> ids, String newSubject) {
+        if (ids == null || ids.isEmpty() || newSubject == null || newSubject.isEmpty()) return 0;
+        List<PhotoNoteItem> list = loadPhotos(ctx);
+        JSONArray arr = new JSONArray();
+        int updated = 0;
+        for (PhotoNoteItem p : list) {
+            if (ids.contains(p.id)) {
+                p.subject = newSubject;
+                updated++;
+            }
+            arr.put(p.toJson());
+        }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_PHOTOS, arr.toString()).apply();
+        return updated;
     }
 
     private static int clamp(int v, int min, int max) {

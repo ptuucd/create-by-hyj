@@ -205,7 +205,8 @@ public final class GamificationManager {
             new BadgeDef("gacha_lucky", "🎁", "盲盒開箱王", "開啟 3 次雷電盲盒", "天選歐皇", "#A855F7"),
             new BadgeDef("xmas_spirit", "🎄", "聖誕刷題人", "解鎖任一件聖誕限定外觀", "聖誕雷電使者", "#DC2626"),
             new BadgeDef("pet_lv5", "🐉", "雷神覺醒", "EE 寵物進化達 Lv.5 以上", "雷神馭者", "#2563EB"),
-            new BadgeDef("pet_lv10", "🌌", "至高雷皇", "EE 寵物達 Lv.10 終極滿等", "終極創世雷皇", "#D97706")
+            new BadgeDef("pet_lv10", "🌌", "至高雷皇", "EE 寵物突破 Lv.10 創世雷皇", "終極創世雷皇", "#D97706"),
+            new BadgeDef("pet_lv15", "✨", "創世星神", "EE 寵物突破 Lv.15 永恆滿等", "永恆電機創世神", "#A855F7")
     };
 
     public static final class DailyQuest {
@@ -894,8 +895,9 @@ public final class GamificationManager {
 
     public static boolean isBackdropUnlocked(Context ctx, int backdropId, int petLevel) {
         if (backdropId <= 0) return true;
-        if (backdropId <= EEPetManager.MAX_LEVEL) {
-            return petLevel >= backdropId;
+        int reqLevel = EEPetManager.backdropUnlockLevel(backdropId);
+        if (reqLevel > 0) {
+            return petLevel >= reqLevel;
         }
         LootItem loot = findLootBySlotAndStyle(SLOT_BACKDROP, backdropId);
         return loot != null && isLootOwned(ctx, loot.id);
@@ -1010,6 +1012,7 @@ public final class GamificationManager {
             if (hasXmasItem) maybeUnlockBadge(prefs, "xmas_spirit", newly);
             if (pet.level >= 5) maybeUnlockBadge(prefs, "pet_lv5", newly);
             if (pet.level >= 10) maybeUnlockBadge(prefs, "pet_lv10", newly);
+            if (pet.level >= 15) maybeUnlockBadge(prefs, "pet_lv15", newly);
 
             // Auto-equip first unlocked title if user has none equipped yet
             String equipped = prefs.getString(KEY_EQUIPPED_TITLE_BADGE, "");

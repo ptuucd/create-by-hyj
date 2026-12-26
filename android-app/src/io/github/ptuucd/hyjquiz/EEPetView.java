@@ -76,7 +76,12 @@ public class EEPetView extends View {
             {0xFF09071A, 0xFF160D33, 0xFF0F1D3A}, // 12: 🌌 賽博雨夜霓虹 (Blind-Box SR)
             {0xFF170709, 0xFF320E14, 0xFF5A1D12}, // 13: 🌋 雷霆熔岩殿堂 (Blind-Box SSR)
             {0xFF031424, 0xFF062942, 0xFF0A435C}, // 14: 🌊 深海電磁遺跡 (Blind-Box SR)
-            {0xFF14091D, 0xFF2B1033, 0xFF4A1829}  // 15: 🏯 雷鳴神社鳥居 (Blind-Box SSR)
+            {0xFF14091D, 0xFF2B1033, 0xFF4A1829}, // 15: 🏯 雷鳴神社鳥居 (Blind-Box SSR)
+            {0xFF1A0A2E, 0xFF3B1554, 0xFF6B2A1E}, // 16: 🌟 超新星耀殿 (Lv.11)
+            {0xFF06162E, 0xFF0F2F54, 0xFF261E54}, // 17: 🌀 時空裂隙門 (Lv.12)
+            {0xFF090F26, 0xFF17274E, 0xFF243B6B}, // 18: ⚡ 蒼穹雷霆塔 (Lv.13)
+            {0xFF04030D, 0xFF130B2E, 0xFF291342}, // 19: 🌌 黑洞奇點海 (Lv.14)
+            {0xFF0D0B1E, 0xFF221A3D, 0xFF423118}  // 20: 👑 永恆神域天穹 (Lv.15)
     };
 
     private static final float[] SPARK_ANGLES = {
@@ -409,7 +414,7 @@ public class EEPetView extends View {
     }
 
     public void updateState(EEPetManager.PetState state, boolean dark, int displayLevel) {
-        int bgLv = state != null ? state.effectiveBackdropLevel() : displayLevel;
+        int bgLv = state != null ? state.effectiveBackdropLevel() : EEPetManager.defaultBackdropForLevel(displayLevel);
         int effHead = state != null
                 ? state.appearance.resolveEffectiveHead(state.level, displayLevel)
                 : EEPetManager.defaultHeadForLevel(displayLevel);
@@ -1058,9 +1063,133 @@ public class EEPetView extends View {
             case 15:
                 drawBackdropShrineTorii(c, w, h, cx);
                 break;
+            case 16:
+                drawBackdropSupernova(c, w, h, cx);
+                break;
+            case 17:
+                drawBackdropTimeRift(c, w, h, cx);
+                break;
+            case 18:
+                drawBackdropThunderSpire(c, w, h, cx);
+                break;
+            case 19:
+                drawBackdropSingularity(c, w, h, cx);
+                break;
+            case 20:
+                drawBackdropEternalDomain(c, w, h, cx);
+                break;
             default:
                 drawBackdropGenesisSanctuary(c, w, h, cx);
                 break;
+        }
+    }
+
+    // Lv.11 🌟 超新星耀殿 — Radiant golden-magenta supernova burst rays + starfield
+    private void drawBackdropSupernova(Canvas c, int w, int h, float cx) {
+        drawTwinklingStars(c, w, h, 0xFFFDE68A, 190);
+        float sy = h * 0.42f;
+        float pulse = 0.92f + 0.08f * (float) Math.sin(phase * 2.1f);
+        bgDetailPaint.setColor(Color.argb(46, 251, 191, 36));
+        c.drawCircle(cx, sy, Math.min(w, h) * 0.40f * pulse, bgDetailPaint);
+        bgDetailPaint.setColor(Color.argb(36, 244, 114, 182));
+        c.drawCircle(cx, sy, Math.min(w, h) * 0.56f * pulse, bgDetailPaint);
+        bgStrokePaint.setStrokeWidth(dpf(1.6f));
+        for (int i = 0; i < 12; i++) {
+            double ang = (i * Math.PI / 6.0) + phase * 0.12f;
+            float r1 = Math.min(w, h) * 0.14f;
+            float r2 = Math.min(w, h) * ((i % 2 == 0) ? 0.62f : 0.46f);
+            bgStrokePaint.setColor(Color.argb(i % 2 == 0 ? 74 : 46, 254, 240, 138));
+            c.drawLine(cx + (float) Math.cos(ang) * r1, sy + (float) Math.sin(ang) * r1,
+                    cx + (float) Math.cos(ang) * r2, sy + (float) Math.sin(ang) * r2, bgStrokePaint);
+        }
+    }
+
+    // Lv.12 🌀 時空裂隙門 — Concentric glowing cyan-violet chrono rings & floating clock ticks
+    private void drawBackdropTimeRift(Canvas c, int w, int h, float cx) {
+        drawTwinklingStars(c, w, h, 0xFF7DD3FC, 165);
+        float sy = h * 0.48f;
+        float baseR = Math.min(w, h) * 0.34f;
+        for (int i = 0; i < 3; i++) {
+            float r = baseR * (0.72f + i * 0.34f);
+            bgStrokePaint.setStrokeWidth(dpf(i == 1 ? 2.2f : 1.3f));
+            bgStrokePaint.setColor(i == 1 ? Color.argb(95, 56, 189, 248) : Color.argb(60, 167, 139, 250));
+            c.drawCircle(cx, sy, r, bgStrokePaint);
+        }
+        // Rotating clock tick markers around middle ring
+        bgStrokePaint.setStrokeWidth(dpf(2.0f));
+        bgStrokePaint.setColor(Color.argb(120, 125, 211, 252));
+        for (int i = 0; i < 12; i++) {
+            double ang = (i * Math.PI / 6.0) + phase * 0.25f;
+            float rIn = baseR * 0.96f;
+            float rOut = baseR * 1.12f;
+            c.drawLine(cx + (float) Math.cos(ang) * rIn, sy + (float) Math.sin(ang) * rIn,
+                    cx + (float) Math.cos(ang) * rOut, sy + (float) Math.sin(ang) * rOut, bgStrokePaint);
+        }
+    }
+
+    // Lv.13 ⚡ 蒼穹雷霆塔 — Twin sky-citadel spires & periodic silver-blue lightning arcs
+    private void drawBackdropThunderSpire(Canvas c, int w, int h, float cx) {
+        drawTwinklingStars(c, w, h, 0xFFBAE6FD, 170);
+        // Silhouetted twin thunder pylons flanking left and right
+        bgDetailPaint.setColor(0x990B132B);
+        c.drawRect(w * 0.08f, h * 0.28f, w * 0.16f, h, bgDetailPaint);
+        c.drawRect(w * 0.84f, h * 0.28f, w * 0.92f, h, bgDetailPaint);
+        bgDetailPaint.setColor(Color.argb(150, 96, 165, 250));
+        c.drawCircle(w * 0.12f, h * 0.26f, dpf(7f), bgDetailPaint);
+        c.drawCircle(w * 0.88f, h * 0.26f, dpf(7f), bgDetailPaint);
+
+        // Glowing electric arc bridging the two spires above the pet
+        float flick = 0.55f + 0.45f * (float) Math.sin(phase * 5.2f);
+        bgStrokePaint.setColor(Color.argb((int) (135 * flick), 125, 211, 252));
+        bgStrokePaint.setStrokeWidth(dpf(2.2f));
+        float yArc = h * 0.24f;
+        float midJitter = (float) Math.sin(phase * 7.3f) * dpf(8f);
+        c.drawLine(w * 0.12f, yArc, w * 0.34f, yArc - dpf(10f) + midJitter, bgStrokePaint);
+        c.drawLine(w * 0.34f, yArc - dpf(10f) + midJitter, cx, yArc + dpf(6f) - midJitter, bgStrokePaint);
+        c.drawLine(cx, yArc + dpf(6f) - midJitter, w * 0.68f, yArc - dpf(8f) + midJitter, bgStrokePaint);
+        c.drawLine(w * 0.68f, yArc - dpf(8f) + midJitter, w * 0.88f, yArc, bgStrokePaint);
+    }
+
+    // Lv.14 🌌 黑洞奇點海 — Deep-space singularity core with tilted luminous accretion disk
+    private void drawBackdropSingularity(Canvas c, int w, int h, float cx) {
+        drawTwinklingStars(c, w, h, 0xFFE9D5FF, 200);
+        float sy = h * 0.46f;
+        float rx = Math.min(w, h) * 0.46f;
+        float ry = Math.min(w, h) * 0.14f;
+        c.save();
+        c.rotate(-14f, cx, sy);
+        haloOval.set(cx - rx, sy - ry, cx + rx, sy + ry);
+        bgStrokePaint.setColor(Color.argb(120, 192, 132, 252));
+        bgStrokePaint.setStrokeWidth(dpf(5f));
+        c.drawOval(haloOval, bgStrokePaint);
+        haloOval.set(cx - rx * 0.82f, sy - ry * 0.72f, cx + rx * 0.82f, sy + ry * 0.72f);
+        bgStrokePaint.setColor(Color.argb(165, 251, 146, 60));
+        bgStrokePaint.setStrokeWidth(dpf(2.6f));
+        c.drawOval(haloOval, bgStrokePaint);
+        c.restore();
+        // Dark event horizon halo behind pet
+        bgDetailPaint.setColor(Color.argb(120, 4, 3, 15));
+        c.drawCircle(cx, sy, Math.min(w, h) * 0.22f, bgDetailPaint);
+        bgStrokePaint.setColor(Color.argb(115, 253, 224, 71));
+        bgStrokePaint.setStrokeWidth(dpf(1.8f));
+        c.drawCircle(cx, sy, Math.min(w, h) * 0.23f, bgStrokePaint);
+    }
+
+    // Lv.15 👑 永恆神域天穹 — Grand celestial temple pillars, golden divine halo & stardust
+    private void drawBackdropEternalDomain(Canvas c, int w, int h, float cx) {
+        drawBackdropGenesisSanctuary(c, w, h, cx);
+        float sy = h * 0.44f;
+        float outerR = Math.min(w, h) * 0.44f;
+        bgStrokePaint.setColor(Color.argb(125, 253, 224, 71));
+        bgStrokePaint.setStrokeWidth(dpf(2.0f));
+        c.drawCircle(cx, sy, outerR, bgStrokePaint);
+        // 12 celestial star nodes orbiting the divine sanctuary ring
+        bgDetailPaint.setColor(Color.argb(200, 254, 240, 138));
+        for (int i = 0; i < 12; i++) {
+            double ang = (i * Math.PI / 6.0) + phase * 0.22f;
+            float nx = cx + (float) Math.cos(ang) * outerR;
+            float ny = sy + (float) Math.sin(ang) * outerR;
+            c.drawCircle(nx, ny, dpf(i % 3 == 0 ? 3.6f : 2.1f), bgDetailPaint);
         }
     }
 
@@ -1782,8 +1911,74 @@ public class EEPetView extends View {
             case 12: // 🪽 熾天使六光翼 (Blind-Box SSR)
                 drawSeraphimSixWings(c, left, right, cy, bw, bh, unit);
                 break;
+            case 13: // 🌀 時空光環陣 (Lv.12)
+                drawChronoRings(c, cx, cy, bw, bh, unit, primary, accent);
+                break;
+            case 14: // 🌌 星環神翼矩陣 (Lv.14)
+                drawAstralWingMatrix(c, left, right, cx, cy, bw, bh, unit, primary, accent);
+                break;
+            case 15: // ✨ 創世十二光輪 (Lv.15)
+                drawGenesisTwelveWheel(c, cx, cy, bw, bh, unit);
+                break;
             default:
                 break;
+        }
+    }
+
+    // 13: 🌀 時空光環陣 (Lv.12) — Dual counter-rotating cyan & violet chrono rings with 8 glowing runes
+    private void drawChronoRings(Canvas c, float cx, float cy, float bw, float bh,
+                                 float unit, int primary, int accent) {
+        float rOuter = Math.max(bw, bh) * 0.78f;
+        float rInner = Math.max(bw, bh) * 0.58f;
+        wingStrokePaint.setColor(0xD038BDF8);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(2.0f), unit * 0.018f));
+        c.drawCircle(cx, cy, rOuter, wingStrokePaint);
+        wingStrokePaint.setColor(0xC0A855F7);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
+        c.drawCircle(cx, cy, rInner, wingStrokePaint);
+        for (int i = 0; i < 8; i++) {
+            double a = (i * Math.PI / 4.0) + phase * 0.85f;
+            float nx = cx + (float) Math.cos(a) * rOuter;
+            float ny = cy + (float) Math.sin(a) * rOuter;
+            armorPaint.setColor(i % 2 == 0 ? 0xFF38BDF8 : 0xFFFDE047);
+            c.drawCircle(nx, ny, Math.max(dpf(3.0f), unit * 0.028f), armorPaint);
+        }
+    }
+
+    // 14: 🌌 星環神翼矩陣 (Lv.14) — Celestial mecha wings + orbiting cosmic star ring
+    private void drawAstralWingMatrix(Canvas c, float left, float right, float cx, float cy,
+                                      float bw, float bh, float unit, int primary, int accent) {
+        drawMechaBladeWings(c, left, right, cy, bw, bh, 0xFFA855F7, 0xFF38BDF8);
+        c.save();
+        c.rotate(-18f + (float) Math.sin(phase) * 5f, cx, cy);
+        haloOval.set(cx - bw * 0.92f, cy - bh * 0.28f, cx + bw * 0.92f, cy + bh * 0.28f);
+        wingStrokePaint.setColor(0xE0C084FC);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(2.2f), unit * 0.020f));
+        c.drawOval(haloOval, wingStrokePaint);
+        c.restore();
+    }
+
+    // 15: ✨ 創世十二光輪 (Lv.15) — Supreme golden 12-star divine wheel + radiant seraphic aura
+    private void drawGenesisTwelveWheel(Canvas c, float cx, float cy, float bw, float bh, float unit) {
+        float rOuter = Math.max(bw, bh) * 0.84f;
+        float rInner = Math.max(bw, bh) * 0.64f;
+        wingStrokePaint.setColor(0xF0FACC15);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(2.6f), unit * 0.022f));
+        c.drawCircle(cx, cy, rOuter, wingStrokePaint);
+        wingStrokePaint.setColor(0xC0FEF08A);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.4f), unit * 0.012f));
+        c.drawCircle(cx, cy, rInner, wingStrokePaint);
+        for (int i = 0; i < 12; i++) {
+            double a = (i * Math.PI / 6.0) + phase * 0.55f;
+            float x1 = cx + (float) Math.cos(a) * rInner;
+            float y1 = cy + (float) Math.sin(a) * rInner;
+            float x2 = cx + (float) Math.cos(a) * (rOuter * 1.12f);
+            float y2 = cy + (float) Math.sin(a) * (rOuter * 1.12f);
+            wingStrokePaint.setColor(i % 2 == 0 ? 0xFFFDE047 : 0xFF38BDF8);
+            wingStrokePaint.setStrokeWidth(Math.max(dpf(1.8f), unit * 0.016f));
+            c.drawLine(x1, y1, x2, y2, wingStrokePaint);
+            armorPaint.setColor(i % 2 == 0 ? 0xFFFEF08A : 0xFF7DD3FC);
+            c.drawCircle(x2, y2, Math.max(dpf(3.2f), unit * 0.030f), armorPaint);
         }
     }
 
@@ -2388,9 +2583,72 @@ public class EEPetView extends View {
             case 12: // 👒 雷霆武士斗笠 (Blind-Box SSR)
                 drawSamuraiKasa(c, cx, top, left, right, bw, bh, unit, primary, accent);
                 break;
+            case 13: // 🌟 星耀冠冕 (Lv.11)
+                drawStellarCrown(c, cx, top, bw, bh, unit);
+                break;
+            case 14: // ⚡ 聖王雙雷角 (Lv.13)
+                drawSovereignHorns(c, left, top, right, bw, bh, unit);
+                break;
+            case 15: // 👑 創世星神冠 (Lv.15)
+                drawGenesisStarCrown(c, cx, top, bw, bh, capH, unit);
+                break;
             default:
                 break;
         }
+    }
+
+    // 13: 🌟 星耀冠冕 (Lv.11) — Floating golden-pink stellar tiara with 3 glowing star gems
+    private void drawStellarCrown(Canvas c, float cx, float top, float bw, float bh, float unit) {
+        float y = top - bh * 0.14f + (float) Math.sin(phase * 2.2f) * dpf(2f);
+        crownPath.reset();
+        crownPath.moveTo(cx - bw * 0.30f, y + bh * 0.08f);
+        crownPath.lineTo(cx - bw * 0.22f, y - bh * 0.12f);
+        crownPath.lineTo(cx - bw * 0.09f, y);
+        crownPath.lineTo(cx, y - bh * 0.20f);
+        crownPath.lineTo(cx + bw * 0.09f, y);
+        crownPath.lineTo(cx + bw * 0.22f, y - bh * 0.12f);
+        crownPath.lineTo(cx + bw * 0.30f, y + bh * 0.08f);
+        crownPath.close();
+        armorPaint.setColor(0xFFFACC15);
+        c.drawPath(crownPath, armorPaint);
+        wingStrokePaint.setColor(0xFFF472B6);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.4f), unit * 0.013f));
+        c.drawPath(crownPath, wingStrokePaint);
+        armorPaint.setColor(0xFFFEF08A);
+        c.drawCircle(cx, y - bh * 0.22f, Math.max(dpf(3.2f), unit * 0.032f), armorPaint);
+    }
+
+    // 14: ⚡ 聖王雙雷角 (Lv.13) — Swept twin silver-cyan lightning sovereign horns + floating forehead crystal
+    private void drawSovereignHorns(Canvas c, float left, float top, float right,
+                                    float bw, float bh, float unit) {
+        drawCyberHorns(c, left, top, right, bw, bh, 0xFF38BDF8, 0xFFFDE047);
+        float cx = (left + right) * 0.5f;
+        float cy = top - bh * 0.06f;
+        crownPath.reset();
+        crownPath.moveTo(cx, cy - bh * 0.14f);
+        crownPath.lineTo(cx + bw * 0.09f, cy);
+        crownPath.lineTo(cx, cy + bh * 0.09f);
+        crownPath.lineTo(cx - bw * 0.09f, cy);
+        crownPath.close();
+        armorPaint.setColor(0xFF38BDF8);
+        c.drawPath(crownPath, armorPaint);
+        wingStrokePaint.setColor(0xFFFFFFFF);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.2f), unit * 0.011f));
+        c.drawPath(crownPath, wingStrokePaint);
+    }
+
+    // 15: 👑 創世星神冠 (Lv.15) — Imperial crown + floating golden double-halo crown
+    private void drawGenesisStarCrown(Canvas c, float cx, float top, float bw, float bh,
+                                      float capH, float unit) {
+        float crownY = top - (bodyStyle == 0 ? capH * 0.78f : capH * 0.25f);
+        drawImperialCrown(c, cx, crownY, bw, bh, 0xFFFACC15, 0xFF38BDF8);
+        float haloY = crownY - bh * 0.26f + (float) Math.sin(phase * 2.0f) * dpf(2.2f);
+        haloOval.set(cx - bw * 0.36f, haloY - bh * 0.06f, cx + bw * 0.36f, haloY + bh * 0.06f);
+        wingStrokePaint.setColor(0xFFFDE047);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(2.0f), unit * 0.018f));
+        c.drawOval(haloOval, wingStrokePaint);
+        armorPaint.setColor(0xFFFFFFFF);
+        c.drawCircle(cx, haloY - bh * 0.07f, Math.max(dpf(3.0f), unit * 0.030f), armorPaint);
     }
 
     // 10: 🧙 星辰法師帽 (Blind-Box SR) — Midnight starry pointed wizard hat with golden brim band & spark tip

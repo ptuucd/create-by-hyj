@@ -591,7 +591,7 @@ public class MainActivity extends Activity {
             tLp.bottomMargin = dp(12);
             root.addView(title, tLp);
 
-            addQuickToolItem(root, "🎨 自訂外觀與查看 10 階進化圖鑑",
+            addQuickToolItem(root, "🎨 自訂外觀與查看 15 階進化圖鑑",
                     "切換配色、機甲／晶體／萌貓機體、護目鏡與專屬光刃特效",
                     dark, v -> {
                         sheet.dismiss();
@@ -2383,6 +2383,8 @@ public class MainActivity extends Activity {
                .append("body.hyj-has-dock{padding-bottom:148px !important;}")
                .append(".hyj-sync-dock{bottom:84px !important;right:12px !important;}")
                .append(".hyj-sync-toast{bottom:138px !important;right:12px !important;}")
+               .append(".hyj-auth-backdrop,.hyj-notice-backdrop{padding:16px 14px 92px !important;box-sizing:border-box !important;}")
+               .append(".hyj-auth-card{max-height:calc(100vh - 112px) !important;overflow-y:auto !important;}")
                .append("button,.btn,.cat-btn,.header-btn,.bookmark-btn{-webkit-user-select:none;user-select:none;}");
 
             // Portal homepage ONLY — never hijack quiz sub-page headers (.app-header) or semantic .btn variants!
@@ -2418,11 +2420,11 @@ public class MainActivity extends Activity {
                    .append(".btn{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-radius:11px !important;padding:8px 16px !important;font-weight:600 !important;box-shadow:0 4px 12px rgba(37,99,235,0.24) !important;}")
                    .append(".quiz-progress-box{border-radius:12px !important;background:#F8FAFC !important;border:1px solid #E2E8F0 !important;}")
                    .append(".quiz-progress-fill{background:linear-gradient(90deg,#2563EB,#6366F1) !important;}")
-                   .append(".modal{border-radius:22px !important;box-shadow:0 24px 48px rgba(15,23,42,0.28) !important;}")
-                   .append(".modal-backdrop{backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);}");
-            } else if (isSpaceUrl(url)) {
-                css.append(".modal-backdrop{padding:16px 14px 92px !important;}")
-                   .append(".modal{max-height:calc(100vh - 112px) !important;}");
+                   .append(".modal{border-radius:22px !important;max-height:calc(100vh - 112px) !important;box-shadow:0 24px 48px rgba(15,23,42,0.28) !important;}")
+                   .append(".modal-backdrop{padding:16px 14px 92px !important;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);}");
+            } else if (isSpaceUrl(url) || isAdminUrl(url)) {
+                css.append(".modal-backdrop,.mini-modal-backdrop{padding:16px 14px 92px !important;}")
+                   .append(".modal,.mini-modal{max-height:calc(100vh - 112px) !important;}");
             }
 
             // Live admin session, logged-in account identity & GAS credential detector
@@ -2662,12 +2664,22 @@ public class MainActivity extends Activity {
                     + ".hyj-btn-outline{background:#1A243C !important;color:#E2E8F0 !important;border-color:rgba(148,163,184,0.28) !important;}"
                     + ".hyj-stat-cell{background:#1A243C !important;border-color:rgba(148,163,184,0.18) !important;}"
                     + ".hyj-verify-card{background:rgba(245,158,11,0.16) !important;color:#FDE68A !important;border-color:rgba(251,191,36,0.38) !important;}"
+                    + ".hyj-verify-card [style*='color:#92400e'],.hyj-verify-card [style*='color: #92400e']{color:#FDE68A !important;}"
+                    + "#hyj-prof-verify-email{background:#0E1525 !important;color:#F8FAFC !important;border-color:rgba(148,163,184,0.26) !important;}"
                     + ".hyj-lb-tab{background:#1A243C !important;color:#CBD5E1 !important;border-color:rgba(148,163,184,0.20) !important;}"
                     + ".hyj-lb-tab.active{background:#2563EB !important;color:#FFFFFF !important;border-color:#3B82F6 !important;}"
                     + ".hyj-lb-podium{background:#1A243C !important;color:#E2E8F0 !important;border-color:rgba(148,163,184,0.20) !important;}"
                     + ".hyj-lb-podium.r1{background:rgba(245,158,11,0.20) !important;border-color:rgba(251,191,36,0.48) !important;}"
                     + ".hyj-lb-podium.r2{background:rgba(148,163,184,0.20) !important;border-color:rgba(203,213,225,0.42) !important;}"
                     + ".hyj-lb-podium.r3{background:rgba(217,119,6,0.20) !important;border-color:rgba(251,146,60,0.42) !important;}"
+                    + ".hyj-lb-podium [style*='color:#0f172a'],.hyj-lb-podium [style*='color: #0f172a']{color:#F8FAFC !important;}"
+                    + ".hyj-lb-podium [style*='color:#475569'],.hyj-lb-podium [style*='color: #475569']{color:#CBD5E1 !important;}"
+                    + ".hyj-lb-podium [style*='color:#2563eb'],.hyj-lb-podium [style*='color: #2563eb']{color:#60A5FA !important;}"
+                    + ".hyj-lb-myrank{background:#1A243C !important;border-color:rgba(148,163,184,0.24) !important;color:#CBD5E1 !important;}"
+                    + "[id*='lb'] div[style*='background:#f8fafc'],.hyj-auth-card div[style*='background:#f8fafc']{background:#1A243C !important;color:#CBD5E1 !important;border-color:rgba(148,163,184,0.20) !important;}"
+                    + "[id*='lb'] div[style*='color:#0f172a'],.hyj-auth-card [style*='color:#0f172a']{color:#F8FAFC !important;}"
+                    + ".hyj-badge-pill[style*='background:#e0e7ff'],.hyj-badge-pill[style*='background: #e0e7ff']{background:rgba(59,130,246,0.24) !important;color:#BFDBFE !important;}"
+                    + ".hyj-badge-pill[style*='background:#f1f5f9'],.hyj-badge-pill[style*='background: #f1f5f9']{background:#1E293B !important;color:#CBD5E1 !important;}"
                     + ".hyj-badge-ok{background:rgba(16,185,129,0.22) !important;color:#6EE7B7 !important;}"
                     + ".hyj-badge-warn{background:rgba(245,158,11,0.22) !important;color:#FDE68A !important;}"
                     + ".hyj-badge-admin{background:rgba(139,92,246,0.24) !important;color:#DDD6FE !important;}"
@@ -2695,8 +2707,9 @@ public class MainActivity extends Activity {
                         + ".header-btn-space{background:rgba(139,92,246,0.22) !important;border-color:rgba(167,139,250,0.38) !important;color:#DDD6FE !important;}"
                         + ".post-card,.portal-lb-card,.timeline-item,.modal{background:#131B2E !important;border:1px solid rgba(255,255,255,0.08) !important;color:#E2E8F0 !important;box-shadow:0 10px 26px rgba(0,0,0,0.36) !important;}"
                         + ".post-card.is-pinned{border-color:rgba(255,255,255,0.08) !important;border-top:3px solid rgba(251,191,36,0.75) !important;box-shadow:0 10px 26px rgba(0,0,0,0.40) !important;}"
-                        + ".post-title,h1,h2,h3,h4,.portal-lb-head h2,.modal-title,.timeline-title,.rich-content h2,.rich-content h3{color:#F1F5F9 !important;}"
-                        + ".post-excerpt,.date,.empty-msg,.rich-content,.timeline-body,.form-group label,p,li{color:#CBD5E1 !important;}"
+                        + ".post-title,h1,h2,h3,h4,.portal-lb-head h2,.modal-title,.timeline-title,.rich-content h2,.rich-content h3,#suggest-modal h3{color:#F1F5F9 !important;}"
+                        + ".post-excerpt,.date,.empty-msg,.rich-content,.timeline-body,.form-group label,p,li,.quiz-progress-row{color:#CBD5E1 !important;}"
+                        + "#suggest-modal p{color:#94A3B8 !important;}"
                         + ".rich-content a,.post-excerpt a{color:#60A5FA !important;}"
                         + ".rich-content blockquote,.post-excerpt blockquote{background:rgba(59,130,246,0.10) !important;border-left-color:#3B82F6 !important;color:#CBD5E1 !important;}"
                         + ".rich-content code{background:rgba(255,255,255,0.09) !important;color:#E2E8F0 !important;}"
@@ -2714,6 +2727,8 @@ public class MainActivity extends Activity {
                         + "[style*='124, 58, 237'],[style*='124,58,237']{color:#C084FC !important;}"
                         + "[style*='22, 163, 74'],[style*='22,163,74']{color:#4ADE80 !important;}"
                         + "[style*='217, 119, 6'],[style*='217,119,6']{color:#FBBF24 !important;}"
+                        + "[style*='color:#0f172a'],[style*='color: #0f172a'],[style*='color:#1e293b'],[style*='color: #1e293b']{color:#F1F5F9 !important;}"
+                        + "[style*='color:#475569'],[style*='color: #475569'],[style*='color:#64748b'],[style*='color: #64748b']{color:#94A3B8 !important;}"
                         + ".post-footer{border-top-color:rgba(255,255,255,0.07) !important;}"
                         + ".cat-btn{background:#131B2E !important;border-color:rgba(255,255,255,0.10) !important;color:#CBD5E1 !important;box-shadow:none !important;}"
                         + ".cat-btn.active{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-color:transparent !important;color:#FFF !important;box-shadow:0 3px 10px rgba(37,99,235,0.32) !important;}"
@@ -2825,7 +2840,8 @@ public class MainActivity extends Activity {
                         + ".rich-editor-area th,.rich-editor-area td,.pv-rich th,.pv-rich td{border-color:rgba(148,163,184,0.30) !important;}"
                         // Safety net for any remaining inline dark text colors
                         + "[style*='color:#1e293b'],[style*='color: #1e293b'],[style*='color:#0f172a'],[style*='color: #0f172a'],[style*='color:#334155'],[style*='color: #334155']{color:#E2E8F0 !important;}"
-                        + "[style*='color:#475569'],[style*='color: #475569']{color:#CBD5E1 !important;}"
+                        + "[style*='color:#475569'],[style*='color: #475569'],[style*='color:#64748b'],[style*='color: #64748b']{color:#CBD5E1 !important;}"
+                        + "[style*='border-top:1px dashed #e2e8f0'],[style*='border-top: 1px dashed #e2e8f0']{border-top-color:rgba(148,163,184,0.24) !important;}"
                         + sharedSyncDarkCss;
             } else if (isSpaceUrl(url)) {
                 // Dedicated full dark-mode theme for space.html (owner banner, all modals, rich editor, upload zone, badges & pickers)

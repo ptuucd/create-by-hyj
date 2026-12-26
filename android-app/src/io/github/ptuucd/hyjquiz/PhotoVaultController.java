@@ -11,8 +11,10 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.ExifInterface;
 import android.net.Uri;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -35,7 +37,10 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -48,12 +53,47 @@ final class PhotoVaultController {
 
     private final StudyHubActivity host;
     private String selectedPhotoSubject = "全部";
+    private String photoSearchQuery = "";
+    private boolean photoBatchMode = false;
+    private final Set<Integer> selectedPhotoIds = new HashSet<>();
+    private LinearLayout photoBatchBarHolder;
+    private LinearLayout photoGridHolder;
 
     PhotoVaultController(StudyHubActivity host) {
         this.host = host;
     }
 
     void renderPhotosTab() {
+        // Search row + Batch toggle
+        LinearLayout searchRow = new LinearLayout(host);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        EditText searchEt = host.createStyledInput("🔍 搜尋照片標題、科目或備註...", photoSearchQuery);
+        searchEt.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void afterTextChanged(Editable s) {
+                photoSearchQuery = s != null ? s.toString().trim() : "";
+                populatePhotoGrid();
+            }
+        });
+        searchRow.addView(searchEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button batchToggle = host.createSmallChipButton(photoBatchMode ? "完成" : "☑️ 批次", photoBatchMode);
+        batchToggle.setOnClickListener(v -> {
+            photoBatchMode = !photoBatchMode;
+            if (!photoBatchMode) selectedPhotoIds.clear();
+            host.renderActiveTab();
+        });
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btLp.leftMargin = host.dp(8);
+        searchRow.addView(batchToggle, btLp);
+        host.contentContainer.addView(searchRow, host.createMarginLp(0, 0, 0, host.dp(9)));
+
+        // Subject filter chips
         HorizontalScrollView fScroll = new HorizontalScrollView(host);
         fScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout fRow = new LinearLayout(host);
@@ -76,21 +116,53 @@ final class PhotoVaultController {
             fRow.addView(chip, lp);
         }
         fScroll.addView(fRow);
-        host.contentContainer.addView(fScroll, host.createMarginLp(0, 0, 0, host.dp(12)));
+        host.contentContainer.addView(fScroll, host.createMarginLp(0, 0, 0, host.dp(10)));
+
+        photoBatchBarHolder = new LinearLayout(host);
+        photoBatchBarHolder.setOrientation(LinearLayout.VERTICAL);
+        host.contentContainer.addView(photoBatchBarHolder, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        photoGridHolder = new LinearLayout(host);
+        photoGridHolder.setOrientation(LinearLayout.VERTICAL);
+        host.contentContainer.addView(photoGridHolder, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        populatePhotoGrid();
+    }
+
+    private void populatePhotoGrid() {
+        if (photoGridHolder == null) return;
+        photoGridHolder.removeAllViews();
 
         List<StudyHubStore.PhotoNoteItem> all = StudyHubStore.loadPhotos(host);
+        String q = photoSearchQuery.toLowerCase(Locale.ROOT);
         List<StudyHubStore.PhotoNoteItem> visible = new ArrayList<>();
         for (StudyHubStore.PhotoNoteItem p : all) {
-            if ("全部".equals(selectedPhotoSubject) || selectedPhotoSubject.equals(p.subject)) {
+            if (!"全部".equals(selectedPhotoSubject) && !selectedPhotoSubject.equals(p.subject)) {
+                continue;
+            }
+            if (q.isEmpty()
+                    || (p.title != null && (p.title.toLowerCase(Locale.ROOT).contains(q)
+                        || DiscordMarkdown.strip(p.title).toLowerCase(Locale.ROOT).contains(q)))
+                    || (p.memo != null && (p.memo.toLowerCase(Locale.ROOT).contains(q)
+                        || DiscordMarkdown.strip(p.memo).toLowerCase(Locale.ROOT).contains(q)))
+                    || (p.subject != null && p.subject.toLowerCase(Locale.ROOT).contains(q))) {
                 visible.add(p);
             }
         }
 
+        renderPhotoBatchBar(visible);
+
         if (visible.isEmpty()) {
-            host.contentContainer.addView(host.createEmptyStateCard(
+            String emptyTitle;
+            if (all.isEmpty()) emptyTitle = "重點圖庫還是空的";
+            else if (!photoSearchQuery.isEmpty()) emptyTitle = "找不到符合「" + photoSearchQuery + "」的照片";
+            else emptyTitle = "「" + selectedPhotoSubject + "」目前沒有重點照片";
+
+            photoGridHolder.addView(host.createEmptyStateCard(
                     "📷",
-                    all.isEmpty() ? "重點圖庫還是空的" : "「" + selectedPhotoSubject + "」目前沒有重點照片",
-                    "匯入老師黑板抄寫、實習電路圖或錯題截圖，依科目分好資料夾，點擊即可雙指縮放看清每個字（無須相簿權限）！",
+                    emptyTitle,
+                    "匯入老師黑板抄寫、實習電路圖或錯題截圖，依科目分好資料夾，支援搜尋、批次拼圖與雙指縮放看清每個字！",
                     "＋ 從相簿匯入照片",
                     v -> launchPhotoPicker()
             ));
@@ -111,26 +183,180 @@ final class PhotoVaultController {
                 row.addView(new View(host),
                         new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             }
-            host.contentContainer.addView(row, host.createMarginLp(0, 0, 0, host.dp(10)));
+            photoGridHolder.addView(row, host.createMarginLp(0, 0, 0, host.dp(10)));
         }
     }
 
+    private void togglePhotoSelection(int id) {
+        if (selectedPhotoIds.contains(id)) selectedPhotoIds.remove(id);
+        else selectedPhotoIds.add(id);
+        populatePhotoGrid();
+    }
+
+    private void renderPhotoBatchBar(final List<StudyHubStore.PhotoNoteItem> visible) {
+        if (photoBatchBarHolder == null) return;
+        photoBatchBarHolder.removeAllViews();
+        if (!photoBatchMode) return;
+
+        LinearLayout bar = new LinearLayout(host);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setPadding(host.dp(12), host.dp(10), host.dp(12), host.dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(host.darkMode ? "#162544" : "#EFF6FF"));
+        bg.setCornerRadius(host.dp(14));
+        bg.setStroke(host.dp(1), Color.parseColor(host.darkMode ? "#3B82F6" : "#93C5FD"));
+        bar.setBackground(bg);
+
+        LinearLayout top = new LinearLayout(host);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView countTv = new TextView(host);
+        countTv.setText("☑️ 批次整理：已選 " + selectedPhotoIds.size() + " / " + visible.size() + " 張");
+        countTv.setTextColor(host.textPrimary());
+        countTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        countTv.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(countTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        boolean allSel = !visible.isEmpty() && selectedPhotoIds.size() >= visible.size();
+        Button selAllBtn = host.createSmallChipButton(allSel ? "取消全選" : "全選", false);
+        selAllBtn.setOnClickListener(v -> {
+            if (allSel) selectedPhotoIds.clear();
+            else {
+                for (StudyHubStore.PhotoNoteItem p : visible) selectedPhotoIds.add(p.id);
+            }
+            populatePhotoGrid();
+        });
+        top.addView(selAllBtn);
+        bar.addView(top);
+
+        HorizontalScrollView actScroll = new HorizontalScrollView(host);
+        actScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout actRow = new LinearLayout(host);
+        actRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button moveBtn = host.createSmallChipButton("📁 移至科目", false);
+        moveBtn.setOnClickListener(v -> showBatchMovePhotoSubjectSheet());
+        actRow.addView(moveBtn, host.createMarginLp(0, 0, host.dp(6), 0));
+
+        Button collageBtn = host.createSmallChipButton("📤 合成拼圖卡", false);
+        collageBtn.setOnClickListener(v -> {
+            List<StudyHubStore.PhotoNoteItem> picked = new ArrayList<>();
+            for (StudyHubStore.PhotoNoteItem p : visible) {
+                if (selectedPhotoIds.contains(p.id)) picked.add(p);
+            }
+            if (picked.isEmpty()) {
+                Toast.makeText(host, "請先勾選至少 1 張照片", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            StickyNoteCardExporter.sharePhotoCollageAsync(host, picked, host.darkMode);
+        });
+        actRow.addView(collageBtn, host.createMarginLp(0, 0, host.dp(6), 0));
+
+        Button delBtn = host.createSmallChipButton("🗑️ 批次刪除", true);
+        delBtn.setOnClickListener(v -> {
+            if (selectedPhotoIds.isEmpty()) {
+                Toast.makeText(host, "請先勾選要刪除的照片", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            host.showConfirmDeleteSheet(
+                    "批次刪除重點照片",
+                    "確定要刪除已勾選的 " + selectedPhotoIds.size() + " 張重點照片嗎？",
+                    () -> {
+                        Set<Integer> toDel = new HashSet<>(selectedPhotoIds);
+                        if (host.thumbCache != null) {
+                            for (StudyHubStore.PhotoNoteItem p : visible) {
+                                if (toDel.contains(p.id)) host.thumbCache.remove(p.fileName);
+                            }
+                        }
+                        int removed = StudyHubStore.batchDeletePhotos(host, toDel);
+                        selectedPhotoIds.clear();
+                        photoBatchMode = false;
+                        Toast.makeText(host, "已刪除 " + removed + " 張重點照片", Toast.LENGTH_SHORT).show();
+                        host.renderActiveTab();
+                    });
+        });
+        actRow.addView(delBtn);
+        actScroll.addView(actRow);
+        bar.addView(actScroll, host.createMarginLp(0, host.dp(8), 0, 0));
+
+        photoBatchBarHolder.addView(bar, host.createMarginLp(0, 0, 0, host.dp(10)));
+    }
+
+    private void showBatchMovePhotoSubjectSheet() {
+        if (selectedPhotoIds.isEmpty()) {
+            Toast.makeText(host, "請先勾選至少 1 張照片", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Dialog sheet = host.createBottomSheetDialog();
+        LinearLayout root = host.createSheetRoot();
+        root.addView(host.createSheetTitle("📁 批次移動科目資料夾（" + selectedPhotoIds.size() + " 張）"));
+        final String[] picked = {StudyHubStore.SUBJECT_PRESETS[0]};
+        root.addView(host.createSubjectSelectorScroll(picked, null), host.createMarginLp(0, host.dp(8), 0, host.dp(14)));
+        root.addView(host.createSheetButtonRow(sheet, "移至所選科目", () -> {
+            int n = StudyHubStore.batchMovePhotosSubject(host, new HashSet<>(selectedPhotoIds), picked[0]);
+            sheet.dismiss();
+            Toast.makeText(host, "已將 " + n + " 張照片移至「" + picked[0] + "」", Toast.LENGTH_SHORT).show();
+            populatePhotoGrid();
+        }));
+        host.finishBottomSheet(sheet, root);
+    }
+
     private LinearLayout createPhotoCard(StudyHubStore.PhotoNoteItem item) {
+        final boolean isSelected = photoBatchMode && selectedPhotoIds.contains(item.id);
         LinearLayout card = new LinearLayout(host);
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable cBg = new GradientDrawable();
         cBg.setColor(host.cardBgColor());
         cBg.setCornerRadius(host.dp(16));
-        cBg.setStroke(host.dp(1), host.borderColor());
+        cBg.setStroke(host.dp(isSelected ? 2 : 1),
+                isSelected ? Color.parseColor("#3B82F6") : host.borderColor());
         card.setBackground(cBg);
         card.setClipToOutline(true);
-        card.setOnClickListener(v -> showPhotoZoomViewer(item));
+        card.setOnClickListener(v -> {
+            if (photoBatchMode) {
+                togglePhotoSelection(item.id);
+            } else {
+                showPhotoZoomViewer(item);
+            }
+        });
+        card.setOnLongClickListener(v -> {
+            if (!photoBatchMode) {
+                photoBatchMode = true;
+                selectedPhotoIds.clear();
+                selectedPhotoIds.add(item.id);
+                host.renderActiveTab();
+            } else {
+                togglePhotoSelection(item.id);
+            }
+            return true;
+        });
 
+        FrameLayout thumbWrap = new FrameLayout(host);
         ImageView thumb = new ImageView(host);
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
         thumb.setBackgroundColor(Color.parseColor(host.darkMode ? "#1E293B" : "#E2E8F0"));
         bindThumbnailAsync(thumb, item.fileName);
-        card.addView(thumb, new LinearLayout.LayoutParams(
+        thumbWrap.addView(thumb, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, host.dp(138)));
+
+        if (photoBatchMode) {
+            TextView badge = new TextView(host);
+            badge.setText(isSelected ? "☑️" : "⬜");
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            badge.setPadding(host.dp(6), host.dp(4), host.dp(6), host.dp(4));
+            GradientDrawable bBg = new GradientDrawable();
+            bBg.setColor(Color.argb(165, 15, 23, 42));
+            bBg.setCornerRadius(host.dp(999));
+            badge.setBackground(bBg);
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.END);
+            blp.topMargin = host.dp(6);
+            blp.rightMargin = host.dp(6);
+            thumbWrap.addView(badge, blp);
+        }
+        card.addView(thumbWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, host.dp(138)));
 
         LinearLayout meta = new LinearLayout(host);
