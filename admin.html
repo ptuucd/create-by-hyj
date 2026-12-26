@@ -1033,7 +1033,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=10"></script>
+  <script src="./hyj-sync.js?v=11"></script>
   <script>
     const CONFIG = {
       owner: 'ptuucd',
@@ -1181,10 +1181,13 @@
 
     function updateStorageBadge() {
       const badge = document.getElementById('img-storage-badge');
-      const hasGas = Boolean((siteData.suggestionApiUrl || '').trim());
-      if (hasGas) {
+      const hasGasDriveAuth = Boolean((siteData.suggestionApiUrl || '').trim() && activeToken && suggestionReadKey);
+      if (hasGasDriveAuth) {
         badge.className = 'storage-pill storage-gdrive';
         badge.textContent = '✓ 圖片存至 Google 雲端硬碟（刪文自動移至垃圾桶）';
+      } else if (!adminSession.isOwner) {
+        badge.className = 'storage-pill storage-github';
+        badge.textContent = '圖片透過雲端橋接存至 GitHub';
       } else {
         badge.className = 'storage-pill storage-github';
         badge.textContent = '圖片存至 GitHub（設定上方網址可改存 Google 雲端）';
@@ -1373,10 +1376,11 @@
       const str = String(raw || '');
       const hasHtmlOrEntity = /<(p|div|br|b|strong|i|em|u|s|strike|h[1-6]|ul|ol|li|span|font|a|img|table|tr|td|th|blockquote|hr|code|pre|mark|sup|sub)\b/i.test(str)
         || /&(lt|gt|amp|quot|nbsp|#\d+|#x[0-9a-f]+);/i.test(str);
-      if (renderMarkdown && !hasHtmlOrEntity) {
-        return (window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown)
-          ? window.HYJ_SYNC.renderDiscordMarkdown(str)
-          : escapeHtml(str).replace(/\n/g, '<br>');
+      if (!hasHtmlOrEntity) {
+        if (renderMarkdown && window.HYJ_SYNC && window.HYJ_SYNC.renderDiscordMarkdown) {
+          return window.HYJ_SYNC.renderDiscordMarkdown(str);
+        }
+        return escapeHtml(str).replace(/\n/g, '<br>');
       }
       const doc = new DOMParser().parseFromString(str, 'text/html');
       doc.querySelectorAll('script, style, link, meta, template, noscript, noembed, xmp, iframe, object, embed, svg, math, form, base').forEach(el => el.remove());
@@ -2760,6 +2764,12 @@
         merged.siteSubtitle = siteData.siteSubtitle;
         merged.siteTheme = siteData.siteTheme;
         merged.categories = siteData.categories || [];
+      } else if (mode === 'site_and_posts') {
+        merged.siteTitle = siteData.siteTitle;
+        merged.siteSubtitle = siteData.siteSubtitle;
+        merged.siteTheme = siteData.siteTheme;
+        merged.categories = siteData.categories || [];
+        merged.posts = siteData.posts || [];
       } else if (mode === 'cloud') {
         merged.suggestionApiUrl = siteData.suggestionApiUrl || '';
         merged.userSyncApiUrl = siteData.userSyncApiUrl || '';
@@ -3212,7 +3222,8 @@
       btn.disabled = true;
       try {
         const createRes = await userSyncCall('adminCreateNotice', { platform, targetType, targetUserIds, title: encodedTitle, message });
-        if (platform === 'app' || platform === 'both') {
+        // 新版 GAS 後端已在解鎖後自動觸發推播（pushTriggered: true），僅在舊版後端未回傳時由前端補發避免重複喚醒
+        if ((platform === 'app' || platform === 'both') && !(createRes && createRes.pushTriggered)) {
           const createdId = (createRes && createRes.notice && createRes.notice.noticeId)
             ? String(createRes.notice.noticeId)
             : ((createRes && createRes.noticeId) ? String(createRes.noticeId) : '');
@@ -4009,11 +4020,18 @@
         closeMiniModal('delete-cat-modal');
         renderAdminCategories();
         renderAdminPosts();
-        await commitDataJson(`Delete category ${target} and reassign posts`, true, 'site');
-        if (adminSession.isOwner || hasAdminPerm('managePosts')) {
-          await commitDataJson(`Reassign posts after deleting category ${target}`, false, 'posts');
+        const updatedPostsSnapshot = JSON.parse(JSON.stringify(siteData.posts || []));
+        if (adminSession.isOwner) {
+          // 單一原子 commit 同時寫入新分類表與轉移後的文章，避免兩段合併覆寫文章分類
+          await commitDataJson(`Delete category ${target} and reassign posts`, false, 'site_and_posts');
         } else {
-          showToast('已更新分類（注意：你無修改文章權限，舊分類標籤尚未改寫）');
+          await commitDataJson(`Delete category ${target} and reassign posts`, true, 'site');
+          if (hasAdminPerm('managePosts')) {
+            siteData.posts = updatedPostsSnapshot;
+            await commitDataJson(`Reassign posts after deleting category ${target}`, false, 'posts');
+          } else {
+            showToast('已更新分類（注意：你無修改文章權限，舊分類標籤尚未改寫）');
+          }
         }
       } catch (err) {
         siteData.categories = prevCats;

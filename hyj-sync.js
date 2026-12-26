@@ -195,6 +195,15 @@
         p += 2;
         continue;
       }
+      // 保護行內網址，避免網址中的 __ / ~~ / * / ` 被誤轉成排版語法
+      if ((c === 'h' || c === 'H') && /^https?:\/\//i.test(s.slice(p, p + 8))) {
+        let uEnd = p;
+        while (uEnd < n && !/[\s<>"'()\[\]{}\u3000-\u9FFF\uFF00-\uFFEF]/.test(s[uEnd])) uEnd++;
+        while (uEnd > p && /[.,;:!?]/.test(s[uEnd - 1])) uEnd--;
+        out += escapeHtml(s.slice(p, uEnd));
+        p = uEnd;
+        continue;
+      }
       if (c === '`') {
         const closeTick = s.indexOf('`', p + 1);
         if (closeTick > p + 1) {
@@ -246,8 +255,9 @@
               continue;
             }
           }
-          out += '*';
-          p++;
+          // 未閉合的 ** 整組輸出原字，避免第二個 * 誤搶後方斜體
+          out += '**';
+          p += 2;
           continue;
         }
         const start1 = p + 1;
@@ -619,6 +629,15 @@
     const fmtButtons = [];
     let inPreview = false;
 
+    const toggleLinePrefixStr = (line, prefix) => {
+      if (line.startsWith(prefix)) return line.slice(prefix.length);
+      if (/^#{1,3} $/.test(prefix)) {
+        const stripped = line.replace(/^#{1,3} /, '');
+        return prefix + stripped;
+      }
+      return prefix + line;
+    };
+
     const applyLine = (prefix) => {
       const val = ta.value || '';
       let s = ta.selectionStart || 0;
@@ -626,20 +645,19 @@
       if (s > e) [s, e] = [e, s];
       const lineStart = (s === 0) ? 0 : (val.lastIndexOf('\n', s - 1) + 1);
       if (s === e) {
-        if (val.slice(lineStart).startsWith(prefix)) {
-          ta.value = val.slice(0, lineStart) + val.slice(lineStart + prefix.length);
-          const pos = Math.max(lineStart, s - prefix.length);
-          ta.setSelectionRange(pos, pos);
-        } else {
-          ta.value = val.slice(0, lineStart) + prefix + val.slice(lineStart);
-          ta.setSelectionRange(s + prefix.length, s + prefix.length);
-        }
-      } else {
-        let lineEnd = val.indexOf('\n', e);
+        let lineEnd = val.indexOf('\n', lineStart);
         if (lineEnd < 0) lineEnd = val.length;
-        const lines = val.slice(lineStart, lineEnd).split('\n').map(l =>
-          l.startsWith(prefix) ? l.slice(prefix.length) : prefix + l
-        );
+        const oldLine = val.slice(lineStart, lineEnd);
+        const newLine = toggleLinePrefixStr(oldLine, prefix);
+        const delta = newLine.length - oldLine.length;
+        ta.value = val.slice(0, lineStart) + newLine + val.slice(lineEnd);
+        const pos = Math.max(lineStart, s + delta);
+        ta.setSelectionRange(pos, pos);
+      } else {
+        let effEnd = (e > s && val[e - 1] === '\n') ? (e - 1) : e;
+        let lineEnd = val.indexOf('\n', effEnd);
+        if (lineEnd < 0) lineEnd = val.length;
+        const lines = val.slice(lineStart, lineEnd).split('\n').map(l => toggleLinePrefixStr(l, prefix));
         const rep = lines.join('\n');
         ta.value = val.slice(0, lineStart) + rep + val.slice(lineEnd);
         ta.setSelectionRange(lineStart, lineStart + rep.length);
@@ -653,13 +671,24 @@
       let s = ta.selectionStart || 0;
       let e = ta.selectionEnd || 0;
       if (s > e) [s, e] = [e, s];
+      const tLen = tok.length;
       if (s === e) {
         ta.value = val.slice(0, s) + tok + tok + val.slice(e);
-        ta.setSelectionRange(s + tok.length, s + tok.length);
+        ta.setSelectionRange(s + tLen, s + tLen);
       } else {
         const sel = val.slice(s, e);
-        ta.value = val.slice(0, s) + tok + sel + tok + val.slice(e);
-        ta.setSelectionRange(s + tok.length, s + tok.length + sel.length);
+        // 連點兩次自動取消包覆，避免疊出 ****text****
+        if (s >= tLen && val.slice(s - tLen, s) === tok && val.slice(e, e + tLen) === tok) {
+          ta.value = val.slice(0, s - tLen) + sel + val.slice(e + tLen);
+          ta.setSelectionRange(s - tLen, e - tLen);
+        } else if (sel.length >= tLen * 2 && sel.startsWith(tok) && sel.endsWith(tok)) {
+          const inner = sel.slice(tLen, sel.length - tLen);
+          ta.value = val.slice(0, s) + inner + val.slice(e);
+          ta.setSelectionRange(s, s + inner.length);
+        } else {
+          ta.value = val.slice(0, s) + tok + sel + tok + val.slice(e);
+          ta.setSelectionRange(s + tLen, s + tLen + sel.length);
+        }
       }
       ta.focus();
       ta.dispatchEvent(new Event('input', { bubbles: true }));
@@ -820,7 +849,7 @@
     return sess;
   }
 
-  function saveSession(token, user) {
+  function saveSession(token, user, silent = false) {
     const sess = {
       token,
       user,
@@ -829,7 +858,7 @@
     state.session = sess;
     safeWriteJson(KEYS.SESSION, sess);
     syncCredentialsToAndroidApp();
-    notifyListeners();
+    if (!silent) notifyListeners();
     updateBadgeUI();
   }
 
@@ -1609,6 +1638,11 @@
         showToast(total ? `✅ 已立即同步至雲端（目前第 ${curPos} / ${total} 題）` : '✅ 已立即同步至雲端！');
         return true;
       } else {
+        // 先沖刷尚未上傳的本地進度，避免「立即同步」拉取覆寫掉未送出的作答紀錄
+        const dirtyIds = Object.keys(state.dirtyQueue);
+        for (const qid of dirtyIds) {
+          await flushQuizProgress(qid, false);
+        }
         const map = await pullAllProgress(preferDirection === 'pull');
         if (!map) throw new Error('拉取失敗');
         await fetchPlatformState(false);
@@ -1700,6 +1734,19 @@
       const curToken = state.session ? state.session.token : '';
       const sameSession = curToken === reqToken;
 
+      // Token 已過期時立即清除過期登入態，避免假已登入又一直收到訪客彈窗
+      if (res.tokenExpired && reqToken && sameSession) {
+        clearSession(false);
+        return res;
+      }
+
+      const prevFp = JSON.stringify({
+        u: state.session ? state.session.user : null,
+        lb: state.leaderboards,
+        sp: [state.canAccessOwnerSpace, state.canManageOwnerSpace],
+        pr: includeProgress ? state.progressMap : null
+      });
+
       if (typeof res.totalViews === 'number') {
         state.totalViews = res.totalViews;
         renderSiteCounterFooter(true);
@@ -1716,7 +1763,7 @@
           state.canManageOwnerSpace = res.canManageOwnerSpace;
         }
         if (res.user && state.session) {
-          saveSession(state.session.token, res.user);
+          saveSession(state.session.token, res.user, true);
         }
         if (includeProgress && res.progress && state.session) {
           if (Array.isArray(res.bookmarks)) {
@@ -1730,7 +1777,16 @@
           queueAndShowNotices(res.notices);
         }
       }
-      notifyListeners();
+
+      const nextFp = JSON.stringify({
+        u: state.session ? state.session.user : null,
+        lb: state.leaderboards,
+        sp: [state.canAccessOwnerSpace, state.canManageOwnerSpace],
+        pr: includeProgress ? state.progressMap : null
+      });
+      if (prevFp !== nextFp) {
+        notifyListeners();
+      }
       return res;
     } catch (e) {
       return null;
@@ -1770,8 +1826,10 @@
   }
 
   function queueAndShowNotices(list) {
-    const guestDismissed = new Set(safeReadJson(KEYS.DISMISSED_NOTICES, []));
-    const isLogged = Boolean(state.session);
+    const localDismissed = new Set(safeReadJson(KEYS.DISMISSED_NOTICES, []));
+    const curDismissPrefix = (state.session && state.session.user && state.session.user.userId)
+      ? (String(state.session.user.userId) + ':')
+      : 'guest:';
     const inApp = isAndroidAppClient();
 
     list.forEach(n => {
@@ -1785,7 +1843,8 @@
       if (inApp && parsed.platform === 'web') return;
 
       if (state.shownNoticeIds.has(n.noticeId)) return;
-      if (!isLogged && guestDismissed.has(n.noticeId)) return;
+      if (localDismissed.has(curDismissPrefix + n.noticeId)
+          || (curDismissPrefix === 'guest:' && localDismissed.has(n.noticeId))) return;
       if (inApp && global.HYJAppBridge && typeof global.HYJAppBridge.isBroadcastConfirmed === 'function') {
         try {
           if (global.HYJAppBridge.isBroadcastConfirmed(String(n.noticeId))) {
@@ -1860,10 +1919,14 @@
 
     if (item && item.noticeId) {
       const saveLocalDismiss = () => {
+        const prefix = (state.session && state.session.user && state.session.user.userId)
+          ? (String(state.session.user.userId) + ':')
+          : 'guest:';
+        const scopedKey = prefix + item.noticeId;
         const arr = safeReadJson(KEYS.DISMISSED_NOTICES, []);
-        if (!arr.includes(item.noticeId)) {
-          arr.push(item.noticeId);
-          safeWriteJson(KEYS.DISMISSED_NOTICES, arr.slice(-100));
+        if (!arr.includes(scopedKey)) {
+          arr.push(scopedKey);
+          safeWriteJson(KEYS.DISMISSED_NOTICES, arr.slice(-150));
         }
       };
       try {
@@ -1871,14 +1934,13 @@
           global.HYJAppBridge.onBroadcastConfirmed(String(item.noticeId));
         }
       } catch (e) {}
+      saveLocalDismiss();
       if (state.session && state.apiUrl) {
         callApi({
           action: 'dismissNotice',
           token: state.session.token,
           noticeId: item.noticeId
-        }, { keepalive: true }).catch(saveLocalDismiss);
-      } else {
-        saveLocalDismiss();
+        }, { keepalive: true }).catch(() => {});
       }
     }
     if (state.noticesQueue.length > 0) {

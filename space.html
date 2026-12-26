@@ -688,7 +688,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=10"></script>
+  <script src="./hyj-sync.js?v=11"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -1018,7 +1018,10 @@
           const name = attr.name.toLowerCase();
           const val = String(attr.value || '');
           const normUrl = val.replace(/[\u0000-\u0020]+/g, '');
-          if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') el.removeAttribute(attr.name);
+          if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction' || name === 'id'
+              || (name.startsWith('data-') && !(el.tagName === 'IMG' && name === 'data-drive-id'))) {
+            el.removeAttribute(attr.name);
+          }
           if ((name === 'href' || name === 'xlink:href') && /^(javascript|vbscript|data):/i.test(normUrl)) {
             el.removeAttribute(attr.name);
           }
@@ -1078,7 +1081,7 @@
       if (images.length > 0) {
         const shownImgs = isDetailView ? images : images.slice(0, 6);
         html += `<div class="att-img-grid">${shownImgs.map(img => `
-          <div class="att-img-item" data-lightbox-src="https://drive.google.com/thumbnail?id=${encodeURIComponent(img.fileId)}&sz=w1600" data-lightbox-alt="${escapeHtml(img.name)}">
+          <div class="att-img-item" data-lightbox-src="https://drive.google.com/thumbnail?id=${encodeURIComponent(img.fileId)}&sz=w1600" data-lightbox-fid="${escapeHtml(img.fileId)}" data-lightbox-alt="${escapeHtml(img.name)}">
             <img src="https://drive.google.com/thumbnail?id=${encodeURIComponent(img.fileId)}&sz=w1000" data-drive-id="${escapeHtml(img.fileId)}" alt="${escapeHtml(img.name)}" loading="lazy" />
             <div class="att-img-cap">${escapeHtml(img.name)}</div>
           </div>
@@ -1147,19 +1150,20 @@
     function wireMediaInteractions(rootEl) {
       attachImgFallbacks(rootEl);
       rootEl.querySelectorAll('.rich-content img').forEach(img => {
-        img.addEventListener('click', () => openLightbox(img.src, img.alt));
+        img.addEventListener('click', () => openLightbox(img.src, img.alt, img.getAttribute('data-drive-id') || ''));
       });
-      rootEl.querySelectorAll('[data-lightbox-src]').forEach(box => {
-        box.addEventListener('click', () => openLightbox(box.dataset.lightboxSrc, box.dataset.lightboxAlt));
+      rootEl.querySelectorAll('.att-section [data-lightbox-src]').forEach(box => {
+        box.addEventListener('click', () => openLightbox(box.dataset.lightboxSrc, box.dataset.lightboxAlt, box.dataset.lightboxFid || ''));
       });
-      rootEl.querySelectorAll('[data-toggle-preview]').forEach(btn => {
+      rootEl.querySelectorAll('.att-section [data-toggle-preview]').forEach(btn => {
         btn.addEventListener('click', () => {
           const targetId = btn.dataset.togglePreview;
           const wrap = document.getElementById(targetId);
           if (!wrap) return;
           if (wrap.style.display === 'none') {
-            const fid = btn.dataset.previewFid;
-            wrap.innerHTML = `<iframe src="https://drive.google.com/file/d/${fid}/preview" allow="autoplay" loading="lazy"></iframe>`;
+            const fid = String(btn.dataset.previewFid || '').trim();
+            if (!isValidDriveId(fid)) return;
+            wrap.innerHTML = `<iframe src="https://drive.google.com/file/d/${encodeURIComponent(fid)}/preview" allow="autoplay" loading="lazy"></iframe>`;
             wrap.style.display = 'block';
             btn.textContent = '收合預覽';
           } else {
@@ -1459,6 +1463,13 @@
         e.preventDefault();
         saveEditorSelection();
         handleInlineImageFiles(imgs);
+        return;
+      }
+      const htmlData = e.clipboardData ? e.clipboardData.getData('text/html') : '';
+      if (htmlData) {
+        e.preventDefault();
+        const cleanHtml = formatRichHtml(htmlData, false);
+        document.execCommand('insertHTML', false, cleanHtml);
       }
     });
 
@@ -1581,19 +1592,23 @@
     }
 
     async function uploadBlobViaGasProxy(blob, name, mimeType, onProgress) {
+      const myGen = composerSessionGen;
       const initRes = await callSpaceApi('ownerSpaceInitUpload', {
         fileName: name,
         mimeType,
         fileSize: blob.size,
         mode: 'proxy'
       });
+      if (myGen !== composerSessionGen) throw new Error('已取消上傳');
       const uploadUrl = initRes.uploadUrl;
       let offset = 0;
       let finalFile = null;
       while (offset < blob.size) {
+        if (myGen !== composerSessionGen) throw new Error('已取消上傳');
         const end = Math.min(offset + CHUNK_SIZE_BYTES, blob.size);
         const slice = blob.slice(offset, end);
         const chunkBase64 = await blobToBase64(slice);
+        if (myGen !== composerSessionGen) throw new Error('已取消上傳');
         const res = await callSpaceApi('ownerSpaceUploadChunk', {
           uploadUrl,
           chunkBase64,
@@ -2023,9 +2038,17 @@
       if (!anyOpen && !lbOpen) document.body.style.overflow = '';
     }
 
-    function openLightbox(src, alt) {
+    function openLightbox(src, alt, driveId) {
       if (!src || !/^(https?:\/\/|data:image\/)/i.test(src)) return;
       const img = document.getElementById('lightbox-img');
+      const fid = String(driveId || '').trim();
+      let fbStep = 0;
+      img.onerror = isValidDriveId(fid) ? () => {
+        fbStep++;
+        if (fbStep === 1) img.src = `https://lh3.googleusercontent.com/d/${encodeURIComponent(fid)}=w1600`;
+        else if (fbStep === 2) img.src = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fid)}`;
+        else img.onerror = null;
+      } : null;
       img.src = src;
       img.alt = alt || '圖片放大預覽';
       document.getElementById('img-lightbox').style.display = 'flex';

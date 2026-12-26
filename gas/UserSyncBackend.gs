@@ -754,13 +754,35 @@ function handleSyncActivity_(body) {
     let totalCorrect = existing ? (Number(existing.values[6]) || 0) : 0;
     let totalWrong = existing ? (Number(existing.values[7]) || 0) : 0;
     const now = Date.now();
+    const minAllowedTs = now - 15 * 60 * 1000;
+    const maxAllowedTs = now + 2 * 60 * 1000;
+    const clampTs = (raw) => {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n <= 0) return now;
+      return Math.max(minAllowedTs, Math.min(maxAllowedTs, n));
+    };
+
+    // 查詢進行中排行榜最新的 startAt，讓考前先練過的題目在新榜開跑後可重算一次（同榜仍防洗分）
+    let latestActiveBoardStart = 0;
+    try {
+      const lbRows = getSheetSafe_(ss, SHEET_NAMES.LEADERBOARDS).getDataRange().getValues();
+      for (let i = 1; i < lbRows.length; i++) {
+        const active = String(lbRows[i][8]).toUpperCase() === 'TRUE';
+        if (!active) continue;
+        const st = Number(lbRows[i][4]) || 0;
+        const en = Number(lbRows[i][5]) || 0;
+        if (st <= now && (en <= 0 || now <= en) && st > latestActiveBoardStart) {
+          latestActiveBoardStart = st;
+        }
+      }
+    } catch (_) {}
 
     events.forEach(ev => {
       if (!ev || !ev.quizId) return;
       const quizId = String(ev.quizId).trim().slice(0, 48);
       const qid = String(ev.qid || '').trim().slice(0, 32);
       const isOk = ev.isCorrect ? 1 : 0;
-      const ts = Math.max(0, Number(ev.ts) || now);
+      const ts = clampTs(ev.ts);
       const scope = String(ev.scope || 'all');
       const mode = String(ev.mode || 'quiz');
 
@@ -768,7 +790,7 @@ function handleSyncActivity_(body) {
       if (isOk) totalCorrect++;
       else totalWrong++;
 
-      // 規則 3.1：錯題本重作再寫、重複一直刷同一題／同幾題不予加分
+      // 規則 3.1：錯題本重作再寫、同榜內重複刷同一題不予加分；若上次作答早於新榜開賽日則允許更新一次
       if (!qid || scope === 'wrong' || mode === 'wrong') return;
       if (quizId === '__proto__' || quizId === 'constructor' || quizId === 'prototype') return;
       if (qid === '__proto__' || qid === 'constructor' || qid === 'prototype') return;
@@ -777,15 +799,24 @@ function handleSyncActivity_(body) {
       }
       if (!Object.prototype.hasOwnProperty.call(scoredMap[quizId], qid)) {
         scoredMap[quizId][qid] = [ts, isOk];
+      } else if (latestActiveBoardStart > 0) {
+        const prevEntry = scoredMap[quizId][qid];
+        const prevTs = Array.isArray(prevEntry) ? (Number(prevEntry[0]) || 0) : 0;
+        if (prevTs < latestActiveBoardStart && ts >= latestActiveBoardStart) {
+          scoredMap[quizId][qid] = [ts, isOk];
+        }
       }
     });
 
+    let addedSecThisReq = 0;
+    const MAX_SEC_PER_REQ = 600;
     timeSlices.forEach(sl => {
-      if (!sl) return;
-      const sec = Math.max(0, Math.min(300, Math.round(Number(sl.sec) || 0)));
+      if (!sl || addedSecThisReq >= MAX_SEC_PER_REQ) return;
+      const rawSec = Math.max(0, Math.min(300, Math.round(Number(sl.sec) || 0)));
+      const sec = Math.min(rawSec, MAX_SEC_PER_REQ - addedSecThisReq);
       if (sec <= 0) return;
       const quizId = String(sl.quizId || 'portal').trim().slice(0, 48);
-      const ts = Math.max(0, Number(sl.ts) || now);
+      const ts = clampTs(sl.ts);
       // 5 分鐘為一桶，兼具精準時段切分與控制試算表儲存長度
       const bucketTs = Math.floor(ts / 300000) * 300000;
 
@@ -802,9 +833,11 @@ function handleSyncActivity_(body) {
         const delta = Math.max(0, nextS - prevS);
         hit.s = nextS;
         activeSeconds += delta;
+        addedSecThisReq += delta;
       } else {
         timeBuckets.push({ t: bucketTs, q: quizId, s: sec });
         activeSeconds += sec;
+        addedSecThisReq += sec;
       }
     });
 
@@ -817,10 +850,36 @@ function handleSyncActivity_(body) {
       timeBuckets.splice(0, Math.max(10, Math.floor(timeBuckets.length * 0.15)));
       timeBucketsJson = JSON.stringify(timeBuckets);
     }
+    if (Array.isArray(dismissedNotices) && dismissedNotices.length > 150) {
+      dismissedNotices = dismissedNotices.slice(-150);
+    }
+    let scoredMapJson = JSON.stringify(scoredMap);
+    if (scoredMapJson.length > 45000) {
+      // 優先淘汰最舊的答題時間紀錄，避免超限導致整筆寫入失敗
+      const flat = [];
+      Object.keys(scoredMap).forEach(qz => {
+        const m = scoredMap[qz];
+        if (!m || typeof m !== 'object') return;
+        Object.keys(m).forEach(q => {
+          const t = Array.isArray(m[q]) ? (Number(m[q][0]) || 0) : 0;
+          flat.push([t, qz, q]);
+        });
+      });
+      flat.sort((a, b) => a[0] - b[0]);
+      let idx = 0;
+      while (scoredMapJson.length > 44000 && idx < flat.length) {
+        const batch = Math.min(40, flat.length - idx);
+        for (let b = 0; b < batch; b++) {
+          const item = flat[idx++];
+          if (scoredMap[item[1]]) delete scoredMap[item[1]][item[2]];
+        }
+        scoredMapJson = JSON.stringify(scoredMap);
+      }
+    }
 
     const rowData = [
       session.uid,
-      JSON.stringify(scoredMap),
+      scoredMapJson,
       timeBucketsJson,
       JSON.stringify(dismissedNotices),
       activeSeconds,
@@ -923,10 +982,13 @@ function handleHitCounter_(body) {
 
 function handleGetPlatformState_(body) {
   let session = null;
+  let tokenExpired = false;
   if (body.token) {
     try {
       session = verifyToken_(body.token);
-    } catch (e) {}
+    } catch (e) {
+      tokenExpired = true;
+    }
   }
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -971,11 +1033,14 @@ function handleGetPlatformState_(body) {
     canManageOwnerSpace = true;
   }
 
-  const notices = computePendingNotices_(ss, session && session.role !== 'owner' ? session.uid : '', dismissedSet);
+  const notices = tokenExpired
+    ? []
+    : computePendingNotices_(ss, session && session.role !== 'owner' ? session.uid : '', dismissedSet);
   const leaderboards = computePublicLeaderboards_(ss, session && session.role !== 'owner' ? session.uid : '');
 
   const out = {
     ok: true,
+    tokenExpired,
     totalViews,
     pageViews,
     user: currentUserObj,
@@ -1032,6 +1097,7 @@ function handleDismissNotice_(body) {
     const existing = findRowByColumn_(statsSheet, 1, session.uid);
     let dismissed = existing ? safeParseJson_(existing.values[3], []) : [];
     if (dismissed.indexOf(noticeId) === -1) dismissed.push(noticeId);
+    if (dismissed.length > 150) dismissed = dismissed.slice(-150);
     const now = Date.now();
     if (existing) {
       statsSheet.getRange(existing.rowIndex, 4).setValue(JSON.stringify(dismissed));
@@ -1042,10 +1108,15 @@ function handleDismissNotice_(body) {
     const noticeSheet = getSheetSafe_(ss, SHEET_NAMES.NOTICES);
     const nRow = findRowByColumn_(noticeSheet, 1, noticeId);
     if (nRow) {
-      const readers = safeParseJson_(nRow.values[8], []);
+      let readers = safeParseJson_(nRow.values[8], []);
       if (readers.indexOf(session.uid) === -1) {
         readers.push(session.uid);
-        noticeSheet.getRange(nRow.rowIndex, 9).setValue(JSON.stringify(readers));
+        let readersJson = JSON.stringify(readers);
+        while (readersJson.length > 45000 && readers.length > 10) {
+          readers = readers.slice(Math.max(10, Math.floor(readers.length * 0.15)));
+          readersJson = JSON.stringify(readers);
+        }
+        noticeSheet.getRange(nRow.rowIndex, 9).setValue(readersJson);
       }
     }
     return { ok: true };
@@ -1474,14 +1545,23 @@ function handleAdminUpdateUser_(body) {
 
   const wantsRoleOrPerms = body.role !== undefined || body.permissions !== undefined;
   const wantsNickname = body.nickname !== undefined || Boolean(body.resetNickname);
+  const wantsSendNotice = Boolean(body.sendNotice);
   if (wantsRoleOrPerms && !actor.isOwner) {
     throw new Error('只有總管理員可以升級帳號或修改管理權限');
   }
   if (wantsNickname && !actor.isOwner && !actor.permissions.editUsers) {
     throw new Error('未具備編輯與重製用戶暱稱的權限');
   }
+  if (wantsSendNotice && !actor.isOwner && !actor.permissions.manageNotices && !actor.permissions.editUsers) {
+    throw new Error('未具備發送通知或編輯用戶的權限');
+  }
+  if (!wantsRoleOrPerms && !wantsNickname && !wantsSendNotice
+      && !actor.isOwner && !actor.permissions.viewUsers && !actor.permissions.editUsers) {
+    throw new Error('未具備檢視或管理用戶資料的權限');
+  }
 
-  return withLock_(() => {
+  let pushMeta = null;
+  const res = withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
     const userRow = findRowByColumn_(userSheet, 1, targetUid);
@@ -1505,18 +1585,25 @@ function handleAdminUpdateUser_(body) {
       userSheet.getRange(userRow.rowIndex, 14).setValue(JSON.stringify(cleanPerms));
     }
 
-    if (body.sendNotice) {
+    if (wantsSendNotice) {
       const noticeTitle = String(body.noticeTitle || '帳號異動通知').trim().slice(0, 80);
       const defaultMsg = body.resetNickname
         ? '你的帳號暱稱已被管理員重設為「暱稱已重製」，可前往個人主頁重新設定合適暱稱。'
         : `管理員已更新你的帳號資訊（目前暱稱：${finalNickname}）。`;
       const noticeMsg = String(body.noticeMessage || defaultMsg).trim().slice(0, 600);
-      insertNoticeRow_(ss, 'specific', [targetUid], noticeTitle, noticeMsg, actor.nickname);
+      const row = insertNoticeRow_(ss, 'specific', [targetUid], noticeTitle, noticeMsg, actor.nickname);
+      if (!/^\[WEB\]\s*/i.test(noticeTitle)) {
+        pushMeta = { targetType: 'specific', noticeId: String(row[0]), ts: Number(row[6]) || Date.now() };
+      }
     }
 
     const refreshed = findRowByColumn_(userSheet, 1, targetUid);
     return { ok: true, user: rowToUserObj_(refreshed.values) };
   });
+
+  // 釋放 ScriptLock 後再呼叫外部推播，避免慢回應拖垮全站併發
+  if (pushMeta) fireAppPushWakeup_(pushMeta.targetType, pushMeta.noticeId, pushMeta.ts);
+  return res;
 }
 
 function handleAdminCreateNotice_(body) {
@@ -1541,11 +1628,31 @@ function handleAdminCreateNotice_(body) {
   const message = String(body.message || '').trim().slice(0, 1000);
   if (!message) throw new Error('通知內容不得為空');
 
-  return withLock_(() => {
+  let pushMeta = null;
+  const res = withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const row = insertNoticeRow_(ss, targetType, targetUserIds, title, message, actor.nickname);
-    return { ok: true, notice: rowToNoticeObj_(row) };
+    if (!/^\[WEB\]\s*/i.test(title)) {
+      pushMeta = { targetType, noticeId: String(row[0]), ts: Number(row[6]) || Date.now() };
+    }
+    return { ok: true, notice: rowToNoticeObj_(row), pushTriggered: Boolean(pushMeta) };
   });
+  if (pushMeta) fireAppPushWakeup_(pushMeta.targetType, pushMeta.noticeId, pushMeta.ts);
+  return res;
+}
+
+function fireAppPushWakeup_(targetType, noticeId, ts) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const topic = String(props.getProperty('NTFY_PUSH_TOPIC') || 'hyj_quiz_push_7f3a9d2e5c1b84e6').trim();
+    if (!topic) return;
+    UrlFetchApp.fetch('https://ntfy.sh/' + encodeURIComponent(topic), {
+      method: 'post',
+      contentType: 'text/plain;charset=utf-8',
+      payload: JSON.stringify({ event: 'broadcast', targetType, noticeId, ts }),
+      muteHttpExceptions: true
+    });
+  } catch (_) {}
 }
 
 function insertNoticeRow_(ss, targetType, targetUserIds, title, message, createdBy) {
@@ -1567,16 +1674,6 @@ function insertNoticeRow_(ss, targetType, targetUserIds, title, message, created
   try {
     SpreadsheetApp.flush();
   } catch (_) {}
-  if (!/^\[WEB\]\s*/i.test(String(title || ''))) {
-    try {
-      UrlFetchApp.fetch('https://ntfy.sh/hyj_quiz_push_7f3a9d2e5c1b84e6', {
-        method: 'post',
-        contentType: 'text/plain;charset=utf-8',
-        payload: JSON.stringify({ event: 'broadcast', targetType, noticeId: nid, ts: now }),
-        muteHttpExceptions: true
-      });
-    } catch (_) {}
-  }
   return [
     nid,
     targetType,
@@ -2240,6 +2337,9 @@ function saveOwnerSpaceConfigObj_(ss, cfgObj) {
   if (clean.folderId) {
     PropertiesService.getScriptProperties().setProperty('OWNER_SPACE_FOLDER_ID', clean.folderId);
     MEMO_PROPS_.OWNER_SPACE_FOLDER_ID = clean.folderId;
+  } else {
+    PropertiesService.getScriptProperties().deleteProperty('OWNER_SPACE_FOLDER_ID');
+    delete MEMO_PROPS_.OWNER_SPACE_FOLDER_ID;
   }
   return clean;
 }
@@ -2418,14 +2518,27 @@ function normalizeOwnerSpaceAttachments_(rawArr) {
 
 function sanitizeOwnerSpaceHtml_(raw) {
   let str = String(raw || '');
-  str = str.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-  str = str.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
-  str = str.replace(/<(iframe|object|embed|applet|form|base|meta|link|template|svg|math)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
-  str = str.replace(/<(iframe|object|embed|applet|form|base|meta|link|template|svg|math)\b[^>]*\/?>/gi, '');
-  str = str.replace(/\s(on[a-z]+|srcdoc|formaction)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  str = str.replace(/\b(href|xlink:href)\s*=\s*("(?:\s*(?:javascript|vbscript|data):[^"]*)"|'(?:\s*(?:javascript|vbscript|data):[^']*)'|(?:javascript|vbscript|data):[^\s>]+)/gi, '$1="#"');
-  str = str.replace(/\bsrc\s*=\s*("(?:\s*(?:javascript|vbscript):[^"]*)"|'(?:\s*(?:javascript|vbscript):[^']*)'|(?:javascript|vbscript):[^\s>]+)/gi, 'src=""');
-  str = str.replace(/\bsrc\s*=\s*("(\s*data:(?!image\/(?:png|jpe?g|gif|webp);)[^"]*)"|'(\s*data:(?!image\/(?:png|jpe?g|gif|webp);)[^']*)'|data:(?!image\/(?:png|jpe?g|gif|webp);)[^\s>]+)/gi, 'src=""');
+  str = str.replace(/<(script|style|noscript|noembed|xmp|iframe|object|embed|applet|form|base|meta|link|template|svg|math)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  str = str.replace(/<\/?(script|style|noscript|noembed|xmp|iframe|object|embed|applet|form|base|meta|link|template|svg|math)\b[^>]*>/gi, '');
+  // 移除事件屬性（含斜線分隔如 <img/onerror=...>）與不安全 data-*／id 屬性（保留合法 data-drive-id）
+  str = str.replace(/([\s/])(on[a-z]+|srcdoc|formaction|id)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '$1');
+  str = str.replace(/([\s/])data-(?!drive-id\s*=\s*["'][A-Za-z0-9_-]{10,120}["'])[a-z0-9_-]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '$1');
+  const normUrlVal = (v) => String(v || '')
+    .replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCharCode(parseInt(h, 16) || 32))
+    .replace(/&#([0-9]+);?/g, (_, d) => String.fromCharCode(parseInt(d, 10) || 32))
+    .replace(/[\u0000-\u0020]+/g, '');
+  str = str.replace(/\b(href|xlink:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi, (m, attr, q1, q2, q3) => {
+    const val = q1 !== undefined ? q1 : (q2 !== undefined ? q2 : (q3 || ''));
+    const norm = normUrlVal(val);
+    const lowAttr = attr.toLowerCase();
+    if (lowAttr === 'src') {
+      if (/^(javascript|vbscript):/i.test(norm)) return 'src=""';
+      if (/^data:/i.test(norm) && !/^data:image\/(png|jpe?g|gif|webp);/i.test(norm)) return 'src=""';
+      return m;
+    }
+    if (/^(javascript|vbscript|data):/i.test(norm)) return attr + '="#"';
+    return m;
+  });
   return str;
 }
 
