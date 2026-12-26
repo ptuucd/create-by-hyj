@@ -34,12 +34,12 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🔋", "#DBEAFE", "背景通知大幅省電＋網路切換秒重連",
-                    "優化即時通知喚醒頻率與 Android 14/15 前景服務穩定度，Wi-Fi 與行動網路切換不再停滯，同時保護手機電量與讀書提醒準時送達。"},
-            {"✨", "#DCFCE7", "Markdown 工具列連點切換取消＋網址保護與圖卡優化",
-                    "連點兩次粗體／底線／刪除線自動還原、切換標題不疊加、含底線網址不再誤轉；同步修正便利貼從放大圖編輯覆蓋與長文圖卡截斷提示。"},
-            {"🛡️", "#FEF3C7", "Android 15 返回手勢、全螢幕邊界與全方位穩定性修補",
-                    "補齊登入彈窗預測返回、看圖全螢幕避開導覽列與挖孔、錯題與手寫板非同步存圖防連點、清單刪除防誤觸與冷啟動不重設提醒間隔。"}
+            {"🌙", "#DBEAFE", "修復護眼深色模式首頁底色與卡片按鈕發白問題",
+                    "修正頁面載入順序導致深色模式被淺色樣式覆蓋的異常，完整恢復首頁背景、置頂貼文、分類標籤與「點開檢閱全文」深色質感，同時保留切換頁面不閃白體驗。"},
+            {"✨", "#DCFCE7", "全站子頁面深色細節與捲軸配色同步優化",
+                    "補齊空間分類標籤計數與系統深色表單／捲軸配色，並避免同一頁面載入期間重複注入樣式，切頁更順暢。"},
+            {"🔋", "#FEF3C7", "延續 v1.7.5 省電通知、Markdown 與全方位穩定性修補",
+                    "包含背景通知省電與斷網秒重連、Markdown 工具列連點取消與網址保護、便利貼多圖與 Android 15 返回手勢支援。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -77,7 +77,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 33L;
+        return 34L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

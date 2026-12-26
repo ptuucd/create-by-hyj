@@ -137,6 +137,7 @@ public class MainActivity extends Activity {
     // App appearance & study preferences
     private boolean darkModeEnabled = false;
     private boolean keepScreenOnEnabled = false;
+    private boolean earlyDarkInjectedForLoad = false;
 
     // Branded EE Lightning Strike Splash Screen overlay
     private SplashAnimationView splashOverlay;
@@ -2490,10 +2491,14 @@ public class MainActivity extends Activity {
 
             String escapedCss = css.toString().replace("\\", "\\\\").replace("'", "\\'");
             String js = "(function(){"
+                    + "var p=document.head||document.documentElement;"
+                    + "if(!p)return;"
                     + "var st=document.getElementById('hyj-app-polish-css');"
-                    + "if(!st){st=document.createElement('style');st.id='hyj-app-polish-css';"
-                    + "(document.head||document.documentElement).appendChild(st);}"
+                    + "if(!st){st=document.createElement('style');st.id='hyj-app-polish-css';}"
                     + "st.textContent='" + escapedCss + "';"
+                    + "var dk=document.getElementById('hyj-app-dark-css');"
+                    + "if(dk&&dk.parentNode===p){p.insertBefore(st,dk);}"
+                    + "else if(st.parentNode!==p){p.appendChild(st);}"
                     + "if(!window.__hyjPtrBound){window.__hyjPtrBound=true;"
                     + "window.addEventListener('touchstart',function(e){"
                     + "try{"
@@ -2676,7 +2681,8 @@ public class MainActivity extends Activity {
             String darkCss;
             if (onHome) {
                 darkCss =
-                        "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
+                        "html{color-scheme:dark !important;}"
+                        + "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
                         + "header{background:linear-gradient(160deg,#0E1525 0%,#152138 62%,#1B2D4E 100%) !important;box-shadow:0 12px 28px rgba(0,0,0,0.45) !important;border-bottom:1px solid rgba(255,255,255,0.06) !important;}"
                         + "header::before{background:radial-gradient(circle,rgba(56,189,248,0.14) 0%,rgba(250,204,21,0.05) 45%,transparent 72%) !important;}"
                         + "header p,#site-subtitle{background:rgba(255,255,255,0.05) !important;border-color:rgba(255,255,255,0.09) !important;color:#94A3B8 !important;}"
@@ -2724,7 +2730,8 @@ public class MainActivity extends Activity {
             } else if (onAdmin) {
                 // Dedicated full dark-mode theme for admin.html (zero white cards, crisp labels, full dark rich editor)
                 darkCss =
-                        "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
+                        "html{color-scheme:dark !important;}"
+                        + "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
                         + ".topbar{background:#0E1525 !important;border-bottom:1px solid rgba(148,163,184,0.18) !important;}"
                         + ".topbar a,.topbar button{background:rgba(255,255,255,0.06) !important;border-color:rgba(148,163,184,0.28) !important;color:#E2E8F0 !important;}"
                         + ".auth-box,.panel,.admin-role-bar,.mini-modal,.pv-card,.pv-full{background:#131B2E !important;border:1px solid rgba(148,163,184,0.20) !important;color:#E2E8F0 !important;box-shadow:0 10px 26px rgba(0,0,0,0.40) !important;}"
@@ -2855,6 +2862,7 @@ public class MainActivity extends Activity {
                         + "--crazy-soft:rgba(139,92,246,0.22) !important;"
                         + "--shadow:0 10px 26px rgba(0,0,0,0.42) !important;"
                         + "}"
+                        + "html{color-scheme:dark !important;}"
                         + "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
                         + ".app-header{background:rgba(14,21,37,0.94) !important;border-bottom-color:rgba(148,163,184,0.14) !important;}"
                         + ".sub-unit-wrap,.unit-grid{background:#162035 !important;border-color:rgba(148,163,184,0.16) !important;}"
@@ -2921,15 +2929,21 @@ public class MainActivity extends Activity {
                         // Preserve black-stroke logic circuit & figure SVGs on a soft cool-paper card
                         + ".figure-box,.diagram-box,.modal-box.lightbox{background:#E2E8F0 !important;color:#0F172A !important;border:1.5px solid rgba(148,163,184,0.45) !important;border-radius:12px !important;}"
                         + ".figure-box figcaption,.diagram-box figcaption{color:#1E293B !important;}"
+                        + ".cat-btn{background:#131B2E !important;border-color:rgba(148,163,184,0.22) !important;color:#CBD5E1 !important;}"
+                        + ".cat-btn.active{background:#2563EB !important;border-color:#3B82F6 !important;color:#FFFFFF !important;}"
+                        + ".cat-count{background:rgba(255,255,255,0.10) !important;color:#94A3B8 !important;}"
+                        + ".cat-btn.active .cat-count{background:rgba(255,255,255,0.22) !important;color:#FFFFFF !important;}"
                         + sharedSyncDarkCss;
             }
 
             String escaped = darkCss.replace("\\", "\\\\").replace("'", "\\'");
             String js = "(function(){"
+                    + "var p=document.head||document.documentElement;"
+                    + "if(!p)return;"
                     + "var d=document.getElementById('hyj-app-dark-css');"
-                    + "if(!d){d=document.createElement('style');d.id='hyj-app-dark-css';"
-                    + "(document.head||document.documentElement).appendChild(d);}"
+                    + "if(!d){d=document.createElement('style');d.id='hyj-app-dark-css';}"
                     + "d.textContent='" + escaped + "';"
+                    + "if(p.lastElementChild!==d){p.appendChild(d);}"
                     + "})();";
             view.evaluateJavascript(js, null);
         } catch (Throwable ignored) {
@@ -2952,6 +2966,7 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 hasMainFrameError = false;
                 innerContainerScrolled = false;
+                earlyDarkInjectedForLoad = false;
                 updateFloatingPetVisibility(url);
                 if (progressBar != null) {
                     progressBar.setProgress(12);
@@ -3001,8 +3016,12 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
-                if (newProgress >= 75 && darkModeEnabled && view != null) {
-                    injectDarkModeCss(view, view.getUrl());
+                if (newProgress >= 75 && !earlyDarkInjectedForLoad && darkModeEnabled && view != null) {
+                    String curUrl = view.getUrl();
+                    if (curUrl != null && !curUrl.isEmpty() && !"about:blank".equals(curUrl)) {
+                        earlyDarkInjectedForLoad = true;
+                        injectDarkModeCss(view, curUrl);
+                    }
                 }
                 if (newProgress >= 85) {
                     scheduleDismissSplash();
