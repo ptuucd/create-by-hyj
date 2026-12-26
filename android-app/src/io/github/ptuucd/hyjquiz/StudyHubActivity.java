@@ -2100,7 +2100,7 @@ public class StudyHubActivity extends Activity {
             Button delBtn = createSmallChipButton("🗑️ 刪除", true);
             delBtn.setOnClickListener(v -> showConfirmDeleteSheet(
                     "刪除倒數牌",
-                    "確定要刪除「" + item.title + "」嗎？",
+                    "確定要刪除「" + DiscordMarkdown.strip(item.title) + "」嗎？",
                     () -> {
                         StudyHubStore.deleteCountdown(this, item.id);
                         HYJHomeWidgetProvider.requestUpdate(this);
@@ -2224,27 +2224,27 @@ public class StudyHubActivity extends Activity {
             item.alertMinute = alertMin[0];
             StudyHubStore.saveCountdown(this, item);
             HYJHomeWidgetProvider.requestUpdate(this);
+            boolean missingExact = false;
             if (item.alertEnabled) {
                 requestNotificationPermissionIfNeeded();
+                missingExact = !ReminderManager.canScheduleExactAlarms(this);
             }
             sheet.dismiss();
             renderActiveTab();
-            Toast.makeText(this, item.alertEnabled
-                    ? "⏳ 已儲存並同步到首頁（已排程考前提醒 🔔）"
-                    : "⏳ 已儲存並同步到首頁", Toast.LENGTH_SHORT).show();
+            if (item.alertEnabled && missingExact) {
+                Toast.makeText(this, "⏳ 已儲存考前提醒！建議至「自訂提醒」開啟精準鬧鐘權限以免延遲 🔔", Toast.LENGTH_LONG).show();
+            } else {
+                Toast.makeText(this, item.alertEnabled
+                        ? "⏳ 已儲存並同步到首頁（已排程考前提醒 🔔）"
+                        : "⏳ 已儲存並同步到首頁", Toast.LENGTH_SHORT).show();
+            }
         }));
         finishBottomSheet(sheet, root);
     }
 
     private void requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            try {
-                if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
-                        != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 4002);
-                }
-            } catch (Throwable ignored) {
-            }
+        if (!BroadcastNoticeManager.hasNotificationPermission(this)) {
+            BroadcastNoticeManager.requestNotificationPermissionOrSettings(this, 4009);
         }
     }
 
@@ -2434,12 +2434,15 @@ public class StudyHubActivity extends Activity {
             edLp.leftMargin = dp(8);
             row.addView(editBtn, edLp);
 
-            // Delete button
+            // Delete button (with confirmation sheet to prevent accidental tap next to edit)
             Button delBtn = createSmallChipButton("✕", true);
-            delBtn.setOnClickListener(v -> {
-                StudyHubStore.deleteChecklistItem(this, item.id);
-                renderActiveTab();
-            });
+            delBtn.setOnClickListener(v -> showConfirmDeleteSheet(
+                    "刪除複習清單項目",
+                    "確定要刪除「" + DiscordMarkdown.strip(item.task) + "」嗎？",
+                    () -> {
+                        StudyHubStore.deleteChecklistItem(this, item.id);
+                        renderActiveTab();
+                    }));
             LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             dlLp.leftMargin = dp(6);
@@ -2463,7 +2466,7 @@ public class StudyHubActivity extends Activity {
         EditText taskEt = createStyledInput("例如：刷完第 5 章正反器題庫、重做錯題本", existing != null ? existing.task : "");
         root.addView(taskEt, createMarginLp(0, dp(4), 0, dp(14)));
 
-        root.addView(createSheetButtonRow(sheet, "加入清單", () -> {
+        root.addView(createSheetButtonRow(sheet, existing == null ? "加入清單" : "儲存修改", () -> {
             String task = taskEt.getText().toString().trim();
             if (task.isEmpty()) {
                 Toast.makeText(this, "請輸入複習任務內容", Toast.LENGTH_SHORT).show();

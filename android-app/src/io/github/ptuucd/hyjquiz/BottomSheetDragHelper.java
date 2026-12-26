@@ -1,6 +1,9 @@
 package io.github.ptuucd.hyjquiz;
 
+import android.app.Activity;
+import android.app.Application;
 import android.app.Dialog;
+import android.os.Bundle;
 import android.content.Context;
 import android.util.TypedValue;
 import android.view.MotionEvent;
@@ -290,6 +293,52 @@ public final class BottomSheetDragHelper {
         private int dp(int value) {
             return Math.round(TypedValue.applyDimension(
                     TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+        }
+    }
+
+    /** Automatically dismisses {@code dialog} if its host Activity is destroyed (prevents WindowLeaked). */
+    public static void bindAutoDismissOnDestroy(Activity activity, Dialog dialog) {
+        if (activity == null || dialog == null) return;
+        final Application app = activity.getApplication();
+        if (app == null) return;
+        final Application.ActivityLifecycleCallbacks cb = new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity a, Bundle b) {}
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityResumed(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivityStopped(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
+            @Override
+            public void onActivityDestroyed(Activity a) {
+                if (a == activity) {
+                    try {
+                        if (dialog.isShowing()) dialog.dismiss();
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        app.unregisterActivityLifecycleCallbacks(this);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        };
+        app.registerActivityLifecycleCallbacks(cb);
+        try {
+            dialog.setOnCancelListener(d -> {
+                try { app.unregisterActivityLifecycleCallbacks(cb); } catch (Throwable ignored) {}
+            });
+            // Chain cleanup via window decor detach so existing onDismissListeners are never overwritten!
+            android.view.Window w = dialog.getWindow();
+            if (w != null && w.getDecorView() != null) {
+                w.getDecorView().addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
+                    @Override public void onViewAttachedToWindow(android.view.View v) {}
+                    @Override public void onViewDetachedFromWindow(android.view.View v) {
+                        v.removeOnAttachStateChangeListener(this);
+                        try { app.unregisterActivityLifecycleCallbacks(cb); } catch (Throwable ignored) {}
+                    }
+                });
+            }
+        } catch (Throwable ignored) {
         }
     }
 }

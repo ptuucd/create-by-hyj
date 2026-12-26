@@ -34,12 +34,12 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"⌨️", "#DBEAFE", "Discord 語法一鍵工具列＋即時預覽＋新語法",
-                    "便利貼、提醒、錯題備註與網站輸入區全面加上快捷排版列與「👁️ 預覽」即時切換，同步新增 `公式／程式碼`、> 引用與 ~~刪除線~~！"},
-            {"📸", "#DCFCE7", "便利貼升級 4 圖附件、直接拍照＋一鍵分享重點圖卡",
-                    "每張便利貼可附最多 4 張圖（支援相簿多選、直接拍照或從錯題圖庫挑選），全螢幕支援上下張切換縮放，並可一鍵產出高解析重點圖卡分享給同學！"},
-            {"🔒", "#FEF3C7", "換機加密備份含附圖＋桌面電寶相容模式＋全 App 穩定性強化",
-                    "加密備份可選一併打包便利貼附圖並自動清理孤兒圖檔；桌面小工具新增相容模式開關防止特定手機空白，並完成全 App 併發鎖定、深色模式與安全檢修。"}
+            {"🔋", "#DBEAFE", "背景通知大幅省電＋網路切換秒重連",
+                    "優化即時通知喚醒頻率與 Android 14/15 前景服務穩定度，Wi-Fi 與行動網路切換不再停滯，同時保護手機電量與讀書提醒準時送達。"},
+            {"✨", "#DCFCE7", "Markdown 工具列連點切換取消＋網址保護與圖卡優化",
+                    "連點兩次粗體／底線／刪除線自動還原、切換標題不疊加、含底線網址不再誤轉；同步修正便利貼從放大圖編輯覆蓋與長文圖卡截斷提示。"},
+            {"🛡️", "#FEF3C7", "Android 15 返回手勢、全螢幕邊界與全方位穩定性修補",
+                    "補齊登入彈窗預測返回、看圖全螢幕避開導覽列與挖孔、錯題與手寫板非同步存圖防連點、清單刪除防誤觸與冷啟動不重設提醒間隔。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -77,7 +77,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 32L;
+        return 33L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

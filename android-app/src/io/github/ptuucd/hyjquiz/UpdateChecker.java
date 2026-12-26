@@ -47,6 +47,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -69,6 +70,7 @@ public final class UpdateChecker {
     private static final long AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L; // 6 hours
     private static final int MAX_REDIRECTS = 5;
     private static final long MAX_APK_BYTES = 50L * 1024L * 1024L; // 50 MB safety cap
+    private static final AtomicBoolean CHECK_IN_FLIGHT = new AtomicBoolean(false);
 
     private static final Pattern APK_URL_PATTERN =
             Pattern.compile("https://[^\\s\"'()<>]+\\.apk");
@@ -109,7 +111,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.7.4";
+        return "1.7.5";
     }
 
     public interface UpdateStatusCallback {
@@ -131,12 +133,20 @@ public final class UpdateChecker {
             if (onFinished != null) onFinished.run();
             return;
         }
+        if (!CHECK_IN_FLIGHT.compareAndSet(false, true)) {
+            if (manual) {
+                Toast.makeText(activity, "正在檢查更新中，請稍候...", Toast.LENGTH_SHORT).show();
+            }
+            if (onFinished != null) onFinished.run();
+            return;
+        }
 
         final WeakReference<Activity> activityRef = new WeakReference<>(activity);
         final Context appContext = activity.getApplicationContext();
         final SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         final Handler mainHandler = new Handler(Looper.getMainLooper());
         final Runnable notifyDone = () -> {
+            CHECK_IN_FLIGHT.set(false);
             if (onFinished != null) {
                 mainHandler.post(onFinished);
             }
@@ -227,10 +237,12 @@ public final class UpdateChecker {
                 mainHandler.post(() -> {
                     Activity act = activityRef.get();
                     if (act != null && !act.isFinishing() && !act.isDestroyed()) {
+                        CHECK_IN_FLIGHT.set(false);
                         showUpdateSheet(act, prefs, currentVersion, tagName,
                                 conciseSubtitle, highlights, downloadUrl, manual, onFinished);
-                    } else if (onFinished != null) {
-                        onFinished.run();
+                    } else {
+                        CHECK_IN_FLIGHT.set(false);
+                        if (onFinished != null) onFinished.run();
                     }
                 });
             } catch (Throwable e) {
@@ -896,6 +908,7 @@ public final class UpdateChecker {
                 int maxHeight = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.80f);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxHeight);
             }
+            BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
             sheet.show();
         } catch (Throwable ignored) {
             if (onFinished != null) {

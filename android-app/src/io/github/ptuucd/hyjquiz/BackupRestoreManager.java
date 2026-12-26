@@ -230,9 +230,19 @@ public final class BackupRestoreManager {
         }
     }
 
+    private static volatile int lastExportSkippedImageCount = 0;
+
+    public static int getLastExportSkippedImageCount() {
+        return lastExportSkippedImageCount;
+    }
+
     private static Map<String, String> collectCompressedNoteImagesBase64(Context ctx) {
         Map<String, String> out = new LinkedHashMap<>();
-        if (ctx == null) return out;
+        int skipped = 0;
+        if (ctx == null) {
+            lastExportSkippedImageCount = 0;
+            return out;
+        }
         int totalRaw = 0;
         Set<String> seen = new HashSet<>();
         List<StudyHubStore.StickyNoteItem> notes = StudyHubStore.loadNotes(ctx);
@@ -243,12 +253,19 @@ public final class BackupRestoreManager {
                 File f = StudyHubStore.resolvePhotoFile(ctx, fn);
                 if (f == null || !f.exists() || f.length() <= 0L) continue;
                 byte[] jpegBytes = compressImageForBackup(f);
-                if (jpegBytes == null || jpegBytes.length == 0) continue;
-                if (totalRaw + jpegBytes.length > MAX_NOTE_IMAGES_RAW_BYTES) continue;
+                if (jpegBytes == null || jpegBytes.length == 0) {
+                    skipped++;
+                    continue;
+                }
+                if (totalRaw + jpegBytes.length > MAX_NOTE_IMAGES_RAW_BYTES) {
+                    skipped++;
+                    continue;
+                }
                 totalRaw += jpegBytes.length;
                 out.put(fn, base64Encode(jpegBytes));
             }
         }
+        lastExportSkippedImageCount = skipped;
         return out;
     }
 
@@ -316,6 +333,7 @@ public final class BackupRestoreManager {
         // Read ReminderManager outside STATE_LOCK to avoid lock-ordering inversion with ReminderManager.class
         summary.put("reminderCount", ReminderManager.loadReminders(ctx).size());
 
+        lastExportSkippedImageCount = 0;
         Map<String, String> noteImagesBase64 = isBackupIncludeNoteImages(ctx)
                 ? collectCompressedNoteImagesBase64(ctx)
                 : Collections.emptyMap();
@@ -430,7 +448,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.7.4");
+        root.put("appVersion", appVersion != null ? appVersion : "1.7.5");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);
@@ -1016,6 +1034,7 @@ public final class BackupRestoreManager {
                 w.setGravity(Gravity.BOTTOM);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             }
+            BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
             sheet.show();
         } catch (Throwable ignored) {
         }
@@ -1128,6 +1147,7 @@ public final class BackupRestoreManager {
                 w.setGravity(Gravity.BOTTOM);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             }
+            BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
             sheet.show();
         } catch (Throwable ignored) {
         }

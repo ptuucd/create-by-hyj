@@ -1535,10 +1535,7 @@ public class ReminderActivity extends Activity {
     }
 
     private boolean hasNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            return checkSelfPermission(PERM_POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-        }
-        return true;
+        return BroadcastNoticeManager.hasNotificationPermission(this);
     }
 
     private void requestNotificationPermissionIfNeeded(boolean fromUserButton) {
@@ -1721,6 +1718,9 @@ public class ReminderActivity extends Activity {
                 android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
                 int top = sys.top;
                 int bottom = Math.max(sys.bottom, ime.bottom);
+                if (rootLayout.getPaddingLeft() != sys.left || rootLayout.getPaddingRight() != sys.right) {
+                    rootLayout.setPadding(sys.left, 0, sys.right, 0);
+                }
 
                 ViewGroup.LayoutParams topLp = topSpacer.getLayoutParams();
                 if (topLp != null && topLp.height != top) {

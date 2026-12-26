@@ -1,5 +1,6 @@
 package io.github.ptuucd.hyjquiz;
 
+import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -206,7 +207,14 @@ public final class DiscordMarkdown {
                 }
                 sb.setSpan(new StyleSpan(Typeface.BOLD), contentStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (line.type == T_QUOTE && end > lineStart && allowRichLayoutSpans) {
-                sb.setSpan(new QuoteBarSpan(Color.parseColor("#3B82F6"), 8, 20),
+                float density = 2.5f;
+                try {
+                    density = Resources.getSystem().getDisplayMetrics().density;
+                } catch (Throwable ignored) {
+                }
+                int stripePx = Math.max(3, Math.round(3f * density));
+                int gapPx = Math.max(8, Math.round(8f * density));
+                sb.setSpan(new QuoteBarSpan(Color.parseColor("#3B82F6"), stripePx, gapPx),
                         lineStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
@@ -323,6 +331,24 @@ public final class DiscordMarkdown {
                 p += 2;
                 continue;
             }
+            // Protect inline URLs (https://... / http://...) so __, ~~, *, ` inside URLs stay intact
+            if ((c == 'h' || c == 'H') && (s.regionMatches(true, p, "https://", 0, 8)
+                    || s.regionMatches(true, p, "http://", 0, 7))) {
+                int uEnd = p;
+                while (uEnd < n) {
+                    char uc = s.charAt(uEnd);
+                    if (Character.isWhitespace(uc) || uc == '<' || uc == '>' || uc == '"' || uc == '\''
+                            || uc == '(' || uc == ')' || uc == '[' || uc == ']' || uc == '{' || uc == '}'
+                            || uc >= 0x3000) {
+                        break;
+                    }
+                    uEnd++;
+                }
+                while (uEnd > p && ".,;:!?".indexOf(s.charAt(uEnd - 1)) >= 0) uEnd--;
+                buf.append(s, p, uEnd);
+                p = uEnd;
+                continue;
+            }
             // Inline code/formula: `literal` (no markdown parsed inside backticks!)
             if (c == '`') {
                 int closeTick = s.indexOf('`', p + 1);
@@ -380,8 +406,9 @@ public final class DiscordMarkdown {
                             continue;
                         }
                     }
-                    buf.append('*');
-                    p++;
+                    // Unclosed '**' stays literal so the second '*' never steals a trailing *italic*
+                    buf.append("**");
+                    p += 2;
                     continue;
                 }
                 int start1 = p + 1;

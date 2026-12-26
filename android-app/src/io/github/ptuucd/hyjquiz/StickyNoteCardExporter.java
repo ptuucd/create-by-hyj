@@ -150,14 +150,17 @@ public final class StickyNoteCardExporter {
                 imgGridH = cellH * 2 + imgGap;
             }
 
-            // Measure total card height
+            // Measure total card height dynamically so images NEVER overlap the footer
             int headerH = 68;
             int footerH = 74;
-            int y = OUTER_PAD + INNER_PAD + headerH;
-            if (titleLayout != null) y += 26 + titleLayout.getHeight();
-            if (bodyLayout != null) y += 22 + Math.min(bodyLayout.getHeight(), 1900);
-            if (imgGridH > 0) y += 30 + imgGridH;
-            int totalH = Math.min(MAX_CARD_H, y + 36 + footerH + INNER_PAD + OUTER_PAD);
+            int fixedH = OUTER_PAD * 2 + INNER_PAD * 2 + headerH + 36 + footerH
+                    + (titleLayout != null ? (26 + titleLayout.getHeight()) : 0)
+                    + (imgGridH > 0 ? (30 + imgGridH) : 0);
+            int maxAllowedBodyH = Math.max(240, Math.min(1900, MAX_CARD_H - fixedH - 42));
+            boolean bodyTruncated = bodyLayout != null && bodyLayout.getHeight() > maxAllowedBodyH;
+            int drawnBodyH = bodyLayout != null ? Math.min(bodyLayout.getHeight(), maxAllowedBodyH) : 0;
+            int truncNoticeH = bodyTruncated ? 40 : 0;
+            int totalH = Math.min(MAX_CARD_H, fixedH + (bodyLayout != null ? (22 + drawnBodyH + truncNoticeH) : 0));
 
             canvasBmp = Bitmap.createBitmap(CARD_W, totalH, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(canvasBmp);
@@ -217,16 +220,23 @@ public final class StickyNoteCardExporter {
                 curY += titleLayout.getHeight();
             }
 
-            // Body (clipped safely if extraordinarily long)
+            // Body (dynamically budgeted so images and footer never overlap)
             if (bodyLayout != null) {
                 curY += 22f;
-                int availBodyH = Math.min(bodyLayout.getHeight(), 1900);
                 canvas.save();
-                canvas.clipRect(left, curY, left + contentW, curY + availBodyH);
+                canvas.clipRect(left, curY, left + contentW, curY + drawnBodyH);
                 canvas.translate(left, curY);
                 bodyLayout.draw(canvas);
                 canvas.restore();
-                curY += availBodyH;
+                curY += drawnBodyH;
+                if (bodyTruncated) {
+                    Paint truncPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    truncPaint.setColor(accentColor);
+                    truncPaint.setTextSize(24f);
+                    truncPaint.setTypeface(Typeface.DEFAULT_BOLD);
+                    canvas.drawText("…（全文較長，請於 App 便利貼內檢視完整內容）", left, curY + 30f, truncPaint);
+                    curY += truncNoticeH;
+                }
             }
 
             // Images grid

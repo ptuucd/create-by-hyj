@@ -7,7 +7,7 @@ BUILD_TOOLS="${SDK_DIR}/build-tools/35.0.0"
 ANDROID_JAR="${SDK_DIR}/platforms/android-35/android.jar"
 
 VERSION_CODE="30"
-VERSION_NAME="1.7.4"
+VERSION_NAME="1.7.5"
 
 BUILD_DIR="${PROJECT_DIR}/build"
 GEN_DIR="${BUILD_DIR}/gen"

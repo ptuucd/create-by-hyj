@@ -571,7 +571,9 @@ public final class ReminderManager {
 
             if (item.scheduleMode == MODE_ONCE) {
                 if (item.isPendingNow() && item.repeatIntervalMinutes > 0) {
-                    scheduleRepeatAlarm(context, item);
+                    if (!hasExistingTriggerAlarm(context, item.id)) {
+                        scheduleRepeatAlarm(context, item);
+                    }
                 } else {
                     long targetMs = item.getOnceTriggerMillis();
                     if (targetMs > now + 1000L) {
@@ -588,7 +590,9 @@ public final class ReminderManager {
                     changed = true;
                 }
                 if (item.isPendingNow() && item.repeatIntervalMinutes > 0) {
-                    scheduleRepeatAlarm(context, item);
+                    if (!hasExistingTriggerAlarm(context, item.id)) {
+                        scheduleRepeatAlarm(context, item);
+                    }
                 } else {
                     scheduleNextAlarm(context, item, today.equals(item.completedDate));
                 }
@@ -750,6 +754,18 @@ public final class ReminderManager {
     private static void cancelAlarmAndNotification(Context context, int id) {
         cancelAlarm(context, id);
         cancelNotification(context, id);
+    }
+
+    private static boolean hasExistingTriggerAlarm(Context context, int id) {
+        try {
+            Intent intent = new Intent(context, ReminderReceiver.class);
+            intent.setAction(ACTION_REMINDER_TRIGGER);
+            return PendingIntent.getBroadcast(
+                    context, id, intent,
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static PendingIntent buildTriggerPendingIntent(Context context, int id,

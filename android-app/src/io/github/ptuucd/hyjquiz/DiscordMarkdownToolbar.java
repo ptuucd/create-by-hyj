@@ -201,7 +201,23 @@ public final class DiscordMarkdownToolbar {
         return tv;
     }
 
-    /** Inserts or toggles a line-start prefix (e.g. "# ", "## ", "- ", "> ") on the current line(s). */
+    private static boolean isHeadingPrefix(String prefix) {
+        return "# ".equals(prefix) || "## ".equals(prefix) || "### ".equals(prefix);
+    }
+
+    static String toggleLinePrefixOnString(String line, String prefix) {
+        if (line.startsWith(prefix)) {
+            return line.substring(prefix.length());
+        }
+        if (isHeadingPrefix(prefix)) {
+            if (line.startsWith("### ")) return prefix + line.substring(4);
+            if (line.startsWith("## ")) return prefix + line.substring(3);
+            if (line.startsWith("# ")) return prefix + line.substring(2);
+        }
+        return prefix + line;
+    }
+
+    /** Inserts, replaces (H1/H2/H3), or toggles a line-start prefix on the current line(s). */
     static void applyLinePrefix(EditText et, String prefix) {
         Editable ed = et.getText();
         if (ed == null) return;
@@ -216,28 +232,24 @@ public final class DiscordMarkdownToolbar {
         int lineStart = (start <= 0) ? 0 : (full.lastIndexOf('\n', start - 1) + 1);
 
         if (start == end) {
-            // Single line toggle
-            if (full.startsWith(prefix, lineStart)) {
-                ed.delete(lineStart, lineStart + prefix.length());
-                int newPos = Math.max(lineStart, start - prefix.length());
-                et.setSelection(Math.min(newPos, ed.length()));
-            } else {
-                ed.insert(lineStart, prefix);
-                et.setSelection(Math.min(start + prefix.length(), ed.length()));
-            }
+            int lineEnd = full.indexOf('\n', lineStart);
+            if (lineEnd < 0) lineEnd = full.length();
+            String oldLine = full.substring(lineStart, lineEnd);
+            String newLine = toggleLinePrefixOnString(oldLine, prefix);
+            int delta = newLine.length() - oldLine.length();
+            ed.replace(lineStart, lineEnd, newLine);
+            int newPos = Math.max(lineStart, start + delta);
+            et.setSelection(Math.min(newPos, ed.length()));
         } else {
-            int lineEnd = full.indexOf('\n', end);
+            int effEnd = (end > start && end <= full.length() && full.charAt(end - 1) == '\n') ? (end - 1) : end;
+            int lineEnd = full.indexOf('\n', effEnd);
             if (lineEnd < 0) lineEnd = full.length();
             String block = full.substring(lineStart, lineEnd);
             String[] lines = block.split("\n", -1);
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < lines.length; i++) {
                 if (i > 0) sb.append('\n');
-                if (lines[i].startsWith(prefix)) {
-                    sb.append(lines[i].substring(prefix.length()));
-                } else {
-                    sb.append(prefix).append(lines[i]);
-                }
+                sb.append(toggleLinePrefixOnString(lines[i], prefix));
             }
             ed.replace(lineStart, lineEnd, sb.toString());
             et.setSelection(Math.min(lineStart + sb.length(), ed.length()));
@@ -245,7 +257,7 @@ public final class DiscordMarkdownToolbar {
         et.requestFocus();
     }
 
-    /** Wraps selection with prefix/suffix, or inserts empty pair with cursor centered. */
+    /** Wraps selection with prefix/suffix, toggles off if already wrapped, or inserts empty pair with cursor centered. */
     static void wrapSelection(EditText et, String prefix, String suffix) {
         Editable ed = et.getText();
         if (ed == null) return;
@@ -256,15 +268,31 @@ public final class DiscordMarkdownToolbar {
             start = end;
             end = tmp;
         }
+        int pLen = prefix.length();
+        int sLen = suffix.length();
         if (start == end) {
             ed.insert(start, prefix + suffix);
-            et.setSelection(Math.min(start + prefix.length(), ed.length()));
+            et.setSelection(Math.min(start + pLen, ed.length()));
         } else {
-            String selected = ed.subSequence(start, end).toString();
-            ed.replace(start, end, prefix + selected + suffix);
-            et.setSelection(
-                    Math.min(start + prefix.length(), ed.length()),
-                    Math.min(start + prefix.length() + selected.length(), ed.length()));
+            String full = ed.toString();
+            String selected = full.substring(start, end);
+            // Toggle OFF if surrounding tokens match (prevents double-tap ****text****)
+            if (start >= pLen && end + sLen <= full.length()
+                    && full.regionMatches(start - pLen, prefix, 0, pLen)
+                    && full.regionMatches(end, suffix, 0, sLen)) {
+                ed.replace(start - pLen, end + sLen, selected);
+                et.setSelection(Math.min(start - pLen, ed.length()), Math.min(end - pLen, ed.length()));
+            } else if (selected.length() >= pLen + sLen
+                    && selected.startsWith(prefix) && selected.endsWith(suffix)) {
+                String inner = selected.substring(pLen, selected.length() - sLen);
+                ed.replace(start, end, inner);
+                et.setSelection(Math.min(start, ed.length()), Math.min(start + inner.length(), ed.length()));
+            } else {
+                ed.replace(start, end, prefix + selected + suffix);
+                et.setSelection(
+                        Math.min(start + pLen, ed.length()),
+                        Math.min(start + pLen + selected.length(), ed.length()));
+            }
         }
         et.requestFocus();
     }

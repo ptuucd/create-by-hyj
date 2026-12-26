@@ -1170,34 +1170,58 @@ public class MainActivity extends Activity {
                 canvas.restore();
             }
 
-            File outFile = ApkFileProvider.getScratchpadShareFile(this);
-            File tmpFile = ApkFileProvider.createAtomicTempFile(outFile);
-            boolean compressed;
-            try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
-                compressed = bmp.compress(Bitmap.CompressFormat.PNG, 95, fos);
-                fos.flush();
-            } catch (Throwable t) {
-                if (tmpFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    tmpFile.delete();
+            final Bitmap exportBmp = bmp;
+            bmp = null;
+            final Context appCtx = getApplicationContext();
+            Toast.makeText(this, "✍️ 正在產生算式分享圖片...", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                boolean ok = false;
+                try {
+                    File outFile = ApkFileProvider.getScratchpadShareFile(appCtx);
+                    File tmpFile = ApkFileProvider.createAtomicTempFile(outFile);
+                    boolean compressed;
+                    try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
+                        compressed = exportBmp.compress(Bitmap.CompressFormat.PNG, 95, fos);
+                        fos.flush();
+                    } catch (Throwable t) {
+                        if (tmpFile.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            tmpFile.delete();
+                        }
+                        throw t;
+                    }
+                    ok = compressed && ApkFileProvider.commitAtomicTempFile(tmpFile, outFile)
+                            && outFile.exists() && outFile.length() > 0L;
+                } catch (Throwable ignored) {
+                    ok = false;
+                } finally {
+                    if (!exportBmp.isRecycled()) {
+                        exportBmp.recycle();
+                    }
                 }
-                throw t;
-            }
-            if (!compressed || !ApkFileProvider.commitAtomicTempFile(tmpFile, outFile)
-                    || !outFile.exists() || outFile.length() <= 0L) {
-                Toast.makeText(this, "產生算式圖片失敗，請稍後再試", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            Uri uri = ApkFileProvider.getScratchpadShareUri(this);
-            Intent intent = new Intent(Intent.ACTION_SEND);
-            intent.setType("image/png");
-            intent.putExtra(Intent.EXTRA_STREAM, uri);
-            intent.putExtra(Intent.EXTRA_TEXT, "✍️ HYJ 刷題手寫算式分享，這題一起討論看看！");
-            intent.setClipData(ClipData.newRawUri("HYJ 刷題算式筆記", uri));
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            Intent chooser = Intent.createChooser(intent, "分享手寫算式給同學");
-            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(chooser);
+                final boolean finalOk = ok;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (!finalOk) {
+                        Toast.makeText(this, "產生算式圖片失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        Uri uri = ApkFileProvider.getScratchpadShareUri(appCtx);
+                        Intent intent = new Intent(Intent.ACTION_SEND);
+                        intent.setType("image/png");
+                        intent.putExtra(Intent.EXTRA_STREAM, uri);
+                        intent.putExtra(Intent.EXTRA_TEXT, "✍️ HYJ 刷題手寫算式分享，這題一起討論看看！");
+                        intent.setClipData(ClipData.newRawUri("HYJ 刷題算式筆記", uri));
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(intent, "分享手寫算式給同學");
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(chooser);
+                    } catch (Throwable ignored) {
+                        Toast.makeText(this, "開啟分享選單失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }, "hyj-scratchpad-share").start();
         } catch (Throwable ignored) {
             Toast.makeText(this, "開啟分享選單失敗，請稍後再試", Toast.LENGTH_SHORT).show();
         } finally {
@@ -1476,63 +1500,96 @@ public class MainActivity extends Activity {
         );
         sBg.setCornerRadius(dp(999));
         saveBtn.setBackground(sBg);
+        final boolean[] savingMistake = {false};
         saveBtn.setOnClickListener(v -> {
+            if (savingMistake[0]) return;
             if (capturedBmp == null || capturedBmp.isRecycled()) {
                 Toast.makeText(this, "截圖已釋放，請重新截圖", Toast.LENGTH_SHORT).show();
                 return;
             }
-            File outFile = null;
-            try {
-                String fileName = "mistake_" + System.currentTimeMillis() + ".jpg";
-                outFile = new File(StudyHubStore.getPhotosDir(this), fileName);
-                boolean compressed;
-                try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                    compressed = capturedBmp.compress(Bitmap.CompressFormat.JPEG, 88, fos);
-                    fos.flush();
-                }
-                if (!compressed || !outFile.exists() || outFile.length() <= 0L) {
-                    if (outFile.exists()) {
+            savingMistake[0] = true;
+            saveBtn.setEnabled(false);
+            saveBtn.setText("⏳ 儲存中...");
+            final String titleVal = titleEt.getText().toString().trim();
+            final String finalTitle = titleVal.isEmpty() ? defaultTitle : titleVal;
+            final String finalSubject = selectedSubject[0];
+            final String finalMemo = memoEt.getText().toString().trim();
+            final Context appCtx = getApplicationContext();
+            final Bitmap copyForIo = capturedBmp.copy(Bitmap.Config.RGB_565, false);
+            if (copyForIo == null) {
+                savingMistake[0] = false;
+                saveBtn.setEnabled(true);
+                saveBtn.setText("💾 存進錯題圖庫");
+                Toast.makeText(this, "記憶體不足，請重試", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            new Thread(() -> {
+                File outFile = null;
+                boolean ok = false;
+                FunArcadeManager.BossAttackResult bossHit = null;
+                List<GamificationManager.BadgeDef> badges = java.util.Collections.emptyList();
+                try {
+                    String fileName = "mistake_" + System.currentTimeMillis() + ".jpg";
+                    outFile = new File(StudyHubStore.getPhotosDir(appCtx), fileName);
+                    boolean compressed;
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        compressed = copyForIo.compress(Bitmap.CompressFormat.JPEG, 88, fos);
+                        fos.flush();
+                    }
+                    if (compressed && outFile.exists() && outFile.length() > 0L) {
+                        StudyHubStore.PhotoNoteItem item = new StudyHubStore.PhotoNoteItem();
+                        item.title = finalTitle;
+                        item.subject = finalSubject;
+                        item.memo = finalMemo;
+                        item.fileName = fileName;
+                        StudyHubStore.savePhoto(appCtx, item);
+                        EEPetManager.rewardStudyMilestone(appCtx, 6, 4);
+                        FunArcadeManager.addCoins(appCtx, 6);
+                        bossHit = FunArcadeManager.dealMilestoneBossDamage(appCtx, 15);
+                        badges = GamificationManager.recordMistakeCaptured(appCtx);
+                        HYJHomeWidgetProvider.requestUpdate(appCtx);
+                        ok = true;
+                    } else if (outFile.exists()) {
                         //noinspection ResultOfMethodCallIgnored
                         outFile.delete();
                     }
-                    Toast.makeText(this, "儲存錯題截圖失敗，請稍後再試", Toast.LENGTH_SHORT).show();
-                    return;
+                } catch (Throwable ignored) {
+                    if (outFile != null && outFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        outFile.delete();
+                    }
+                } finally {
+                    if (!copyForIo.isRecycled()) copyForIo.recycle();
                 }
-                StudyHubStore.PhotoNoteItem item = new StudyHubStore.PhotoNoteItem();
-                String t = titleEt.getText().toString().trim();
-                item.title = t.isEmpty() ? defaultTitle : t;
-                item.subject = selectedSubject[0];
-                item.memo = memoEt.getText().toString().trim();
-                item.fileName = fileName;
-                StudyHubStore.savePhoto(this, item);
-
-                EEPetManager.rewardStudyMilestone(this, 6, 4);
-                FunArcadeManager.addCoins(this, 6);
-                FunArcadeManager.BossAttackResult bossHit = FunArcadeManager.dealMilestoneBossDamage(this, 15);
-                List<GamificationManager.BadgeDef> badges = GamificationManager.recordMistakeCaptured(this);
-                HYJHomeWidgetProvider.requestUpdate(this);
-                if (floatingPetOverlay != null) {
-                    floatingPetOverlay.refreshFromStore(darkModeEnabled);
-                }
-                sheet.dismiss();
-                if (bossHit != null && bossHit.defeated) {
-                    SoundFxManager.playLevelUp(this);
-                    Toast.makeText(this, "📸 已存進錯題圖庫！" + bossHit.summaryText, Toast.LENGTH_LONG).show();
-                } else if (!badges.isEmpty()) {
-                    GamificationManager.BadgeDef b = badges.get(0);
-                    Toast.makeText(this, "📸 已存入「📷 圖庫」並解鎖成就「" + b.icon + " " + b.name + "」！",
-                            Toast.LENGTH_LONG).show();
-                } else {
-                    Toast.makeText(this, "📸 已存入「📷 錯題圖庫」（" + item.subject + "）！+6 EXP ⚡",
-                            Toast.LENGTH_LONG).show();
-                }
-            } catch (Throwable ignored) {
-                if (outFile != null && outFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    outFile.delete();
-                }
-                Toast.makeText(this, "儲存錯題截圖失敗，請稍後再試", Toast.LENGTH_SHORT).show();
-            }
+                final boolean finalOk = ok;
+                final FunArcadeManager.BossAttackResult finalBossHit = bossHit;
+                final List<GamificationManager.BadgeDef> finalBadges = badges;
+                runOnUiThread(() -> {
+                    savingMistake[0] = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    if (!finalOk) {
+                        saveBtn.setEnabled(true);
+                        saveBtn.setText("💾 存進錯題圖庫");
+                        Toast.makeText(this, "儲存錯題截圖失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (floatingPetOverlay != null) {
+                        floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                    }
+                    if (sheet.isShowing()) sheet.dismiss();
+                    if (finalBossHit != null && finalBossHit.defeated) {
+                        SoundFxManager.playLevelUp(this);
+                        Toast.makeText(this, "📸 已存進錯題圖庫！" + finalBossHit.summaryText, Toast.LENGTH_LONG).show();
+                    } else if (finalBadges != null && !finalBadges.isEmpty()) {
+                        GamificationManager.BadgeDef b = finalBadges.get(0);
+                        Toast.makeText(this, "📸 已存入「📷 圖庫」並解鎖成就「" + b.icon + " " + b.name + "」！",
+                                Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(this, "📸 已存入「📷 錯題圖庫」（" + finalSubject + "）！+6 EXP ⚡",
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }, "hyj-mistake-save").start();
         });
         btnRow.addView(saveBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(btnRow);
@@ -2944,6 +3001,9 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress >= 75 && darkModeEnabled && view != null) {
+                    injectDarkModeCss(view, view.getUrl());
+                }
                 if (newProgress >= 85) {
                     scheduleDismissSplash();
                 }
@@ -3206,6 +3266,18 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
             dialog.setContentView(wrapper);
+            if (Build.VERSION.SDK_INT >= 33) {
+                try {
+                    Api33BackHelper.registerDialog(dialog, () -> {
+                        if (popupWebView != null && popupWebView.canGoBack()) {
+                            popupWebView.goBack();
+                        } else {
+                            dialog.dismiss();
+                        }
+                    });
+                } catch (Throwable ignored) {
+                }
+            }
             dialog.setOnKeyListener((d, keyCode, event) -> {
                 if (keyCode == KeyEvent.KEYCODE_BACK && event != null
                         && event.getAction() == KeyEvent.ACTION_UP) {
@@ -4070,9 +4142,15 @@ public class MainActivity extends Activity {
             if (resultCode == Activity.RESULT_OK && data != null) {
                 ClipData clipData = data.getClipData();
                 if (clipData != null && clipData.getItemCount() > 0) {
-                    results = new Uri[clipData.getItemCount()];
+                    List<Uri> validUris = new ArrayList<>();
                     for (int i = 0; i < clipData.getItemCount(); i++) {
-                        results[i] = clipData.getItemAt(i).getUri();
+                        ClipData.Item ci = clipData.getItemAt(i);
+                        if (ci != null && ci.getUri() != null) {
+                            validUris.add(ci.getUri());
+                        }
+                    }
+                    if (!validUris.isEmpty()) {
+                        results = validUris.toArray(new Uri[0]);
                     }
                 } else if (data.getData() != null) {
                     results = new Uri[]{data.getData()};
@@ -4090,9 +4168,11 @@ public class MainActivity extends Activity {
                     mainHandler.post(() -> {
                         if (isFinishing() || isDestroyed()) return;
                         SoundFxManager.playQuizCorrect(MainActivity.this, 3);
-                        Toast.makeText(MainActivity.this,
-                                "✅ 帳號專屬加密備份檔已成功儲存！（僅限目前登入的 HYJ 帳號可解密還原）",
-                                Toast.LENGTH_LONG).show();
+                        int skippedImgs = BackupRestoreManager.getLastExportSkippedImageCount();
+                        String okMsg = skippedImgs > 0
+                                ? ("✅ 加密備份檔已儲存！（有 " + skippedImgs + " 張便利貼附圖超過 3MB 容量上限未封裝）")
+                                : "✅ 帳號專屬加密備份檔已成功儲存！（僅限目前登入的 HYJ 帳號可解密還原）";
+                        Toast.makeText(MainActivity.this, okMsg, Toast.LENGTH_LONG).show();
                     });
                 } catch (final Throwable err) {
                     final String msg = err.getMessage() != null ? err.getMessage() : "儲存備份檔失敗，請再試一次";
@@ -4331,6 +4411,12 @@ public class MainActivity extends Activity {
             activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
             return callback;
+        }
+
+        static void registerDialog(Dialog dialog, Runnable onBack) {
+            OnBackInvokedCallback cb = onBack::run;
+            dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
         }
 
         static void unregister(Activity activity, Object callback) {

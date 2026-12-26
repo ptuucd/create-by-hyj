@@ -614,6 +614,7 @@ public final class StudyStatsManager {
                 int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.80f);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxH);
             }
+            BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
             sheet.show();
         } catch (Throwable ignored) {
         }

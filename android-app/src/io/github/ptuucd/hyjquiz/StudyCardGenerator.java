@@ -520,9 +520,10 @@ public final class StudyCardGenerator {
         String examLine;
         if (nearestExam != null) {
             int remain = nearestExam.daysRemainingFrom(Calendar.getInstance());
+            String cleanExamTitle = DiscordMarkdown.strip(nearestExam.title);
             examLine = remain > 0
-                    ? ("⏳ 距離「" + nearestExam.title + "」倒數 " + remain + " 天  ·  全力衝刺！")
-                    : (remain == 0 ? ("🔥 今天就是「" + nearestExam.title + "」！穩定發揮拿高分！")
+                    ? ("⏳ 距離「" + cleanExamTitle + "」倒數 " + remain + " 天  ·  全力衝刺！")
+                    : (remain == 0 ? ("🔥 今天就是「" + cleanExamTitle + "」！穩定發揮拿高分！")
                     : ("⚡ 持續刷題累積實力，迎接下一次段考挑戰！"));
         } else {
             examLine = "⚡ 每天刷題一點點，實力穩穩往上衝！";
@@ -876,6 +877,7 @@ public final class StudyCardGenerator {
                 w.setGravity(Gravity.BOTTOM);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             }
+            BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
             sheet.show();
         } catch (Throwable ignored) {
             if (cardBmpRef[0] != null && !cardBmpRef[0].isRecycled()) {

@@ -745,9 +745,17 @@ public final class StudyHubStore {
     }
 
     public static synchronized void saveNote(Context ctx, StickyNoteItem item) {
+        saveNote(ctx, item, true);
+    }
+
+    public static synchronized void saveNote(Context ctx, StickyNoteItem item, boolean touchUpdatedMs) {
         List<StickyNoteItem> list = loadNotes(ctx);
-        if (item.id <= 0) item.id = allocateId(ctx);
-        item.updatedMs = System.currentTimeMillis();
+        if (item.id <= 0) {
+            item.id = allocateId(ctx);
+            item.updatedMs = System.currentTimeMillis();
+        } else if (touchUpdatedMs || item.updatedMs <= 0L) {
+            item.updatedMs = System.currentTimeMillis();
+        }
         boolean found = false;
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i).id == item.id) {

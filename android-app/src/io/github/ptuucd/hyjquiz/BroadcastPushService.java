@@ -118,7 +118,12 @@ public class BroadcastPushService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        enterForeground();
+        if (!enterForeground()) {
+            serviceRunning = false;
+            sseConnected = false;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         serviceRunning = true;
         ensureSseWorkerRunning();
         return START_STICKY;
@@ -152,7 +157,7 @@ public class BroadcastPushService extends Service {
     }
 
     @SuppressWarnings("deprecation")
-    private void enterForeground() {
+    private boolean enterForeground() {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null && Build.VERSION.SDK_INT >= 26) {
@@ -201,7 +206,9 @@ public class BroadcastPushService extends Service {
             } else {
                 startForeground(FOREGROUND_NOTIF_ID, notif);
             }
+            return true;
         } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -228,7 +235,7 @@ public class BroadcastPushService extends Service {
                 conn.setReadTimeout(95000);
                 conn.setRequestProperty("Accept", "text/event-stream");
                 conn.setRequestProperty("Cache-Control", "no-cache");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.7.4");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.7.5");
 
                 int code = conn.getResponseCode();
                 if (code == 200) {
@@ -300,6 +307,24 @@ public class BroadcastPushService extends Service {
         }
     }
 
+    private volatile Network currentActiveNetwork;
+
+    private void disconnectActiveSocketForReconnect() {
+        sseConnected = false;
+        HttpURLConnection conn = activeConn;
+        activeConn = null;
+        if (conn != null) {
+            try {
+                conn.disconnect();
+            } catch (Throwable ignored) {
+            }
+        }
+        Thread t = sseThread;
+        if (t != null && running) {
+            t.interrupt();
+        }
+    }
+
     private void registerNetworkWatcher() {
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -307,10 +332,25 @@ public class BroadcastPushService extends Service {
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
-                    Thread t = sseThread;
-                    // Only interrupt while sleeping in reconnect backoff (never disturb an active live socket)
-                    if (t != null && running && activeConn == null) {
-                        t.interrupt();
+                    Network prev = currentActiveNetwork;
+                    currentActiveNetwork = network;
+                    if (!running) return;
+                    if (activeConn == null) {
+                        Thread t = sseThread;
+                        if (t != null) t.interrupt();
+                    } else if (prev != null && !prev.equals(network)) {
+                        // Wi-Fi <-> cellular switch: close stale socket immediately instead of hanging 95s
+                        disconnectActiveSocketForReconnect();
+                    }
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    if (network != null && network.equals(currentActiveNetwork)) {
+                        currentActiveNetwork = null;
+                    }
+                    if (running) {
+                        disconnectActiveSocketForReconnect();
                     }
                 }
             };

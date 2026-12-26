@@ -19,7 +19,9 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.os.Build;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -208,7 +210,7 @@ final class StickyNotesController {
             Button pinBtn = host.createSmallChipButton(note.pinned ? "取消置頂" : "📌 置頂", false);
             pinBtn.setOnClickListener(v -> {
                 note.pinned = !note.pinned;
-                StudyHubStore.saveNote(host, note);
+                StudyHubStore.saveNote(host, note, false);
                 populateNotesList();
             });
             headRow.addView(pinBtn);
@@ -236,7 +238,7 @@ final class StickyNotesController {
 
             List<String> imgs = note.getExistingImageFiles(host);
             if (!imgs.isEmpty()) {
-                card.addView(buildNoteImagesPreview(note, imgs, host.dp(152), host.dp(116)),
+                card.addView(buildNoteImagesPreview(note, imgs, host.dp(152), host.dp(116), null),
                         host.createMarginLp(0, host.dp(4), 0, host.dp(10)));
             }
 
@@ -286,10 +288,11 @@ final class StickyNotesController {
         }
     }
 
-    private View buildNoteImagesPreview(StudyHubStore.StickyNoteItem note, List<String> imgs, int singleH, int multiCellH) {
+    private View buildNoteImagesPreview(StudyHubStore.StickyNoteItem note, List<String> imgs,
+                                        int singleH, int multiCellH, Dialog parentDetailSheet) {
         if (imgs.size() == 1) {
             return createSingleImageTile(imgs.get(0), singleH, "🔍 點擊放大",
-                    v -> showNoteImageZoomViewer(note, imgs, 0));
+                    v -> showNoteImageZoomViewer(note, imgs, 0, parentDetailSheet));
         }
         LinearLayout grid = new LinearLayout(host);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -299,13 +302,13 @@ final class StickyNotesController {
             final int idx0 = i;
             String badge0 = (i == 0) ? ("🖼️ " + imgs.size() + " 張") : null;
             View t0 = createSingleImageTile(imgs.get(i), multiCellH, badge0,
-                    v -> showNoteImageZoomViewer(note, imgs, idx0));
+                    v -> showNoteImageZoomViewer(note, imgs, idx0, parentDetailSheet));
             row.addView(t0, new LinearLayout.LayoutParams(0, multiCellH, 1f));
             if (i + 1 < imgs.size()) {
                 row.addView(host.createSpacer(host.dp(6), 1));
                 final int idx1 = i + 1;
                 View t1 = createSingleImageTile(imgs.get(i + 1), multiCellH, null,
-                        v -> showNoteImageZoomViewer(note, imgs, idx1));
+                        v -> showNoteImageZoomViewer(note, imgs, idx1, parentDetailSheet));
                 row.addView(t1, new LinearLayout.LayoutParams(0, multiCellH, 1f));
             }
             LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
@@ -409,7 +412,7 @@ final class StickyNotesController {
 
         List<String> imgs = note.getExistingImageFiles(host);
         if (!imgs.isEmpty()) {
-            root.addView(buildNoteImagesPreview(note, imgs, host.dp(205), host.dp(145)),
+            root.addView(buildNoteImagesPreview(note, imgs, host.dp(205), host.dp(145), sheet),
                     host.createMarginLp(0, 0, 0, host.dp(14)));
         }
 
@@ -436,7 +439,8 @@ final class StickyNotesController {
         host.finishBottomSheet(sheet, root);
     }
 
-    private void showNoteImageZoomViewer(StudyHubStore.StickyNoteItem note, List<String> imgs, int startIndex) {
+    private void showNoteImageZoomViewer(StudyHubStore.StickyNoteItem note, List<String> imgs,
+                                         int startIndex, Dialog parentDetailSheet) {
         if (host.isFinishing() || host.isDestroyed() || note == null || imgs == null || imgs.isEmpty()) return;
         Dialog dlg = new Dialog(host, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -478,6 +482,9 @@ final class StickyNotesController {
         Button editBtn = host.createFrostedButton("✏️ 編輯");
         editBtn.setOnClickListener(v -> {
             dlg.dismiss();
+            if (parentDetailSheet != null && parentDetailSheet.isShowing()) {
+                parentDetailSheet.dismiss();
+            }
             showNoteEditor(note);
         });
         topBar.addView(editBtn);
@@ -583,6 +590,7 @@ final class StickyNotesController {
         frame.addView(botBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
+        PhotoVaultController.applyZoomViewerInsets(host, frame, topBar, botBar);
         dlg.setContentView(frame);
         dlg.setOnDismissListener(d -> {
             zoomView.setImageBitmap(null);

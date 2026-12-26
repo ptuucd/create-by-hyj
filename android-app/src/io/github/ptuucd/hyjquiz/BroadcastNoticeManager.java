@@ -66,8 +66,9 @@ public final class BroadcastNoticeManager {
 
     private static final int ALARM_REQ_POLL = 900001;
     private static final int NOTIFY_ID_BASE = 910000;
-    static final long POLL_INTERVAL_INTERACTIVE_MS = 2L * 60L * 1000L; // 2 min self-heal fallback while phone screen is on
-    static final long POLL_INTERVAL_IDLE_MS = 10L * 60L * 1000L;       // 10 min self-heal fallback while phone screen is off
+    static final long POLL_INTERVAL_INTERACTIVE_MS = 10L * 60L * 1000L; // 10 min fallback when SSE is disconnected & screen on
+    static final long POLL_INTERVAL_IDLE_MS = 30L * 60L * 1000L;        // 30 min fallback when screen is off / Doze
+    static final long POLL_INTERVAL_SSE_LIVE_MS = 30L * 60L * 1000L;    // 30 min low-power self-heal when SSE is already live
     private static final int MAX_STORED_DELIVERED = 150;
     private static final int MAX_REDIRECTS = 4;
 
@@ -83,6 +84,11 @@ public final class BroadcastNoticeManager {
     }
 
     static long computeNextPollDelayMs(boolean isInteractive) {
+        return computeNextPollDelayMs(isInteractive, false);
+    }
+
+    static long computeNextPollDelayMs(boolean isInteractive, boolean sseLive) {
+        if (sseLive) return POLL_INTERVAL_SSE_LIVE_MS;
         return isInteractive ? POLL_INTERVAL_INTERACTIVE_MS : POLL_INTERVAL_IDLE_MS;
     }
 
@@ -424,12 +430,37 @@ public final class BroadcastNoticeManager {
         }
     }
 
+    public static void cancelPeriodicPoll(Context context) {
+        if (context == null) return;
+        try {
+            AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Intent intent = new Intent(context, ReminderReceiver.class);
+            intent.setAction(ACTION_POLL_BROADCASTS);
+            PendingIntent pi = PendingIntent.getBroadcast(
+                    context,
+                    ALARM_REQ_POLL,
+                    intent,
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+            );
+            if (pi != null) {
+                am.cancel(pi);
+                pi.cancel();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /**
-     * Schedules the next silent background self-heal wakeup via AlarmManager
-     * (2 minutes while phone screen is on, 10 minutes while screen is off / Doze).
+     * Schedules the next battery-friendly background self-heal wakeup via inexact AlarmManager.
+     * Skips scheduling altogether if notification permission is denied (avoids pointless battery drain).
      */
     public static void schedulePeriodicPoll(Context context) {
         if (context == null) return;
+        if (!hasNotificationPermission(context)) {
+            cancelPeriodicPoll(context);
+            return;
+        }
         try {
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             if (am == null) return;
@@ -441,6 +472,7 @@ public final class BroadcastNoticeManager {
                 }
             } catch (Throwable ignored) {
             }
+            boolean sseLive = BroadcastPushService.isConnected();
             Intent intent = new Intent(context, ReminderReceiver.class);
             intent.setAction(ACTION_POLL_BROADCASTS);
             PendingIntent pi = PendingIntent.getBroadcast(
@@ -449,16 +481,9 @@ public final class BroadcastNoticeManager {
                     intent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
-            long triggerAt = System.currentTimeMillis() + computeNextPollDelayMs(interactive);
-            try {
-                if (ReminderManager.canScheduleExactAlarms(context)) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-                } else {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-                }
-            } catch (SecurityException se) {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-            }
+            long triggerAt = System.currentTimeMillis() + computeNextPollDelayMs(interactive, sseLive);
+            // Inexact setAndAllowWhileIdle preserves Doze batching & prevents OEM battery savers from throttling reminders
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
         } catch (Throwable ignored) {
         }
     }
@@ -588,7 +613,7 @@ public final class BroadcastNoticeManager {
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.7.4");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.7.5");
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(bytes);

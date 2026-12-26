@@ -17,7 +17,10 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.graphics.Insets;
+import android.os.Build;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -360,7 +363,7 @@ final class PhotoVaultController {
         Button delBtn = host.createFrostedButton("🗑️");
         delBtn.setOnClickListener(v -> host.showConfirmDeleteSheet(
                 "刪除重點照片",
-                "確定要永久刪除「" + item.title + "」嗎？",
+                "確定要永久刪除「" + DiscordMarkdown.strip(item.title) + "」嗎？",
                 () -> {
                     dlg.dismiss();
                     if (host.thumbCache != null && item.fileName != null) {
@@ -406,6 +409,7 @@ final class PhotoVaultController {
         frame.addView(botBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
+        applyZoomViewerInsets(host, frame, topBar, botBar);
         dlg.setContentView(frame);
         dlg.setOnDismissListener(d -> {
             zoomView.setImageBitmap(null);
@@ -451,6 +455,36 @@ final class PhotoVaultController {
             host.renderActiveTab();
         }));
         host.finishBottomSheet(sheet, root);
+    }
+
+    /** Edge-to-edge WindowInsets for fullscreen zoom viewers (cutout + 3-button nav safe on API 24-35). */
+    static void applyZoomViewerInsets(StudyHubActivity host, View frame, View topBar, View botBar) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            Api30ZoomInsets.attach(host, frame, topBar, botBar);
+        } else {
+            frame.setOnApplyWindowInsetsListener((v, insets) -> {
+                @SuppressWarnings("deprecation") int top = Math.max(host.dp(24), insets.getSystemWindowInsetTop());
+                @SuppressWarnings("deprecation") int bot = Math.max(host.dp(18), insets.getSystemWindowInsetBottom());
+                @SuppressWarnings("deprecation") int left = insets.getSystemWindowInsetLeft();
+                @SuppressWarnings("deprecation") int right = insets.getSystemWindowInsetRight();
+                topBar.setPadding(host.dp(14) + left, top + host.dp(10), host.dp(14) + right, host.dp(12));
+                botBar.setPadding(host.dp(18) + left, host.dp(12), host.dp(18) + right, bot + host.dp(14));
+                return insets;
+            });
+        }
+    }
+
+    private static final class Api30ZoomInsets {
+        static void attach(StudyHubActivity host, View frame, View topBar, View botBar) {
+            frame.setOnApplyWindowInsetsListener((v, insets) -> {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                int top = Math.max(host.dp(24), bars.top);
+                int bot = Math.max(host.dp(18), bars.bottom);
+                topBar.setPadding(host.dp(14) + bars.left, top + host.dp(10), host.dp(14) + bars.right, host.dp(12));
+                botBar.setPadding(host.dp(18) + bars.left, host.dp(12), host.dp(18) + bars.right, bot + host.dp(14));
+                return insets;
+            });
+        }
     }
 
     // ==================== Shared Thumbnail & EXIF-aware Image Helpers ====================
