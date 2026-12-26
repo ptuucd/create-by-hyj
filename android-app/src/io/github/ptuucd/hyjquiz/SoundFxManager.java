@@ -26,7 +26,7 @@ public final class SoundFxManager {
     public static final String KEY_SOUND_FX_ENABLED = "sound_fx_enabled";
     public static final String KEY_HAPTICS_ENABLED = "haptics_fx_enabled";
 
-    static final int SAMPLE_RATE = 22050;
+    static final int SAMPLE_RATE = 44100;
 
     private static final ExecutorService AUDIO_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "hyj-sound-fx");
@@ -36,69 +36,69 @@ public final class SoundFxManager {
 
     // Note sequence rows: { freqHz, durationMs, volume(0..1), harmonicRichness(0..1) }
     private static final double[][] NOTES_CORRECT_NORMAL = {
-            {659.25, 65, 0.34, 0.25},  // E5
-            {987.77, 110, 0.38, 0.30}  // B5
+            {659.25, 70, 0.68, 0.25},  // E5
+            {987.77, 120, 0.74, 0.30}  // B5
     };
 
     private static final double[][] NOTES_COMBO_3 = {
-            {523.25, 52, 0.34, 0.30},  // C5
-            {659.25, 52, 0.36, 0.32},  // E5
-            {783.99, 55, 0.38, 0.35},  // G5
-            {1046.50, 120, 0.42, 0.38} // C6
+            {523.25, 55, 0.68, 0.30},  // C5
+            {659.25, 55, 0.72, 0.32},  // E5
+            {783.99, 58, 0.76, 0.35},  // G5
+            {1046.50, 130, 0.82, 0.38} // C6
     };
 
     private static final double[][] NOTES_COMBO_5 = {
-            {659.25, 48, 0.35, 0.35},  // E5
-            {830.61, 48, 0.38, 0.38},  // G#5
-            {987.77, 52, 0.40, 0.42},  // B5
-            {1318.51, 145, 0.44, 0.45} // E6
+            {659.25, 50, 0.70, 0.35},  // E5
+            {830.61, 50, 0.74, 0.38},  // G#5
+            {987.77, 55, 0.78, 0.42},  // B5
+            {1318.51, 150, 0.84, 0.45} // E6
     };
 
     private static final double[][] NOTES_COMBO_10 = {
-            {523.25, 46, 0.36, 0.40},  // C5
-            {659.25, 46, 0.38, 0.42},  // E5
-            {783.99, 46, 0.40, 0.44},  // G5
-            {987.77, 50, 0.42, 0.46},  // B5
-            {1046.50, 62, 0.44, 0.48}, // C6
-            {1567.98, 175, 0.46, 0.50} // G6 radiant peak
+            {523.25, 48, 0.72, 0.40},  // C5
+            {659.25, 48, 0.76, 0.42},  // E5
+            {783.99, 48, 0.80, 0.44},  // G5
+            {987.77, 52, 0.82, 0.46},  // B5
+            {1046.50, 65, 0.85, 0.48}, // C6
+            {1567.98, 185, 0.88, 0.50} // G6 radiant peak
     };
 
     private static final double[][] NOTES_WRONG = {
-            {261.63, 78, 0.26, 0.15},  // C4
-            {207.65, 115, 0.24, 0.12}  // G#3 soft muted drop
+            {261.63, 82, 0.62, 0.18},  // C4
+            {207.65, 125, 0.58, 0.15}  // G#3 soft muted drop
     };
 
     private static final double[][] NOTES_GACHA_COMMON = {
-            {587.33, 68, 0.30, 0.22},  // D5
-            {440.00, 105, 0.28, 0.18}  // A4
+            {587.33, 72, 0.66, 0.22},  // D5
+            {440.00, 110, 0.62, 0.18}  // A4
     };
 
     private static final double[][] NOTES_GACHA_SR = {
-            {698.46, 58, 0.34, 0.32},  // F5
-            {880.00, 58, 0.36, 0.36},  // A5
-            {1046.50, 65, 0.40, 0.40}, // C6
-            {1396.91, 160, 0.42, 0.42} // F6
+            {698.46, 60, 0.70, 0.32},  // F5
+            {880.00, 60, 0.74, 0.36},  // A5
+            {1046.50, 68, 0.78, 0.40}, // C6
+            {1396.91, 165, 0.84, 0.42} // F6
     };
 
     private static final double[][] NOTES_GACHA_SSR = {
-            {523.25, 55, 0.36, 0.38},  // C5
-            {783.99, 55, 0.38, 0.42},  // G5
-            {1046.50, 60, 0.42, 0.46}, // C6
-            {1318.51, 68, 0.44, 0.48}, // E6
-            {1567.98, 220, 0.48, 0.52} // G6 heroic shimmer
+            {523.25, 58, 0.72, 0.38},  // C5
+            {783.99, 58, 0.76, 0.42},  // G5
+            {1046.50, 64, 0.80, 0.46}, // C6
+            {1318.51, 72, 0.84, 0.48}, // E6
+            {1567.98, 230, 0.88, 0.52} // G6 heroic shimmer
     };
 
     private static final double[][] NOTES_LEVEL_UP = {
-            {587.33, 56, 0.35, 0.34},  // D5
-            {739.99, 56, 0.37, 0.36},  // F#5
-            {880.00, 58, 0.40, 0.38},  // A5
-            {1174.66, 70, 0.43, 0.42}, // D6
-            {1479.98, 190, 0.45, 0.45} // F#6
+            {587.33, 58, 0.70, 0.34},  // D5
+            {739.99, 58, 0.74, 0.36},  // F#5
+            {880.00, 60, 0.78, 0.38},  // A5
+            {1174.66, 72, 0.82, 0.42}, // D6
+            {1479.98, 195, 0.86, 0.45} // F#6
     };
 
     private static final double[][] NOTES_PET_PAT = {
-            {880.00, 38, 0.24, 0.18},  // A5
-            {1174.66, 54, 0.26, 0.20}  // D6 playful chirp
+            {880.00, 42, 0.58, 0.20},  // A5
+            {1174.66, 60, 0.62, 0.22}  // D6 playful chirp
     };
 
     private SoundFxManager() {
@@ -202,8 +202,8 @@ public final class SoundFxManager {
         if (!isSoundEnabled(ctx)) return false;
         try {
             AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-            if (am != null && am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL) {
-                // Respect Silent / Vibrate phone mode so students never get embarrassed in class!
+            if (am != null && am.getStreamVolume(AudioManager.STREAM_MUSIC) <= 0) {
+                // Follow phone Media Volume (STREAM_MUSIC) directly; never blocked by Notification/Ringer silent mode!
                 return false;
             }
         } catch (Throwable ignored) {
@@ -238,7 +238,9 @@ public final class SoundFxManager {
             noteLens[i] = n;
             totalSamples += n;
         }
-        short[] pcm = new short[totalSamples];
+        // Append 35ms silence tail so OEM Audio HAL finishes flushing cleanly without truncating the last note
+        int tailSamples = (int) Math.round(SAMPLE_RATE * 0.035);
+        short[] pcm = new short[totalSamples + tailSamples];
         int offset = 0;
         for (int idx = 0; idx < notes.length; idx++) {
             double freq = Math.max(40.0, notes[idx][0]);
@@ -265,7 +267,7 @@ public final class SoundFxManager {
                 double wave = Math.sin(2.0 * Math.PI * freq * t) * (1.0 - 0.25 * harm)
                         + Math.sin(2.0 * Math.PI * freq * 2.0 * t) * (0.20 * harm)
                         + Math.sin(2.0 * Math.PI * freq * 3.0 * t) * (0.07 * harm);
-                double sample = wave * env * vol * 30000.0;
+                double sample = wave * env * vol * 28000.0;
                 int clamped = (int) Math.max(-32767.0, Math.min(32767.0, Math.round(sample)));
                 pcm[offset + i] = (short) clamped;
             }
@@ -278,17 +280,14 @@ public final class SoundFxManager {
         if (pcm == null || pcm.length == 0) return;
         AudioTrack track = null;
         try {
-            int rawByteLen = pcm.length * 2;
             int minBuf = AudioTrack.getMinBufferSize(
                     SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            int bufBytes = (minBuf > 0) ? Math.max(rawByteLen, minBuf) : rawByteLen;
+            int bufBytes = Math.max(minBuf > 0 ? minBuf * 2 : 8192, 8192);
             if ((bufBytes & 1) != 0) bufBytes++;
-            short[] writeBuf = (bufBytes > rawByteLen)
-                    ? java.util.Arrays.copyOf(pcm, bufBytes / 2) : pcm;
 
             AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build();
             AudioFormat fmt = new AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -299,34 +298,40 @@ public final class SoundFxManager {
                     .setAudioAttributes(attrs)
                     .setAudioFormat(fmt)
                     .setBufferSizeInBytes(bufBytes)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
                     .build();
             if (track.getState() != AudioTrack.STATE_INITIALIZED) {
                 return;
             }
-            int written = track.write(writeBuf, 0, writeBuf.length);
-            if (written > 0) {
-                track.play();
-                long nominalMs = Math.max(40L, (pcm.length * 1000L) / SAMPLE_RATE);
-                long minWaitUntil = System.currentTimeMillis() + nominalMs + 15L;
-                long hardDeadline = System.currentTimeMillis() + nominalMs + 260L;
-                while (System.currentTimeMillis() < hardDeadline && latestPlaySeq.get() == seq) {
-                    long now = System.currentTimeMillis();
-                    if (now >= minWaitUntil) {
-                        try {
-                            if (track.getPlaybackHeadPosition() >= pcm.length) {
-                                break;
-                            }
-                        } catch (Throwable ignored) {
+            track.setVolume(AudioTrack.getMaxVolume());
+            track.play();
+
+            int minSamples = bufBytes / 2;
+            short[] streamBuf = (pcm.length < minSamples)
+                    ? java.util.Arrays.copyOf(pcm, minSamples) : pcm;
+
+            int offset = 0;
+            int chunkSize = 2048;
+            while (offset < streamBuf.length && latestPlaySeq.get() == seq) {
+                int toWrite = Math.min(chunkSize, streamBuf.length - offset);
+                int w = track.write(streamBuf, offset, toWrite, AudioTrack.WRITE_BLOCKING);
+                if (w <= 0) break;
+                offset += w;
+            }
+
+            if (latestPlaySeq.get() == seq) {
+                long nominalMs = Math.max(80L, (pcm.length * 1000L) / SAMPLE_RATE);
+                long drainDeadline = System.currentTimeMillis() + nominalMs + 240L;
+                while (System.currentTimeMillis() < drainDeadline && latestPlaySeq.get() == seq) {
+                    try {
+                        if (track.getPlaybackHeadPosition() >= pcm.length) {
                             break;
                         }
-                    }
-                    long rem = hardDeadline - now;
-                    if (rem <= 0L) break;
-                    try {
-                        Thread.sleep(Math.min(18L, rem));
+                        Thread.sleep(15L);
                     } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
+                        break;
+                    } catch (Throwable ignored) {
                         break;
                     }
                 }

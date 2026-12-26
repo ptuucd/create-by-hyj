@@ -176,6 +176,7 @@ public class StudyHubActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         try {
+            setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
             darkMode = loadDarkModePref();
             activeTab = clamp(getIntent().getIntExtra(EXTRA_INITIAL_TAB, TAB_PET), TAB_PET, TAB_PHOTOS);
             if (getIntent().getBooleanExtra(EXTRA_OPEN_WEEKLY_SCHEDULE, false)) {

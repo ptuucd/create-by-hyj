@@ -174,6 +174,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         try {
+            setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
             loadUserPreferences();
             ApkFileProvider.cleanupCachedApk(this);
             boolean showSplash = (savedInstanceState == null);
@@ -1046,8 +1047,8 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, checked ? "⚡ 已開啟寫題陪伴寵物" : "已關閉寫題陪伴寵物", Toast.LENGTH_SHORT).show();
                     });
 
-            // Toggle 3: Synthesized Combo & Gacha Sound Effects (auto-respects phone silent mode!)
-            addToolsSwitchRow(root, "🔊 刷題連擊＆盲盒音效", "答對、3/5/10 連勝與開箱播電光音效（靜音模式自動靜音）",
+            // Toggle 3: Synthesized Combo & Gacha Sound Effects (plays on phone Media Volume / STREAM_MUSIC)
+            addToolsSwitchRow(root, "🔊 刷題連擊＆盲盒音效", "答對、3/5/10 連勝與開箱用媒體音量播電光音效（不隨通知靜音）",
                     SoundFxManager.isSoundEnabled(this), dark, checked -> {
                         SoundFxManager.setSoundEnabled(this, checked);
                         if (checked) {
