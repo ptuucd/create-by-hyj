@@ -59,7 +59,7 @@ final class ScheduleAiImportSheet {
         }
     }
 
-    void show(boolean initialWeeklyMode, Runnable onImported) {
+    void show(boolean initialWeeklyMode, java.util.function.Consumer<Boolean> onImported) {
         if (host == null || host.isFinishing() || host.isDestroyed()) return;
         Dialog sheet = host.createBottomSheetDialog();
         LinearLayout root = host.createSheetRoot();
@@ -369,7 +369,7 @@ final class ScheduleAiImportSheet {
                         Toast.LENGTH_SHORT).show();
             }
             sheet.dismiss();
-            if (onImported != null) onImported.run();
+            if (onImported != null) onImported.accept(isWeekly[0]);
         };
 
         mergeBtn.setOnClickListener(v -> commitImport.accept(false));

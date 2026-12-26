@@ -87,9 +87,12 @@ final class StickyNotesController {
         this.photoVault = photoVault;
     }
 
-    void clearTransientState() {
+    void clearTransientViews() {
         notesListHolder = null;
         noteBatchBarHolder = null;
+    }
+
+    void exitBatchMode() {
         batchMode = false;
         selectedNoteIds.clear();
     }

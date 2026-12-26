@@ -216,11 +216,14 @@ public final class ScheduleImporter {
         return out;
     }
 
+    private static final int MAX_XLSX_ROWS = 500;
+
     private static List<List<String>> parseWorksheetXml(byte[] xmlBytes, List<String> sharedStrings) throws Exception {
         List<List<String>> rows = new ArrayList<>();
         Document doc = parseXmlSafely(xmlBytes);
         NodeList rowNodes = doc.getElementsByTagName("row");
-        for (int r = 0; r < rowNodes.getLength(); r++) {
+        int limit = Math.min(rowNodes.getLength(), MAX_XLSX_ROWS);
+        for (int r = 0; r < limit; r++) {
             Element rowEl = (Element) rowNodes.item(r);
             NodeList cellNodes = rowEl.getElementsByTagName("c");
             Map<Integer, String> colValues = new HashMap<>();
@@ -376,10 +379,10 @@ public final class ScheduleImporter {
         ParseResult<StudyHubStore.ClassSlotItem> res = new ParseResult<>();
         if (rows == null || rows.isEmpty()) return res;
 
-        // Detect 2D Matrix Timetable (header row has Mon..Fri columns)
+        // Detect 2D Matrix Timetable (header row has Mon..Fri columns; scan up to first 10 rows for school sheets with title headers)
         int matrixHeaderIdx = -1;
         int[] weekdayColMap = null; // weekday 1..5 -> col index
-        for (int r = 0; r < Math.min(rows.size(), 3); r++) {
+        for (int r = 0; r < Math.min(rows.size(), 10); r++) {
             int[] map = detectMatrixWeekdayCols(rows.get(r));
             if (map != null) {
                 matrixHeaderIdx = r;
@@ -452,9 +455,11 @@ public final class ScheduleImporter {
             String c2 = cellAt(row, 2);
             String c3 = cellAt(row, 3);
 
-            // Skip header row
-            if (r == 0 && (c0.contains("星期") || c0.contains("週") || c0.equalsIgnoreCase("day")
-                    || c0.equalsIgnoreCase("weekday") || c2.contains("科目"))) {
+            // Skip header row even if AI included prose lines above the table
+            if ((c0.contains("星期") || c0.equals("週") || c0.equals("週次") || c0.equalsIgnoreCase("day")
+                    || c0.equalsIgnoreCase("weekday"))
+                    && (c1.contains("節") || c1.equalsIgnoreCase("period") || c2.contains("科目")
+                    || c2.equalsIgnoreCase("subject"))) {
                 continue;
             }
             int wd = parseWeekday(c0);
@@ -521,9 +526,10 @@ public final class ScheduleImporter {
             String c4 = cellAt(row, 4);
             String c5 = cellAt(row, 5);
 
-            // Skip header row
-            if (r == 0 && (c0.contains("日期") || c0.equalsIgnoreCase("date")
-                    || c4.contains("科目") || c3.contains("科目"))) {
+            // Skip header row even if AI included prose lines above the table
+            if ((c0.contains("日期") || c0.equalsIgnoreCase("date"))
+                    && (c1.contains("節") || c2.contains("時間") || c3.contains("科目")
+                    || c4.contains("科目") || c4.equalsIgnoreCase("subject"))) {
                 continue;
             }
 
@@ -607,10 +613,27 @@ public final class ScheduleImporter {
 
     // ==================== Field Normalization Helpers ====================
 
+    private static String normalizeFullWidthDigits(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch >= '０' && ch <= '９') {
+                sb.append((char) ('0' + (ch - '０')));
+            } else if (ch == '．') {
+                sb.append('.');
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
     static int parseWeekday(String raw) {
         if (raw == null) return -1;
-        String s = raw.trim().toLowerCase(Locale.US)
+        String s = normalizeFullWidthDigits(raw).trim().toLowerCase(Locale.US)
                 .replace("星期", "").replace("禮拜", "").replace("週", "").replace("周", "").trim();
+        s = s.replaceFirst("\\.0+$", "");
         if (s.isEmpty()) return -1;
         if ("1".equals(s) || "一".equals(s) || s.startsWith("mon")) return 1;
         if ("2".equals(s) || "二".equals(s) || s.startsWith("tue")) return 2;
@@ -622,7 +645,9 @@ public final class ScheduleImporter {
 
     static int parsePeriodNumber(String raw) {
         if (raw == null) return -1;
-        String s = raw.trim().replace("第", "").replace("節", "").replace("堂", "").trim();
+        String s = normalizeFullWidthDigits(raw).trim()
+                .replace("第", "").replace("節", "").replace("堂", "").trim();
+        s = s.replaceFirst("^([1-8])\\.0+(?:$|\\s)", "$1");
         if (s.isEmpty()) return -1;
         // Handle leading digits e.g. "1" or "1 (08:10)"
         Matcher m = Pattern.compile("^([1-8])(?:[^0-9]|$)").matcher(s);
@@ -645,7 +670,7 @@ public final class ScheduleImporter {
 
     static int[] parseDateYmd(String raw) {
         if (raw == null) return null;
-        String s = raw.trim();
+        String s = normalizeFullWidthDigits(raw).trim();
         if (s.isEmpty()) return null;
 
         // Excel serial date (e.g. 46402 -> 2027/01/15)
@@ -696,7 +721,7 @@ public final class ScheduleImporter {
 
     static int[] parseTimeRange(String raw) {
         if (raw == null) return null;
-        Matcher m = TIME_RANGE_PATTERN.matcher(raw.trim());
+        Matcher m = TIME_RANGE_PATTERN.matcher(normalizeFullWidthDigits(raw).trim());
         if (!m.find()) return null;
         int sh = Integer.parseInt(m.group(1));
         int sm = Integer.parseInt(m.group(2));
@@ -710,7 +735,7 @@ public final class ScheduleImporter {
 
     static int[] parseSingleTime(String raw) {
         if (raw == null) return null;
-        String s = raw.trim();
+        String s = normalizeFullWidthDigits(raw).trim();
         if (s.isEmpty()) return null;
 
         // Excel fractional day time (0.0 <= v < 1.0, e.g. 0.3402777 -> 08:10)

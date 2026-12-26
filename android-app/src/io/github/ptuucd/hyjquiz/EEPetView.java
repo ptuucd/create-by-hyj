@@ -604,15 +604,19 @@ public class EEPetView extends View {
                         w * 0.78f, h * 0.68f, w * 0.42f,
                         new int[]{0x5538BDF8, 0x1E0EA5E9, 0x000EA5E9},
                         new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
-            } else if (backdropLevel == 10) {
-                // Genesis Sanctuary golden zenith spotlight + aurora mist
+            } else if (backdropLevel == 10 || backdropLevel == 20) {
+                // Genesis Sanctuary (10) & Eternal Sovereign Domain (20) golden zenith + cosmic mist
                 bgAccentPaint.setShader(new RadialGradient(
                         cx, h * 0.12f, w * 0.62f,
-                        new int[]{0x58FEF08A, 0x24F59E0B, 0x00F59E0B},
+                        backdropLevel == 20
+                                ? new int[]{0x6AFEF08A, 0x2CF59E0B, 0x00F59E0B}
+                                : new int[]{0x58FEF08A, 0x24F59E0B, 0x00F59E0B},
                         new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
                 bgAccentPaint2.setShader(new RadialGradient(
-                        cx, h * 0.86f, w * 0.46f,
-                        new int[]{0x48A855F7, 0x2238BDF8, 0x0038BDF8},
+                        cx, h * 0.86f, w * 0.48f,
+                        backdropLevel == 20
+                                ? new int[]{0x5838BDF8, 0x28A855F7, 0x00A855F7}
+                                : new int[]{0x48A855F7, 0x2238BDF8, 0x0038BDF8},
                         new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
             } else if (backdropLevel == 11) {
                 // ❄️ Christmas Aurora Snow Night — emerald aurora + warm festive glow
@@ -665,10 +669,14 @@ public class EEPetView extends View {
                         new int[]{0x58FDE047, 0x24EF4444, 0x00EF4444},
                         new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
             } else {
-                // Clean soft central spotlight for all other backdrops
+                // Clean soft central spotlight for all other backdrops (including Lv.11-14 backdrops 16..19)
                 int spotColor = (backdropLevel == 5) ? 0xFF2DD4BF
                         : (backdropLevel == 7) ? 0xFFF472B6
                         : (backdropLevel == 8) ? 0xFF38BDF8
+                        : (backdropLevel == 16) ? 0xFFFBBF24
+                        : (backdropLevel == 17) ? 0xFF38BDF8
+                        : (backdropLevel == 18) ? 0xFF60A5FA
+                        : (backdropLevel == 19) ? 0xFFC084FC
                         : th[3];
                 bgAccentPaint.setShader(new RadialGradient(
                         cx, cy, unit * 0.58f,
@@ -921,8 +929,9 @@ public class EEPetView extends View {
         // 3f. High-Contrast Expressive Face & Eyes
         drawFace(canvas, cx, top, bw, bh, th[0], th[2]);
 
-        // 3g. Front-hugging Headgear (Headphones / V-Fin Crest / Santa Hat / Wizard Hat / Samurai Kasa)
-        if (headGear == 2 || headGear == 4 || headGear == 7 || headGear == 10 || headGear == 12) {
+        // 3g. Front-hugging Headgear (Headphones / V-Fin Crest / Santa Hat / Wizard Hat / Samurai Kasa / Lv.11-15 Crowns & Sovereign Horns)
+        if (headGear == 2 || headGear == 4 || headGear == 7 || headGear == 10 || headGear == 12
+                || headGear == 13 || headGear == 14 || headGear == 15) {
             drawHeadGear(canvas, cx, top, left, right, bw, bh, capH, unit, th[0], th[2]);
         }
 

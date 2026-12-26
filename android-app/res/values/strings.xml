@@ -9,4 +9,6 @@
     <string name="shortcut_reminder_short">刷題提醒</string>
     <string name="shortcut_reminder_long">管理自訂刷題提醒</string>
     <string name="widget_desc">段考倒數、連續刷題打卡與你的 EE 電子寵物桌面小工具</string>
+    <string name="timetable_widget_label">HYJ 每週課表</string>
+    <string name="timetable_widget_desc">手機桌面隨時查看每週課表，自動高亮今日與目前／下堂課程</string>
 </resources>

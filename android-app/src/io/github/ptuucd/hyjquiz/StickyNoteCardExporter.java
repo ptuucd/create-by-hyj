@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Exports any StickyNoteItem (with Discord Markdown styling + up to 4 attached images) as a crisp,
@@ -35,6 +36,7 @@ import java.util.Locale;
  */
 public final class StickyNoteCardExporter {
 
+    private static final AtomicBoolean EXPORT_IN_FLIGHT = new AtomicBoolean(false);
     private static final int CARD_W = 1080;
     private static final int OUTER_PAD = 44;
     private static final int INNER_PAD = 48;
@@ -45,45 +47,53 @@ public final class StickyNoteCardExporter {
 
     public static void shareNoteCardAsync(Activity activity, StudyHubStore.StickyNoteItem note, boolean darkMode) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed() || note == null) return;
+        if (!EXPORT_IN_FLIGHT.compareAndSet(false, true)) {
+            Toast.makeText(activity, "正在產生圖卡中，請稍候...", Toast.LENGTH_SHORT).show();
+            return;
+        }
         Toast.makeText(activity, "🎨 正在產生重點分享圖卡...", Toast.LENGTH_SHORT).show();
         final Context appCtx = activity.getApplicationContext();
 
         new Thread(() -> {
-            byte[] pngBytes = renderNoteCardPng(appCtx, note, darkMode);
-            boolean ok = false;
-            if (pngBytes != null && pngBytes.length > 0) {
-                try {
-                    File outFile = ApkFileProvider.getNoteCardFile(appCtx);
-                    ok = ApkFileProvider.writeAtomically(outFile, pngBytes);
-                } catch (Throwable ignored) {
-                    ok = false;
+            try {
+                byte[] pngBytes = renderNoteCardPng(appCtx, note, darkMode);
+                boolean ok = false;
+                if (pngBytes != null && pngBytes.length > 0) {
+                    try {
+                        File outFile = ApkFileProvider.getNoteCardFile(appCtx);
+                        ok = ApkFileProvider.writeAtomically(outFile, pngBytes);
+                    } catch (Throwable ignored) {
+                        ok = false;
+                    }
                 }
+                final boolean finalOk = ok;
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    if (!finalOk) {
+                        Toast.makeText(activity, "產生分享圖卡失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        Uri shareUri = ApkFileProvider.getNoteCardUri(appCtx);
+                        Intent share = new Intent(Intent.ACTION_SEND);
+                        share.setType("image/png");
+                        share.putExtra(Intent.EXTRA_STREAM, shareUri);
+                        String plainTitle = note.title != null && !note.title.trim().isEmpty()
+                                ? DiscordMarkdown.strip(note.title.trim())
+                                : (note.subject + " 重點便利貼");
+                        share.putExtra(Intent.EXTRA_TEXT, "⚡ HYJ 考前重點卡｜" + plainTitle);
+                        share.setClipData(ClipData.newRawUri("HYJ 考前重點圖卡", shareUri));
+                        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(share, "分享考前重點圖卡");
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        activity.startActivity(chooser);
+                    } catch (Throwable t) {
+                        Toast.makeText(activity, "找不到可用的分享應用程式", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } finally {
+                EXPORT_IN_FLIGHT.set(false);
             }
-            final boolean finalOk = ok;
-            activity.runOnUiThread(() -> {
-                if (activity.isFinishing() || activity.isDestroyed()) return;
-                if (!finalOk) {
-                    Toast.makeText(activity, "產生分享圖卡失敗，請稍後再試", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                try {
-                    Uri shareUri = ApkFileProvider.getNoteCardUri(appCtx);
-                    Intent share = new Intent(Intent.ACTION_SEND);
-                    share.setType("image/png");
-                    share.putExtra(Intent.EXTRA_STREAM, shareUri);
-                    String plainTitle = note.title != null && !note.title.trim().isEmpty()
-                            ? DiscordMarkdown.strip(note.title.trim())
-                            : (note.subject + " 重點便利貼");
-                    share.putExtra(Intent.EXTRA_TEXT, "⚡ HYJ 考前重點卡｜" + plainTitle);
-                    share.setClipData(ClipData.newRawUri("HYJ 考前重點圖卡", shareUri));
-                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    Intent chooser = Intent.createChooser(share, "分享考前重點圖卡");
-                    chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    activity.startActivity(chooser);
-                } catch (Throwable t) {
-                    Toast.makeText(activity, "找不到可用的分享應用程式", Toast.LENGTH_SHORT).show();
-                }
-            });
         }, "hyj-note-card-export").start();
     }
 
@@ -335,15 +345,23 @@ public final class StickyNoteCardExporter {
             Activity activity, List<StudyHubStore.StickyNoteItem> notes, boolean darkMode) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()
                 || notes == null || notes.isEmpty()) return;
+        if (!EXPORT_IN_FLIGHT.compareAndSet(false, true)) {
+            Toast.makeText(activity, "正在產生圖卡中，請稍候...", Toast.LENGTH_SHORT).show();
+            return;
+        }
         Toast.makeText(activity, "🎨 正在合成 " + notes.size() + " 張重點總複習圖卡...", Toast.LENGTH_SHORT).show();
         final Context appCtx = activity.getApplicationContext();
         final List<StudyHubStore.StickyNoteItem> snapshot = new ArrayList<>(notes.subList(0, Math.min(notes.size(), 10)));
 
         new Thread(() -> {
-            byte[] png = renderBatchNotesPng(appCtx, snapshot, darkMode);
-            shareExportedPng(activity, appCtx, png,
-                    "⚡ HYJ 考前重點總複習卡（共 " + snapshot.size() + " 則）",
-                    "分享考前重點總複習卡");
+            try {
+                byte[] png = renderBatchNotesPng(appCtx, snapshot, darkMode);
+                shareExportedPng(activity, appCtx, png,
+                        "⚡ HYJ 考前重點總複習卡（共 " + snapshot.size() + " 則）",
+                        "分享考前重點總複習卡");
+            } finally {
+                EXPORT_IN_FLIGHT.set(false);
+            }
         }, "hyj-batch-note-export").start();
     }
 
@@ -354,15 +372,23 @@ public final class StickyNoteCardExporter {
             Activity activity, List<StudyHubStore.PhotoNoteItem> photos, boolean darkMode) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()
                 || photos == null || photos.isEmpty()) return;
+        if (!EXPORT_IN_FLIGHT.compareAndSet(false, true)) {
+            Toast.makeText(activity, "正在產生圖卡中，請稍候...", Toast.LENGTH_SHORT).show();
+            return;
+        }
         Toast.makeText(activity, "🖼️ 正在合成 " + Math.min(photos.size(), 9) + " 張重點拼圖卡...", Toast.LENGTH_SHORT).show();
         final Context appCtx = activity.getApplicationContext();
         final List<StudyHubStore.PhotoNoteItem> snapshot = new ArrayList<>(photos.subList(0, Math.min(photos.size(), 9)));
 
         new Thread(() -> {
-            byte[] png = renderPhotoCollagePng(appCtx, snapshot, darkMode);
-            shareExportedPng(activity, appCtx, png,
-                    "📷 HYJ 重點圖庫複習拼圖（共 " + snapshot.size() + " 張）",
-                    "分享重點圖庫拼圖");
+            try {
+                byte[] png = renderPhotoCollagePng(appCtx, snapshot, darkMode);
+                shareExportedPng(activity, appCtx, png,
+                        "📷 HYJ 重點圖庫複習拼圖（共 " + snapshot.size() + " 張）",
+                        "分享重點圖庫拼圖");
+            } finally {
+                EXPORT_IN_FLIGHT.set(false);
+            }
         }, "hyj-photo-collage-export").start();
     }
 

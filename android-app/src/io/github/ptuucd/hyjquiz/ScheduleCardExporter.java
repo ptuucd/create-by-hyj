@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * High-resolution schedule card & lockscreen wallpaper PNG exporter:
@@ -31,6 +32,8 @@ import java.util.Map;
  * - Exam Schedule -> Crisp grouped sprint schedule poster
  */
 public final class ScheduleCardExporter {
+
+    private static final AtomicBoolean EXPORT_IN_FLIGHT = new AtomicBoolean(false);
 
     private static final String[] PERIOD_TIMES = {
             "08:10", "09:10", "10:10", "11:10",
@@ -69,13 +72,21 @@ public final class ScheduleCardExporter {
             Toast.makeText(activity, "課表目前是空的，先新增或用 AI 匯入課表再匯出喔！", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (!EXPORT_IN_FLIGHT.compareAndSet(false, true)) {
+            Toast.makeText(activity, "正在產生圖卡中，請稍候...", Toast.LENGTH_SHORT).show();
+            return;
+        }
         Toast.makeText(activity, "🖼️ 正在產生 1080×1920 高畫質課表桌布...", Toast.LENGTH_SHORT).show();
         final Context appCtx = activity.getApplicationContext();
         final List<StudyHubStore.ClassSlotItem> snapshot = new ArrayList<>(slots);
 
         new Thread(() -> {
-            byte[] png = renderWeeklyWallpaperPng(snapshot, darkMode);
-            sharePng(activity, appCtx, png, "📅 HYJ 每週課表高畫質桌布", "分享／儲存課表桌布");
+            try {
+                byte[] png = renderWeeklyWallpaperPng(snapshot, darkMode);
+                sharePng(activity, appCtx, png, "📅 HYJ 每週課表高畫質桌布", "分享／儲存課表桌布");
+            } finally {
+                EXPORT_IN_FLIGHT.set(false);
+            }
         }, "hyj-weekly-wallpaper").start();
     }
 
@@ -86,13 +97,21 @@ public final class ScheduleCardExporter {
             Toast.makeText(activity, "考程表目前是空的，先新增或用 AI 匯入考程再匯出喔！", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (!EXPORT_IN_FLIGHT.compareAndSet(false, true)) {
+            Toast.makeText(activity, "正在產生圖卡中，請稍候...", Toast.LENGTH_SHORT).show();
+            return;
+        }
         Toast.makeText(activity, "🖼️ 正在產生段考考程衝刺圖卡...", Toast.LENGTH_SHORT).show();
         final Context appCtx = activity.getApplicationContext();
         final List<StudyHubStore.ExamSessionItem> snapshot = new ArrayList<>(sessions);
 
         new Thread(() -> {
-            byte[] png = renderExamSchedulePng(snapshot, darkMode);
-            sharePng(activity, appCtx, png, "📝 HYJ 段考考程衝刺表", "分享／儲存段考考程圖卡");
+            try {
+                byte[] png = renderExamSchedulePng(snapshot, darkMode);
+                sharePng(activity, appCtx, png, "📝 HYJ 段考考程衝刺表", "分享／儲存段考考程圖卡");
+            } finally {
+                EXPORT_IN_FLIGHT.set(false);
+            }
         }, "hyj-exam-schedule-card").start();
     }
 

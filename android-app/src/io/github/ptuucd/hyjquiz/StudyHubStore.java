@@ -714,6 +714,7 @@ public final class StudyHubStore {
         for (ClassSlotItem c : list) arr.put(c.toJson());
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_WEEKLY_TIMETABLE, arr.toString()).apply();
+        HYJTimetableWidgetProvider.requestUpdate(ctx.getApplicationContext());
     }
 
     public static synchronized void deleteClassSlot(Context ctx, int id) {
@@ -724,6 +725,7 @@ public final class StudyHubStore {
         }
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_WEEKLY_TIMETABLE, arr.toString()).apply();
+        HYJTimetableWidgetProvider.requestUpdate(ctx.getApplicationContext());
     }
 
     // ===== Sticky Notes CRUD =====
@@ -917,6 +919,7 @@ public final class StudyHubStore {
         for (ClassSlotItem c : base) arr.put(c.toJson());
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_WEEKLY_TIMETABLE, arr.toString()).apply();
+        HYJTimetableWidgetProvider.requestUpdate(ctx.getApplicationContext());
         return count;
     }
 

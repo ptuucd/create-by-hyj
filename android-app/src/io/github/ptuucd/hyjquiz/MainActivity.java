@@ -127,6 +127,7 @@ public class MainActivity extends Activity {
     private boolean notificationGuideShownThisSession = false;
     private boolean awaitingSettingsReturnForNotif = false;
     private int pendingWidgetHubTab = -1;
+    private boolean pendingWidgetWeeklySchedule = false;
     private boolean pendingWidgetBlindBox = false;
     private boolean pendingWidgetFortuneWheel = false;
 
@@ -236,9 +237,11 @@ public class MainActivity extends Activity {
         int tab = intent.getIntExtra(HYJHomeWidgetProvider.EXTRA_OPEN_HUB_TAB, -1);
         if (tab >= 0) {
             pendingWidgetHubTab = tab;
+            pendingWidgetWeeklySchedule = intent.getBooleanExtra(StudyHubActivity.EXTRA_OPEN_WEEKLY_SCHEDULE, false);
             pendingWidgetBlindBox = false;
             pendingWidgetFortuneWheel = false;
             intent.removeExtra(HYJHomeWidgetProvider.EXTRA_OPEN_HUB_TAB);
+            intent.removeExtra(StudyHubActivity.EXTRA_OPEN_WEEKLY_SCHEDULE);
         }
         if (intent.getBooleanExtra(HYJHomeWidgetProvider.EXTRA_OPEN_BLIND_BOX, false)) {
             pendingWidgetBlindBox = true;
@@ -277,8 +280,10 @@ public class MainActivity extends Activity {
         }
         if (pendingWidgetHubTab >= 0) {
             int tab = pendingWidgetHubTab;
+            boolean weekly = pendingWidgetWeeklySchedule;
             pendingWidgetHubTab = -1;
-            openStudyHub(tab);
+            pendingWidgetWeeklySchedule = false;
+            openStudyHub(tab, weekly);
         }
     }
 
@@ -1934,9 +1939,16 @@ public class MainActivity extends Activity {
     }
 
     private void openStudyHub(int initialTab) {
+        openStudyHub(initialTab, false);
+    }
+
+    private void openStudyHub(int initialTab, boolean openWeeklySchedule) {
         try {
             Intent intent = new Intent(this, StudyHubActivity.class);
             intent.putExtra(StudyHubActivity.EXTRA_INITIAL_TAB, initialTab);
+            if (openWeeklySchedule) {
+                intent.putExtra(StudyHubActivity.EXTRA_OPEN_WEEKLY_SCHEDULE, true);
+            }
             startActivity(intent);
         } catch (Throwable e) {
             Toast.makeText(this, "無法開啟考前衝刺中心", Toast.LENGTH_SHORT).show();
@@ -2470,6 +2482,7 @@ public class MainActivity extends Activity {
                     + "setTimeout(window.__hyjSyncAdmin,700);"
                     + "setTimeout(window.__hyjSyncAdmin,2000);}";
 
+            boolean isAdminSessionNow = EEPetManager.isAdminSession(this);
             String quizPetHookJs = onPortal ? ""
                     : ("if(!window.__hyjQuizPetBound){window.__hyjQuizPetBound=true;"
                     + "document.addEventListener('click',function(e){"
@@ -2487,12 +2500,85 @@ public class MainActivity extends Activity {
                     + "else if(fe&&fe.offsetParent!==null)isWrong=true;"
                     + "}"
                     + "if((isRight||isWrong)&&window.HYJAppBridge&&window.HYJAppBridge.onQuizAnswer){"
+                    + "var wb=document.getElementById('hyj-score-warn-banner');if(wb)wb.remove();"
                     + "window.HYJAppBridge.onQuizAnswer(!!isRight);"
                     + "}"
                     + "}catch(_){}"
                     + "},95);"
                     + "}catch(_){}"
-                    + "},true);}");
+                    + "},true);}"
+                    + "if(!window.__hyjScoreChecked){window.__hyjScoreChecked=true;"
+                    + "setTimeout(function(){"
+                    + "try{"
+                    + "if(!document.body)return;"
+                    + "var ttl=String(document.title||'').toLowerCase();"
+                    + "if(ttl.indexOf('404')>=0||ttl.indexOf('page not found')>=0)return;"
+                    + "var parts=[];"
+                    + "var inlineNodes=document.querySelectorAll('style,script:not([src])');"
+                    + "for(var i=0;i<inlineNodes.length;i++){parts.push(inlineNodes[i].textContent||'');}"
+                    + "try{"
+                    + "var sheets=document.styleSheets||[];"
+                    + "for(var si=0;si<sheets.length;si++){"
+                    + "try{var rules=sheets[si].cssRules||[];for(var ri=0;ri<rules.length&&ri<600;ri++){parts.push(rules[ri].cssText||'');}}catch(_){}"
+                    + "}"
+                    + "}catch(_){}"
+                    + "var hasDomOpt=!!document.querySelector('.option-btn,.opt-btn');"
+                    + "var hasDomFb=!!document.querySelector('.feedback-banner,.feedback-box');"
+                    + "function evalCompat(allTxt){"
+                    + "if(/HYJAppBridge\\s*(?:\\?\\.|\\.)\\s*onQuizAnswer/.test(allTxt))return{ok:true,reason:''};"
+                    + "var hOpt=hasDomOpt||/option-btn|opt-btn/.test(allTxt);"
+                    + "var hOut=hasDomFb||/[\\'\"\\.\\s](correct|wrong)(?:[\\'\"\\.\\s\\):,{;]|$)|classList\\.(add|toggle)\\(\\s*[\\'\"](correct|wrong)[\\'\"]|feedback-banner|feedback-box/.test(allTxt);"
+                    + "if(hOpt&&hOut)return{ok:true,reason:''};"
+                    + "var miss=[];"
+                    + "if(!hOpt)miss.push('缺少 .option-btn/.opt-btn 選項樣式');"
+                    + "if(!hOut)miss.push('缺少 .correct/.wrong 或 .feedback-banner 判分樣式');"
+                    + "return{ok:false,reason:miss.join('、')+'（且未呼叫 HYJAppBridge.onQuizAnswer）'};"
+                    + "}"
+                    + "function showWarn(reason){"
+                    + "if(document.getElementById('hyj-score-warn-banner'))return;"
+                    + "var dk=" + (darkModeEnabled ? "true" : "false") + ";"
+                    + "var isAdm=" + (isAdminSessionNow ? "true" : "false") + ";"
+                    + "var b=document.createElement('div');"
+                    + "b.id='hyj-score-warn-banner';"
+                    + "b.style.cssText='position:sticky;top:0;z-index:99998;display:flex;align-items:flex-start;gap:10px;padding:11px 14px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:13px;line-height:1.45;border-bottom:1.5px solid '+(dk?'rgba(248,113,113,0.48);background:#2C1418;color:#FECACA;':'#FCA5A5;background:#FEF2F2;color:#991B1B;')+'box-shadow:0 4px 12px rgba(0,0,0,0.12);';"
+                    + "var txtWrap=document.createElement('div');"
+                    + "txtWrap.style.cssText='flex:1;min-width:0;';"
+                    + "var mainLine=document.createElement('div');"
+                    + "mainLine.style.cssText='font-weight:700;';"
+                    + "mainLine.textContent='⚠️ 系統偵測此題庫目前無法自動加分，請管理員更改題庫格式';"
+                    + "txtWrap.appendChild(mainLine);"
+                    + "if(isAdm&&reason){"
+                    + "var subLine=document.createElement('div');"
+                    + "subLine.style.cssText='margin-top:3px;font-size:11.5px;opacity:0.88;';"
+                    + "subLine.textContent='偵測詳情：'+reason;"
+                    + "txtWrap.appendChild(subLine);}"
+                    + "var xBtn=document.createElement('button');"
+                    + "xBtn.type='button';xBtn.textContent='✕';"
+                    + "xBtn.setAttribute('aria-label','關閉提醒');"
+                    + "xBtn.style.cssText='flex-shrink:0;border:none;border-radius:999px;width:26px;height:26px;line-height:26px;text-align:center;font-size:13px;font-weight:700;cursor:pointer;background:'+(dk?'rgba(255,255,255,0.12);color:#FECACA;':'rgba(153,27,27,0.10);color:#991B1B;');"
+                    + "xBtn.addEventListener('click',function(){b.remove();});"
+                    + "b.appendChild(txtWrap);b.appendChild(xBtn);"
+                    + "document.body.insertBefore(b,document.body.firstChild);"
+                    + "}"
+                    + "var baseText=parts.join('\\n');"
+                    + "var r0=evalCompat(baseText);"
+                    + "if(r0.ok)return;"
+                    + "var extUrls=[];"
+                    + "var scs=document.querySelectorAll('script[src]');"
+                    + "for(var k=0;k<scs.length&&extUrls.length<2;k++){"
+                    + "try{"
+                    + "var u=new URL(scs[k].getAttribute('src'),location.href);"
+                    + "if(u.origin===location.origin&&!/sync-client|markdown/i.test(u.pathname)){extUrls.push(u.href);}"
+                    + "}catch(_){}"
+                    + "}"
+                    + "if(!extUrls.length){showWarn(r0.reason);return;}"
+                    + "Promise.all(extUrls.map(function(u){return fetch(u,{cache:'force-cache'}).then(function(rs){return rs.ok?rs.text():'';}).catch(function(){return '';});}))"
+                    + ".then(function(txts){"
+                    + "var r1=evalCompat(baseText+'\\n'+txts.join('\\n'));"
+                    + "if(!r1.ok)showWarn(r1.reason);"
+                    + "}).catch(function(){showWarn(r0.reason);});"
+                    + "}catch(_){}"
+                    + "},700);}");
 
             String escapedCss = css.toString().replace("\\", "\\\\").replace("'", "\\'");
             String js = "(function(){"
@@ -2719,6 +2805,7 @@ public class MainActivity extends Activity {
                         + ".badge{background:rgba(59,130,246,0.18) !important;color:#93C5FD !important;border:1px solid rgba(96,165,250,0.26) !important;}"
                         + ".badge-pin{background:rgba(245,158,11,0.18) !important;color:#FCD34D !important;border:1px solid rgba(251,191,36,0.28) !important;}"
                         + ".badge-new{background:rgba(16,185,129,0.18) !important;color:#6EE7B7 !important;border:1px solid rgba(52,211,153,0.28) !important;}"
+                        + ".badge-score-warn{background:rgba(220,38,38,0.22) !important;color:#FCA5A5 !important;border:1px solid rgba(248,113,113,0.45) !important;}"
                         + "[style*='254, 240, 138'],[style*='254,240,138'],[style*='fef08a'],[style*='FEF08A']{background-color:rgba(250,204,21,0.18) !important;color:#FDE68A !important;padding:1px 5px !important;border-radius:5px !important;}"
                         + "[style*='255, 255, 255'],[style*='255,255,255']{background-color:transparent !important;}"
                         + "[style*='133, 133, 133'],[style*='133,133,133']{color:#94A3B8 !important;}"
@@ -2767,6 +2854,8 @@ public class MainActivity extends Activity {
                         + ".perm-badge{background:rgba(59,130,246,0.16) !important;color:#93C5FD !important;border-color:rgba(96,165,250,0.32) !important;}"
                         + ".perm-badge.read-pill-ok{background:rgba(16,185,129,0.20) !important;color:#6EE7B7 !important;border-color:rgba(52,211,153,0.42) !important;}"
                         + ".perm-badge.read-pill-pending{background:rgba(245,158,11,0.20) !important;color:#FDE68A !important;border-color:rgba(251,191,36,0.42) !important;}"
+                        + ".score-ok-pill{background:rgba(16,185,129,0.20) !important;color:#6EE7B7 !important;border-color:rgba(52,211,153,0.42) !important;}"
+                        + ".score-warn-pill{background:rgba(220,38,38,0.24) !important;color:#FCA5A5 !important;border-color:rgba(248,113,113,0.48) !important;}"
                         // Navigation tabs & login tabs
                         + ".admin-tab-btn{background:#1A243C !important;color:#CBD5E1 !important;border-color:rgba(148,163,184,0.24) !important;}"
                         + ".admin-tab-btn.active{background:linear-gradient(135deg,#2563EB,#3B82F6) !important;color:#FFFFFF !important;border-color:#60A5FA !important;box-shadow:0 3px 10px rgba(37,99,235,0.34) !important;}"
@@ -4441,6 +4530,7 @@ public class MainActivity extends Activity {
             mainHandler.postDelayed(this::triggerWebViewNoticeRefresh, 600L);
         }
         HYJHomeWidgetProvider.requestUpdate(this);
+        HYJTimetableWidgetProvider.requestUpdate(this);
     }
 
     @Override
@@ -4448,6 +4538,7 @@ public class MainActivity extends Activity {
         BroadcastNoticeManager.setForegroundNewNoticeListener(null);
         StudyStatsManager.onSessionPause(this);
         HYJHomeWidgetProvider.requestUpdate(this);
+        HYJTimetableWidgetProvider.requestUpdate(this);
         flushCookiesSafely();
         if (webView != null) {
             webView.onPause();

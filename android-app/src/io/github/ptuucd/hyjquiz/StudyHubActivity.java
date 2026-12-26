@@ -68,6 +68,7 @@ import java.util.concurrent.Executors;
 public class StudyHubActivity extends Activity {
 
     public static final String EXTRA_INITIAL_TAB = "extra_initial_tab";
+    public static final String EXTRA_OPEN_WEEKLY_SCHEDULE = "extra_open_weekly_schedule";
     public static final int TAB_PET = 0;
     public static final int TAB_COUNTDOWN = 1;
     public static final int TAB_CHECKLIST = 2;
@@ -177,6 +178,9 @@ public class StudyHubActivity extends Activity {
         try {
             darkMode = loadDarkModePref();
             activeTab = clamp(getIntent().getIntExtra(EXTRA_INITIAL_TAB, TAB_PET), TAB_PET, TAB_PHOTOS);
+            if (getIntent().getBooleanExtra(EXTRA_OPEN_WEEKLY_SCHEDULE, false)) {
+                weeklyScheduleMode = true;
+            }
             selectedWeekday = detectTodayWeekday();
 
             thumbCache = new LruCache<String, Bitmap>(6 * 1024) {
@@ -509,6 +513,8 @@ public class StudyHubActivity extends Activity {
 
     private void switchTab(int newTab) {
         if (activeTab == newTab) return;
+        if (stickyNotesController != null) stickyNotesController.exitBatchMode();
+        if (photoVaultController != null) photoVaultController.exitBatchMode();
         activeTab = newTab;
         rebuildTabStrip();
         renderActiveTab();
@@ -575,7 +581,8 @@ public class StudyHubActivity extends Activity {
         updateMiniPetBadge();
         updateFabForActiveTab();
         contentContainer.removeAllViews();
-        if (stickyNotesController != null) stickyNotesController.clearTransientState();
+        if (stickyNotesController != null) stickyNotesController.clearTransientViews();
+        if (photoVaultController != null) photoVaultController.clearTransientViews();
         petViewRef = null;
         petBackdropPillTv = null;
         petTitlePillTv = null;
@@ -1251,8 +1258,17 @@ public class StudyHubActivity extends Activity {
             TextView traitTv = new TextView(this);
             traitTv.setText(EEPetManager.STAGE_TRAITS[i]);
             traitTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-            traitTv.setTextColor(textSecondary());
+            traitTv.setTextColor(Color.parseColor(darkMode ? "#93C5FD" : "#2563EB"));
             textCol.addView(traitTv, createMarginLp(0, dp(2), 0, 0));
+
+            TextView loreTv = new TextView(this);
+            loreTv.setText(unlocked
+                    ? ("「" + EEPetManager.STAGE_LORE[i] + "」")
+                    : ("📖 解鎖後可閱讀 Lv." + stageLv + " 專屬進化故事"));
+            loreTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+            loreTv.setTextColor(textSecondary());
+            loreTv.setLineSpacing(dp(2), 1f);
+            textCol.addView(loreTv, createMarginLp(0, dp(4), 0, 0));
 
             row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -2580,22 +2596,65 @@ public class StudyHubActivity extends Activity {
         aiImportBtn.setBackground(aiBg);
         aiImportBtn.setOnClickListener(v -> {
             if (scheduleAiImportSheet != null) {
-                scheduleAiImportSheet.show(weeklyScheduleMode, this::renderActiveTab);
+                scheduleAiImportSheet.show(weeklyScheduleMode, importedWeekly -> {
+                    weeklyScheduleMode = importedWeekly;
+                    renderActiveTab();
+                });
             }
         });
         LinearLayout.LayoutParams aiLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f);
         aiLp.rightMargin = dp(8);
         quickBar.addView(aiImportBtn, aiLp);
 
-        Button exportCardBtn = createSmallChipButton(weeklyScheduleMode ? "🖼️ 課表桌布" : "🖼️ 考程圖卡", false);
+        Button exportCardBtn = createSmallChipButton(weeklyScheduleMode ? "📌 放到桌面" : "🖼️ 考程圖卡", false);
         exportCardBtn.setPadding(dp(10), dp(9), dp(10), dp(9));
         exportCardBtn.setOnClickListener(v -> {
             if (weeklyScheduleMode) {
-                ScheduleCardExporter.shareWeeklyWallpaperAsync(this, StudyHubStore.loadWeeklyTimetable(this), darkMode);
+                HYJTimetableWidgetProvider.requestUpdate(this);
+                boolean pinned = HYJTimetableWidgetProvider.requestPinWidget(this);
+                if (pinned) {
+                    Toast.makeText(this, "📌 請在系統彈窗按「新增」，即可把「HYJ 每週課表」小工具放到桌面！", Toast.LENGTH_LONG).show();
+                } else {
+                    Dialog guide = createBottomSheetDialog();
+                    LinearLayout gRoot = createSheetRoot();
+                    gRoot.addView(createSheetTitle("📌 新增「HYJ 每週課表」桌面小工具"));
+                    TextView gText = new TextView(this);
+                    gText.setText("你的手機桌面不支援一鍵釘選，請手動 3 步驟加入：\n\n"
+                            + "1. 回到手機桌面，長按空白處\n"
+                            + "2. 點選「小工具 / 桌面組件」→ 找到「HYJ 刷題」\n"
+                            + "3. 拖曳「HYJ 每週課表」放到桌面（可自由調整大小，會自動高亮今日與上課中課程！）");
+                    gText.setTextColor(textSecondary());
+                    gText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                    gText.setLineSpacing(dp(3), 1f);
+                    gRoot.addView(gText, createMarginLp(0, 0, 0, dp(14)));
+
+                    LinearLayout gBtns = new LinearLayout(this);
+                    gBtns.setOrientation(LinearLayout.HORIZONTAL);
+                    Button saveImgBtn = createSmallChipButton("🖼️ 另存課表圖卡", false);
+                    saveImgBtn.setOnClickListener(bv -> {
+                        guide.dismiss();
+                        ScheduleCardExporter.shareWeeklyWallpaperAsync(this, StudyHubStore.loadWeeklyTimetable(this), darkMode);
+                    });
+                    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    slp.rightMargin = dp(8);
+                    gBtns.addView(saveImgBtn, slp);
+
+                    Button okBtn = createSmallChipButton("我知道了", true);
+                    okBtn.setOnClickListener(bv -> guide.dismiss());
+                    gBtns.addView(okBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    gRoot.addView(gBtns);
+                    finishBottomSheet(guide, gRoot);
+                }
             } else {
                 ScheduleCardExporter.shareExamScheduleCardAsync(this, StudyHubStore.loadExamSchedule(this), darkMode);
             }
         });
+        if (weeklyScheduleMode) {
+            exportCardBtn.setOnLongClickListener(v -> {
+                ScheduleCardExporter.shareWeeklyWallpaperAsync(this, StudyHubStore.loadWeeklyTimetable(this), darkMode);
+                return true;
+            });
+        }
         quickBar.addView(exportCardBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f));
         contentContainer.addView(quickBar, createMarginLp(0, 0, 0, dp(12)));
 

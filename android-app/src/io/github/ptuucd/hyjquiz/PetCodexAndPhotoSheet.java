@@ -36,12 +36,15 @@ import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * EE Pet 15-Stage Evolution Codex (with backstory lore & stage previews)
  * and 1-Tap High-Res Secret Base Group Photo PNG Exporter.
  */
 public final class PetCodexAndPhotoSheet {
+
+    private static final AtomicBoolean PHOTO_EXPORT_IN_FLIGHT = new AtomicBoolean(false);
 
     private PetCodexAndPhotoSheet() {
     }
@@ -70,6 +73,7 @@ public final class PetCodexAndPhotoSheet {
         root.addView(host.createSpacer(1, host.dp(12)));
 
         final java.util.List<Bitmap> transientBitmaps = new java.util.ArrayList<>();
+        final java.util.List<ImageView> thumbViews = new java.util.ArrayList<>();
         final Context appCtx = host.getApplicationContext();
 
         for (int i = 0; i < EEPetManager.MAX_LEVEL; i++) {
@@ -113,6 +117,7 @@ public final class PetCodexAndPhotoSheet {
             final ImageView thumbIv = new ImageView(host);
             thumbIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             if (!unlocked) thumbIv.setAlpha(0.28f);
+            thumbViews.add(thumbIv);
             thumbBox.addView(thumbIv, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -244,6 +249,10 @@ public final class PetCodexAndPhotoSheet {
         root.addView(closeBtn, host.createMarginLp(0, host.dp(4), 0, 0));
 
         sheet.setOnDismissListener(d -> {
+            for (ImageView iv : thumbViews) {
+                if (iv != null) iv.setImageBitmap(null);
+            }
+            thumbViews.clear();
             for (Bitmap b : transientBitmaps) {
                 if (b != null && !b.isRecycled()) b.recycle();
             }
@@ -258,44 +267,52 @@ public final class PetCodexAndPhotoSheet {
      */
     public static void shareBasePhotoAsync(Activity activity, boolean darkMode, String quoteOverride) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (!PHOTO_EXPORT_IN_FLIGHT.compareAndSet(false, true)) {
+            Toast.makeText(activity, "正在拍攝基地合照中，請稍候...", Toast.LENGTH_SHORT).show();
+            return;
+        }
         Toast.makeText(activity, "📸 正在拍攝 EE 電寶秘密基地合照...", Toast.LENGTH_SHORT).show();
         final Context appCtx = activity.getApplicationContext();
 
         new Thread(() -> {
-            byte[] png = renderBasePhotoPng(appCtx, darkMode, quoteOverride);
-            boolean ok = false;
-            if (png != null && png.length > 0) {
-                try {
-                    File out = ApkFileProvider.getPetPhotoFile(appCtx);
-                    ok = ApkFileProvider.writeAtomically(out, png);
-                } catch (Throwable ignored) {
-                    ok = false;
+            try {
+                byte[] png = renderBasePhotoPng(appCtx, darkMode, quoteOverride);
+                boolean ok = false;
+                if (png != null && png.length > 0) {
+                    try {
+                        File out = ApkFileProvider.getPetPhotoFile(appCtx);
+                        ok = ApkFileProvider.writeAtomically(out, png);
+                    } catch (Throwable ignored) {
+                        ok = false;
+                    }
                 }
+                final boolean finalOk = ok;
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    if (!finalOk) {
+                        Toast.makeText(activity, "拍攝基地合照失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        EEPetManager.PetState pet = EEPetManager.getState(appCtx);
+                        Uri uri = ApkFileProvider.getPetPhotoUri(appCtx);
+                        Intent share = new Intent(Intent.ACTION_SEND);
+                        share.setType("image/png");
+                        share.putExtra(Intent.EXTRA_STREAM, uri);
+                        share.putExtra(Intent.EXTRA_TEXT, "📸 我的 HYJ 電寶「" + pet.name + "」Lv."
+                                + pet.level + " " + pet.stageTitle + " 秘密基地合照！");
+                        share.setClipData(ClipData.newRawUri("EE 電寶秘密基地合照", uri));
+                        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(share, "分享／儲存電寶基地合照");
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        activity.startActivity(chooser);
+                    } catch (Throwable t) {
+                        Toast.makeText(activity, "找不到可用的分享應用程式", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } finally {
+                PHOTO_EXPORT_IN_FLIGHT.set(false);
             }
-            final boolean finalOk = ok;
-            activity.runOnUiThread(() -> {
-                if (activity.isFinishing() || activity.isDestroyed()) return;
-                if (!finalOk) {
-                    Toast.makeText(activity, "拍攝基地合照失敗，請稍後再試", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                try {
-                    EEPetManager.PetState pet = EEPetManager.getState(appCtx);
-                    Uri uri = ApkFileProvider.getPetPhotoUri(appCtx);
-                    Intent share = new Intent(Intent.ACTION_SEND);
-                    share.setType("image/png");
-                    share.putExtra(Intent.EXTRA_STREAM, uri);
-                    share.putExtra(Intent.EXTRA_TEXT, "📸 我的 HYJ 電寶「" + pet.name + "」Lv."
-                            + pet.level + " " + pet.stageTitle + " 秘密基地合照！");
-                    share.setClipData(ClipData.newRawUri("EE 電寶秘密基地合照", uri));
-                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    Intent chooser = Intent.createChooser(share, "分享／儲存電寶基地合照");
-                    chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    activity.startActivity(chooser);
-                } catch (Throwable t) {
-                    Toast.makeText(activity, "找不到可用的分享應用程式", Toast.LENGTH_SHORT).show();
-                }
-            });
         }, "hyj-pet-photo-export").start();
     }
 

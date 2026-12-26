@@ -34,12 +34,10 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🤖", "#DBEAFE", "考程＆課表 AI 提示詞一鍵複製＋Excel(.xlsx)／表格智慧匯入",
-                    "一鍵複製專屬 AI 提示詞讓 ChatGPT／Gemini 把課表或考程圖轉成 Excel (.xlsx) 或 CSV 直接匯入；並新增「今日／上課中／下堂課」高亮與 1080×1920 高畫質課表鎖屏桌布匯出！"},
-            {"🐾", "#EDE9FE", "EE 電寶突破開放 Lv.11～Lv.15 全新 5 階＋15 階圖鑑故事＆基地合照",
-                    "全新 5 大超凡進化階段（含 5 款星域動態背景與 6 款專屬光輪／冠冕裝備）、完整 15 階背景故事圖鑑、時段／段考情境語錄，還可一鍵拍攝分享秘密基地紀念合照！"},
-            {"🗂️", "#DCFCE7", "便利貼＆重點圖庫搜尋篩選＋批次整理與總複習圖卡匯出",
-                    "雙雙加入科目／置頂／附圖篩選、即時搜尋與長按多選批次管理（批次改科目、換底色、刪除），一鍵合成多則「考前總複習圖卡」與「重點拼圖卡」，並徹底收尾全站深色模式與彈窗底部留白。"}
+            {"🛠️", "#DBEAFE", "日常維護與系統穩定性優化",
+                    "進行例行系統維護與底層效能調整，提升整體操作流暢度與使用體驗。"},
+            {"🐛", "#DCFCE7", "修復已知 BUG",
+                    "修正若干已知顯示與操作異常問題，讓各項功能運作更加穩定可靠。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -77,7 +75,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 36L;
+        return 37L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

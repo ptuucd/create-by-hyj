@@ -63,6 +63,16 @@ final class PhotoVaultController {
         this.host = host;
     }
 
+    void clearTransientViews() {
+        photoBatchBarHolder = null;
+        photoGridHolder = null;
+    }
+
+    void exitBatchMode() {
+        photoBatchMode = false;
+        selectedPhotoIds.clear();
+    }
+
     void renderPhotosTab() {
         // Search row + Batch toggle
         LinearLayout searchRow = new LinearLayout(host);
