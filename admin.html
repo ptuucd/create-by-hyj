@@ -64,6 +64,8 @@
     .st-draft { background: #e2e8f0; color: #475569; }
     .st-archived { background: #ffedd5; color: #c2410c; }
     .pin-pill { background: #fef3c7; color: #92400e; font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+    .score-ok-pill { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+    .score-warn-pill { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
 
     .order-bar { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; display: none; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #92400e; }
     .draft-recover-bar { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; display: none; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #1e40af; }
@@ -4111,11 +4113,29 @@
         }
 
         const today = getLocalDateStr();
+        let scoreCheckRes = null;
+        if (isOwnQuizSiteUrl(linkUrl)) {
+          showToast('🔍 正在自動偵測此題庫是否支援自動加分...');
+          scoreCheckRes = await detectQuizScoringSupport(linkUrl);
+        }
+
+        const scoreFields = scoreCheckRes
+          ? {
+              scoreCompat: scoreCheckRes.ok ? 'ok' : 'unsupported',
+              scoreCompatNote: scoreCheckRes.reason || '',
+              scoreCheckedAt: today
+            }
+          : {
+              scoreCompat: '',
+              scoreCompatNote: '',
+              scoreCheckedAt: ''
+            };
 
         if (existingPost) {
           const bumpUpdated = document.getElementById('post-bump-updated').checked;
           Object.assign(existingPost, {
-            category, status, pinned, title, content: contentHtml, imageUrl, linkText, linkUrl
+            category, status, pinned, title, content: contentHtml, imageUrl, linkText, linkUrl,
+            ...scoreFields
           });
           if (bumpUpdated) existingPost.updatedAt = today;
           await commitDataJson(`Edit post: ${title}`, false, 'posts');
@@ -4123,6 +4143,7 @@
           siteData.posts.unshift({
             id: 'post_' + Date.now(),
             category, status, pinned, title, content: contentHtml, imageUrl, linkText, linkUrl,
+            ...scoreFields,
             createdAt: today
           });
           await commitDataJson(`Publish post: ${title}`, false, 'posts');
@@ -4132,12 +4153,142 @@
         resetPostForm(false);
         renderAdminCategories();
         renderAdminPosts();
+        if (scoreCheckRes && !scoreCheckRes.ok) {
+          showToast('⚠️ 偵測到此題庫暫不支援自動加分，已標示「請管理員更改」', true);
+          alert(`⚠️ 自動加分偵測未通過\n\n已自動標示「暫不支援自動加分，請管理員更改」。\n原因：${scoreCheckRes.reason}\n\n修改題庫後，在下方文章列表點「🔍 重測加分」即可更新狀態。`);
+        } else if (scoreCheckRes && scoreCheckRes.ok) {
+          showToast('✅ 已發布！系統偵測此題庫支援 App 自動加分 ⚡');
+        }
       } catch (err) {
         siteData.posts = prevPostsSnapshot;
         alert(`發生錯誤：${err.message}`);
       } finally {
         btn.disabled = false;
         btn.textContent = document.getElementById('edit-post-id').value ? '儲存修改' : '發布文章';
+      }
+    }
+
+    function isOwnQuizSiteUrl(rawUrl) {
+      if (!rawUrl) return false;
+      try {
+        const u = new URL(rawUrl, location.href);
+        if (u.hostname.toLowerCase() !== 'ptuucd.github.io') return false;
+        const p = (u.pathname || '/').toLowerCase();
+        if (p === '/' || p === '/create-by-hyj' || p.startsWith('/create-by-hyj/')) return false;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async function fetchTextWithTimeout(url, timeoutMs) {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs || 4500) : null;
+      try {
+        const res = await fetch(url, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
+        if (!res.ok) return { ok: false, status: res.status, text: '' };
+        return { ok: true, status: res.status, text: await res.text() };
+      } catch (err) {
+        return { ok: false, status: 0, text: '', error: err && err.message ? err.message : '連線逾時' };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    async function detectQuizScoringSupport(rawUrl) {
+      try {
+        const base = new URL(rawUrl, location.href);
+        const pageRes = await fetchTextWithTimeout(base.href, 4500);
+        if (!pageRes.ok) {
+          return {
+            ok: false,
+            appScoreOk: false,
+            cloudSyncOk: false,
+            reason: `無法讀取題庫網頁（HTTP ${pageRes.status || '連線失敗'}），請確認網址正確且 GitHub Pages 已上線`
+          };
+        }
+        let bundle = pageRes.text || '';
+        const evalBundle = (txt) => {
+          const hasBridge = /HYJAppBridge\s*(?:\?\.|\.)\s*onQuizAnswer/.test(txt);
+          const hasOpt = /(?:^|[^a-zA-Z0-9_-])(?:\.option-btn|\.opt-btn|["'\s](?:option-btn|opt-btn)["'\s])/.test(txt);
+          const hasRes = /(?:^|[^a-zA-Z0-9_-])(?:\.correct|\.wrong|\.feedback-banner|\.feedback-box|['"](?:correct|wrong)['"])/.test(txt);
+          const appScoreOk = hasBridge || (hasOpt && hasRes);
+          const cloudSyncOk = /hyj-sync\.js|HYJ_SYNC/.test(txt);
+          return { appScoreOk, cloudSyncOk, hasOpt, hasRes };
+        };
+
+        let st = evalBundle(bundle);
+        // If multi-file site (external CSS/JS), inspect up to 3 same-origin linked assets before flagging
+        if (!st.appScoreOk) {
+          const assetUrls = [];
+          const linkRe = /<(?:link[^>]+rel=["']stylesheet["'][^>]+href|script[^>]+src)=["']([^"']+)["']/gi;
+          let m;
+          while ((m = linkRe.exec(bundle)) !== null && assetUrls.length < 3) {
+            try {
+              const resolved = new URL(m[1], base);
+              if (resolved.origin === base.origin && !/hyj-sync\.js/i.test(resolved.pathname)) {
+                assetUrls.push(resolved.href);
+              }
+            } catch (_) {}
+          }
+          for (const aUrl of assetUrls) {
+            const aRes = await fetchTextWithTimeout(aUrl, 3000);
+            if (aRes.ok && aRes.text) {
+              bundle += '\n' + aRes.text;
+              st = evalBundle(bundle);
+              if (st.appScoreOk) break;
+            }
+          }
+        }
+
+        if (st.appScoreOk) {
+          return {
+            ok: true,
+            appScoreOk: true,
+            cloudSyncOk: st.cloudSyncOk,
+            reason: st.cloudSyncOk ? '' : 'App 可自動加分（提醒：未偵測到 hyj-sync.js 雲端同步）'
+          };
+        }
+        const missing = [];
+        if (!st.hasOpt) missing.push('缺少選項按鈕 class（.option-btn 或 .opt-btn）');
+        if (!st.hasRes) missing.push('缺少對錯狀態 class（.correct / .wrong / .feedback-banner）');
+        return {
+          ok: false,
+          appScoreOk: false,
+          cloudSyncOk: st.cloudSyncOk,
+          reason: (missing.length ? missing.join('、') : '未偵測到自動計分掛勾') + '，亦未呼叫 HYJAppBridge.onQuizAnswer'
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          appScoreOk: false,
+          cloudSyncOk: false,
+          reason: '偵測過程發生異常：' + (err && err.message ? err.message : '未知錯誤')
+        };
+      }
+    }
+
+    async function recheckPostScoreCompat(id) {
+      const post = (siteData.posts || []).find(p => p.id === id);
+      if (!post || !isOwnQuizSiteUrl(post.linkUrl)) return;
+      showToast('🔍 正在重新偵測此題庫自動加分相容性...');
+      const res = await detectQuizScoringSupport(post.linkUrl);
+      const prevPostsSnapshot = JSON.parse(JSON.stringify(siteData.posts || []));
+      post.scoreCompat = res.ok ? 'ok' : 'unsupported';
+      post.scoreCompatNote = res.reason || '';
+      post.scoreCheckedAt = getLocalDateStr();
+      try {
+        await commitDataJson(`Update quiz score check: ${post.title}`, false, 'posts');
+        renderAdminPosts();
+        if (res.ok) {
+          showToast('✅ 偵測通過！此題庫支援自動加分 ⚡');
+        } else {
+          showToast('⚠️ 仍不支援自動加分，已維持標示「請管理員更改」', true);
+          alert(`⚠️ 此題庫目前仍無法自動加分：\n${res.reason}`);
+        }
+      } catch (err) {
+        siteData.posts = prevPostsSnapshot;
+        alert(`儲存偵測結果失敗：${err.message}`);
       }
     }
 
@@ -4372,16 +4523,24 @@
 
       list.innerHTML = posts.map((p, idx) => {
         const st = statusMap[p.status || 'published'] || statusMap.published;
+        const isQuizLink = isOwnQuizSiteUrl(p.linkUrl);
+        const scoreBadgeHtml = isQuizLink
+          ? (p.scoreCompat === 'unsupported'
+              ? `<span class="score-warn-pill" title="${escapeHtml(p.scoreCompatNote || '不支援自動加分')}">⚠️ 無法加分・請管理員更改</span>`
+              : (p.scoreCompat === 'ok' ? '<span class="score-ok-pill">⚡ 可自動加分</span>' : ''))
+          : '';
         return `
           <div class="post-item">
             <div class="post-item-info">
               <span class="status-pill ${st.cls}">${st.text}</span>
               ${p.pinned ? '<span class="pin-pill">📌 置頂</span>' : ''}
+              ${scoreBadgeHtml}
               ${p.category ? `<span class="tag" style="padding:2px 8px; font-size:12px;">${escapeHtml(p.category)}</span>` : ''}
               <strong>${escapeHtml(p.title)}</strong>
               <span style="color:#94a3b8; font-size:12px;">${escapeHtml(p.createdAt || '')}${p.updatedAt ? ` (修:${escapeHtml(p.updatedAt)})` : ''}</span>
             </div>
             <div class="post-item-actions">
+              ${isQuizLink ? `<button type="button" class="btn btn-sm btn-outline" onclick="recheckPostScoreCompat('${escapeJs(p.id)}')" title="重新偵測此題庫是否支援自動加分">🔍 測加分</button>` : ''}
               ${canReorder ? `
                 <button type="button" class="btn btn-sm btn-outline" onclick="movePostOrder('${escapeJs(p.id)}', -1)" ${idx === 0 ? 'disabled' : ''} title="上移">↑</button>
                 <button type="button" class="btn btn-sm btn-outline" onclick="movePostOrder('${escapeJs(p.id)}', 1)" ${idx === posts.length - 1 ? 'disabled' : ''} title="下移">↓</button>

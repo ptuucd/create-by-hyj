@@ -66,6 +66,7 @@
     .badge { background: var(--primary-soft); color: var(--primary-text); padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; }
     .badge-pin { background: #fef3c7; color: #92400e; }
     .badge-new { background: #dcfce7; color: #15803d; animation: pulseNew 2.5s infinite; }
+    .badge-score-warn { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
     @keyframes pulseNew { 0%, 100% { opacity: 1; } 50% { opacity: 0.78; } }
 
     .bookmark-btn { border: 1px solid #e2e8f0; background: #fff; color: #64748b; border-radius: 999px; padding: 2px 8px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; font-family: inherit; transition: 0.15s; }
@@ -675,6 +676,7 @@
                   ${post.pinned ? '<span class="badge badge-pin">📌 置頂</span>' : ''}
                   ${post.category ? `<span class="badge">${escapeHtml(post.category)}</span>` : ''}
                   ${isNew ? `<span class="badge badge-new">${post.updatedAt && post.updatedAt > (post.createdAt || '') ? '✨ 已更新' : '🆕 NEW'}</span>` : ''}
+                  ${post.scoreCompat === 'unsupported' ? '<span class="badge badge-score-warn">⚠️ 暫不支援自動加分・請管理員更改</span>' : ''}
                 </div>
                 <div class="meta-right">
                   <button type="button" class="bookmark-btn ${isBm ? 'active' : ''}" data-bookmark-id="${escapeHtml(post.id)}" title="加到我的常用題庫">
@@ -743,6 +745,7 @@
             ${post.pinned ? '<span class="badge badge-pin">📌 置頂</span>' : ''}
             ${post.category ? `<span class="badge">${escapeHtml(post.category)}</span>` : ''}
             ${isPostNew(post) ? `<span class="badge badge-new">${post.updatedAt && post.updatedAt > (post.createdAt || '') ? '✨ 已更新' : '🆕 NEW'}</span>` : ''}
+            ${post.scoreCompat === 'unsupported' ? '<span class="badge badge-score-warn">⚠️ 暫不支援自動加分・請管理員更改</span>' : ''}
           </div>
           <div class="meta-right">
             <button type="button" class="bookmark-btn ${isBm ? 'active' : ''}" id="modal-bm-btn">${isBm ? '⭐ 已加入常用' : '☆ 加入常用'}</button>

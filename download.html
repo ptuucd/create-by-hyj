@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>HYJ 刷題 Android App — 首次下載與功能介紹</title>
+  <meta name="description" content="下載 HYJ 刷題 Android App：內建 15 階 EE 電寶互動養成、每週課表與段考桌面小工具、AI 課表匯入、懸浮手寫算式板、便利貼與錯題圖庫。" />
+  <meta property="og:title" content="⚡ HYJ 刷題 Android App — 免費下載" />
+  <meta property="og:description" content="刷題養 15 階 EE 電寶、課表直接放手機桌面、AI 一鍵匯入課表考程、懸浮手寫算式板＆深色護眼模式！" />
+  <style>
+    :root {
+      --bg: #070d1b;
+      --bg-card: rgba(19, 27, 46, 0.88);
+      --bg-card-soft: rgba(26, 38, 66, 0.72);
+      --border: rgba(148, 163, 184, 0.18);
+      --border-strong: rgba(96, 165, 250, 0.42);
+      --text: #f8fafc;
+      --text-sub: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-2: #6366f1;
+      --gold: #facc15;
+      --emerald: #34d399;
+      --radius: 22px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      background:
+        radial-gradient(circle at 12% 8%, rgba(59, 130, 246, 0.24) 0%, transparent 40%),
+        radial-gradient(circle at 88% 14%, rgba(139, 92, 246, 0.22) 0%, transparent 42%),
+        radial-gradient(circle at 50% 92%, rgba(14, 165, 233, 0.15) 0%, transparent 48%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 20px 16px 56px;
+    }
+
+    /* Top bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 17px;
+      letter-spacing: 0.04em;
+    }
+    .brand-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 5px 10px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(250, 204, 21, 0.55);
+      color: #fde047;
+      font-size: 12px;
+      font-weight: 900;
+    }
+    .top-link {
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-sub);
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+    .top-link:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: var(--border-strong);
+      color: #fff;
+    }
+
+    /* In-app browser warning (LINE / IG / FB) */
+    .inapp-alert {
+      display: none;
+      margin-bottom: 18px;
+      padding: 13px 16px;
+      border-radius: 16px;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(251, 191, 36, 0.48);
+      color: #fde68a;
+      font-size: 13.5px;
+      line-height: 1.55;
+    }
+    .inapp-alert strong { color: #fffbeb; }
+
+    /* Hero */
+    .hero {
+      position: relative;
+      overflow: hidden;
+      padding: 34px 24px 30px;
+      border-radius: 28px;
+      background: linear-gradient(155deg, rgba(15, 27, 62, 0.96) 0%, rgba(19, 36, 84, 0.92) 55%, rgba(30, 58, 138, 0.88) 100%);
+      border: 1px solid rgba(147, 197, 253, 0.28);
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.45);
+      text-align: center;
+      margin-bottom: 26px;
+    }
+    .hero::after {
+      content: "";
+      position: absolute;
+      inset: -80px -60px auto auto;
+      width: 240px;
+      height: 240px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(250, 204, 21, 0.22) 0%, transparent 70%);
+      pointer-events: none;
+    }
+    .ver-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.56);
+      border: 1px solid rgba(147, 197, 253, 0.36);
+      color: #bfdbfe;
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-bottom: 16px;
+    }
+    .ver-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 8px var(--emerald);
+    }
+    .hero h1 {
+      font-size: clamp(26px, 5.8vw, 38px);
+      font-weight: 900;
+      letter-spacing: -0.01em;
+      line-height: 1.22;
+      margin-bottom: 12px;
+    }
+    .hero h1 span {
+      background: linear-gradient(90deg, #93c5fd 0%, #fde047 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-desc {
+      max-width: 620px;
+      margin: 0 auto 24px;
+      font-size: 15px;
+      color: #dbeafe;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 15px 28px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+      border: 1px solid rgba(191, 219, 254, 0.45);
+      color: #fff;
+      font-size: 16.5px;
+      font-weight: 800;
+      box-shadow: 0 12px 28px rgba(37, 99, 235, 0.45);
+      transition: transform 0.14s ease, box-shadow 0.16s ease;
+      cursor: pointer;
+    }
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 16px 34px rgba(37, 99, 235, 0.58);
+    }
+    .btn-primary:active { transform: scale(0.98); }
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 14px 20px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #f8fafc;
+      font-size: 14.5px;
+      font-weight: 700;
+      transition: background 0.15s ease;
+    }
+    .btn-secondary:hover { background: rgba(255, 255, 255, 0.15); }
+
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px 16px;
+      font-size: 12.5px;
+      color: #bfdbfe;
+      opacity: 0.9;
+    }
+
+    /* Section Titles */
+    .sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 28px 0 14px;
+    }
+    .sec-head h2 {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+    }
+    .sec-head span {
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    /* Feature Grid */
+    .feat-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .feat-card {
+      padding: 20px 18px;
+      border-radius: var(--radius);
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.24);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .feat-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      background: rgba(59, 130, 246, 0.16);
+      border: 1px solid rgba(96, 165, 250, 0.28);
+      margin-bottom: 2px;
+    }
+    .feat-card h3 {
+      font-size: 16px;
+      font-weight: 800;
+      color: #f8fafc;
+    }
+    .feat-card p {
+      font-size: 13.5px;
+      color: var(--text-sub);
+      line-height: 1.6;
+    }
+    .feat-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: auto;
+      padding-top: 6px;
+    }
+    .tag {
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      color: #93c5fd;
+    }
+
+    /* Install Steps */
+    .steps-card {
+      padding: 22px 20px;
+      border-radius: var(--radius);
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      display: grid;
+      gap: 14px;
+    }
+    .step-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 13px 14px;
+      border-radius: 16px;
+      background: var(--bg-card-soft);
+      border: 1px solid rgba(148, 163, 184, 0.12);
+    }
+    .step-num {
+      flex-shrink: 0;
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #2563eb, #6366f1);
+      color: #fff;
+      font-weight: 900;
+      font-size: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .step-row h4 {
+      font-size: 14.5px;
+      font-weight: 800;
+      margin-bottom: 3px;
+    }
+    .step-row p {
+      font-size: 13px;
+      color: var(--text-sub);
+    }
+
+    /* Bottom CTA */
+    .bottom-cta {
+      margin-top: 26px;
+      padding: 22px 20px;
+      border-radius: var(--radius);
+      background: linear-gradient(135deg, rgba(30, 41, 59, 0.92), rgba(23, 37, 84, 0.92));
+      border: 1px solid rgba(96, 165, 250, 0.3);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .bottom-cta h3 { font-size: 17px; font-weight: 800; margin-bottom: 4px; }
+    .bottom-cta p { font-size: 13px; color: var(--text-sub); }
+
+    footer {
+      margin-top: 32px;
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+    footer a {
+      color: #93c5fd;
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="topbar">
+      <div class="brand">
+        <span class="brand-badge">⚡ EE</span>
+        <span>HYJ 刷題 Android App</span>
+      </div>
+      <a class="top-link" href="./index.html">返回刷題首頁 →</a>
+    </nav>
+
+    <div id="inapp-alert" class="inapp-alert">
+      <strong>⚠️ 偵測到你正在 LINE / IG / FB 內建瀏覽器開啟：</strong><br />
+      內建瀏覽器可能會擋住 APK 下載，請點畫面右上角「⋯」並選擇<strong>「使用預設瀏覽器（Chrome）開啟」</strong>再按下載按鈕喔！
+    </div>
+
+    <header class="hero">
+      <div class="ver-pill">
+        <span class="ver-dot"></span>
+        <span id="version-label">最新版本 v1.8.5・Android 7.0 以上適用</span>
+      </div>
+      <h1>把刷題、課表與 <span>15 階 EE 電寶</span><br />全部收進手機桌面！</h1>
+      <p class="hero-desc">
+        專為電機與段考衝刺打造的免費 Android 刷題工具：刷題同步升級 15 階動態電子寵物、把每週課表直接釘在手機桌面、用 AI 一鍵匯入課表與考程，還有懸浮手寫算式板陪你迎戰每次段考。
+      </p>
+      <div class="cta-row">
+        <a id="download-btn-top" class="btn-primary" href="https://raw.githubusercontent.com/ptuucd/create-by-hyj/android-apk/downloads/HYJ-Quiz-v1.8.5.apk" download>
+          📲 立即下載 Android APK
+        </a>
+        <a class="btn-secondary" href="./index.html">🌐 先看網頁版題庫</a>
+      </div>
+      <div class="hero-meta">
+        <span>✅ 免費・無廣告</span>
+        <span>✅ 僅約 1.6 MB 超輕量</span>
+        <span>✅ 支援 App 內自動一鍵更新</span>
+        <span id="release-date-meta">📦 官方直連下載</span>
+      </div>
+    </header>
+
+    <div class="sec-head">
+      <h2>✨ App 獨家重點功能一覽</h2>
+      <span>6 大考前衝刺神器</span>
+    </div>
+
+    <section class="feat-grid">
+      <article class="feat-card">
+        <div class="feat-icon">🐾</div>
+        <h3>15 階 EE 電寶互動養成＋桌面寵物</h3>
+        <p>每次刷題都能累積經驗值與電幣，讓專屬電寶從 Lv.1 一路進化到 Lv.15「永恆電機創世神」！還能在手機桌面放上會動的電寶倒數小工具、挑戰每週魔王、抽盲盒造型與閱讀 15 階背景故事。</p>
+        <div class="feat-tags">
+          <span class="tag">Lv.1～15 進化</span>
+          <span class="tag">動態桌面小工具</span>
+          <span class="tag">盲盒＆魔王戰</span>
+        </div>
+      </article>
+
+      <article class="feat-card">
+        <div class="feat-icon">📅</div>
+        <h3>每週課表桌面小工具＋AI 一鍵匯入</h3>
+        <p>懶得一格一格手動打課表？App 內建專屬 AI 提示詞，複製貼給 ChatGPT／Gemini 並附上課表或考程照片，即可匯入 Excel (.xlsx) 或表格文字！還能一鍵將「HYJ 每週課表」釘選到手機桌面，自動高亮今日與上課中課程。</p>
+        <div class="feat-tags">
+          <span class="tag">課表放桌面</span>
+          <span class="tag">Excel .xlsx 匯入</span>
+          <span class="tag">AI 提示詞</span>
+        </div>
+      </article>
+
+      <article class="feat-card">
+        <div class="feat-icon">✍️</div>
+        <h3>懸浮手寫算式板＆錯題圖庫</h3>
+        <p>刷題遇到計算題或卡諾圖不用再找計算紙！題目畫面上直接拉出半透明手寫板（支援螢光筆、卡諾圖框選、橡皮擦、方格底紙），算完一鍵存進錯題圖庫或合成拼圖卡分享問同學。</p>
+        <div class="feat-tags">
+          <span class="tag">邊刷題邊手寫</span>
+          <span class="tag">錯題分類圖庫</span>
+          <span class="tag">拼圖分享</span>
+        </div>
+      </article>
+
+      <article class="feat-card">
+        <div class="feat-icon">🗒️</div>
+        <h3>考前便利貼＆一鍵匯出總複習圖卡</h3>
+        <p>支援附加多張黑板／筆記照片與 Discord 重點排版語法（粗體、標題、清單、重點標註），搭配即時搜尋、科目篩選與多選批次整理，考前可把多則便利貼一鍵合成高畫質總複習圖卡。</p>
+        <div class="feat-tags">
+          <span class="tag">支援附圖</span>
+          <span class="tag">Discord 語法</span>
+          <span class="tag">高畫質圖卡</span>
+        </div>
+      </article>
+
+      <article class="feat-card">
+        <div class="feat-icon">⏳</div>
+        <h3>段考倒數牌＆防漏刷題提醒</h3>
+        <p>在首頁頂部與手機桌面即時顯示段考剩餘天數，並可設定考前複習清單與自訂鬧鐘提醒——在還沒按「✓ 已完成」之前會依間隔貼心再提醒，拖延症也能準時開刷。</p>
+        <div class="feat-tags">
+          <span class="tag">首頁倒數牌</span>
+          <span class="tag">重複提醒</span>
+          <span class="tag">複習清單</span>
+        </div>
+      </article>
+
+      <article class="feat-card">
+        <div class="feat-icon">🌙</div>
+        <h3>全站深色模式＆雲端備份自動更新</h3>
+        <p>半夜刷題一鍵切換全站護眼深色模式，並提供帳號專屬加密備份還原功能，換手機也不怕寵物與筆記不見；往後推出新版本時會直接通知，點一下即可在 App 內完成更新。</p>
+        <div class="feat-tags">
+          <span class="tag">護眼深色模式</span>
+          <span class="tag">加密備份還原</span>
+          <span class="tag">App 內一鍵更新</span>
+        </div>
+      </article>
+    </section>
+
+    <div class="sec-head">
+      <h2>🛠️ 首次安裝 3 步驟教學</h2>
+      <span>30 秒快速上手</span>
+    </div>
+
+    <section class="steps-card">
+      <div class="step-row">
+        <div class="step-num">1</div>
+        <div>
+          <h4>點擊上方「立即下載 Android APK」</h4>
+          <p>檔案體積僅約 1.6 MB，幾秒內即可下載完成（若使用 LINE / Instagram 內建瀏覽器，建議先改用 Chrome 開啟本頁）。</p>
+        </div>
+      </div>
+      <div class="step-row">
+        <div class="step-num">2</div>
+        <div>
+          <h4>點開下載完成的 APK 並允許安裝</h4>
+          <p>首次安裝外部 APK 時，Android 會詢問「允許來自此來源的應用程式」，請開啟權限後點「安裝」（本 App 無廣告且不索取多餘隱私權限）。</p>
+        </div>
+      </div>
+      <div class="step-row">
+        <div class="step-num">3</div>
+        <div>
+          <h4>登入帳號＆新增桌面小工具</h4>
+          <p>開啟 App 登入 HYJ 帳號即可同步所有刷題進度！之後想把「EE 電寶」或「每週課表」放上手機桌面，只要在 App 內按「📌 放到桌面」就完成囉。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="bottom-cta">
+      <div>
+        <h3>準備好一起衝段考了嗎？</h3>
+        <p id="bottom-ver-sub">目前最新版本 v1.8.5・安裝後未來更新皆可在 App 內直接一鍵升級。</p>
+      </div>
+      <a id="download-btn-bottom" class="btn-primary" href="https://raw.githubusercontent.com/ptuucd/create-by-hyj/android-apk/downloads/HYJ-Quiz-v1.8.5.apk" download>
+        ⬇️ 立即下載 APK
+      </a>
+    </section>
+
+    <footer>
+      <p>
+        ⚡ HYJ 刷題平台・<a href="./index.html">網頁版首頁</a>・<a href="./privacy.html">隱私權說明</a>・<a id="github-release-link" href="https://github.com/ptuucd/create-by-hyj/releases/latest" target="_blank" rel="noopener">GitHub 版本紀錄</a>
+      </p>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      // Detect LINE / Instagram / Facebook / Messenger in-app browsers
+      var ua = navigator.userAgent || "";
+      if (/Line\/|Instagram|FBAN|FBAV|Messenger/i.test(ua)) {
+        var alertEl = document.getElementById("inapp-alert");
+        if (alertEl) alertEl.style.display = "block";
+      }
+
+      // Automatically sync latest GitHub Release tag & direct raw APK URL
+      fetch("https://api.github.com/repos/ptuucd/create-by-hyj/releases/latest", {
+        headers: { "Accept": "application/vnd.github+json" }
+      })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (rel) {
+          if (!rel || !rel.tag_name) return;
+          var tag = String(rel.tag_name).trim();
+          var ver = tag.replace(/^v/i, "");
+          var apkUrl = "";
+          if (rel.body) {
+            var m = String(rel.body).match(/https:\/\/raw\.githubusercontent\.com\/ptuucd\/create-by-hyj\/android-apk\/downloads\/HYJ-Quiz-[^\s)]+\.apk/);
+            if (m && m[0]) apkUrl = m[0];
+          }
+          if (!apkUrl && Array.isArray(rel.assets)) {
+            for (var i = 0; i < rel.assets.length; i++) {
+              var a = rel.assets[i];
+              if (a && a.browser_download_url && /\.apk$/i.test(a.name || "")) {
+                apkUrl = a.browser_download_url;
+                break;
+              }
+            }
+          }
+          if (!apkUrl) {
+            apkUrl = "https://raw.githubusercontent.com/ptuucd/create-by-hyj/android-apk/downloads/HYJ-Quiz-v" + ver + ".apk";
+          }
+
+          var verLbl = document.getElementById("version-label");
+          if (verLbl) verLbl.textContent = "最新版本 v" + ver + "・Android 7.0 以上適用";
+          var subLbl = document.getElementById("bottom-ver-sub");
+          if (subLbl) subLbl.textContent = "目前最新版本 v" + ver + "・安裝後未來更新皆可在 App 內直接一鍵升級。";
+
+          var btn1 = document.getElementById("download-btn-top");
+          var btn2 = document.getElementById("download-btn-bottom");
+          if (btn1) btn1.href = apkUrl;
+          if (btn2) btn2.href = apkUrl;
+
+          var ghLink = document.getElementById("github-release-link");
+          if (ghLink && rel.html_url) ghLink.href = rel.html_url;
+        })
+        .catch(function () {});
+    })();
+  </script>
+</body>
+</html>
