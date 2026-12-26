@@ -2420,6 +2420,9 @@ public class MainActivity extends Activity {
                    .append(".quiz-progress-fill{background:linear-gradient(90deg,#2563EB,#6366F1) !important;}")
                    .append(".modal{border-radius:22px !important;box-shadow:0 24px 48px rgba(15,23,42,0.28) !important;}")
                    .append(".modal-backdrop{backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);}");
+            } else if (isSpaceUrl(url)) {
+                css.append(".modal-backdrop{padding:16px 14px 92px !important;}")
+                   .append(".modal{max-height:calc(100vh - 112px) !important;}");
             }
 
             // Live admin session, logged-in account identity & GAS credential detector
@@ -2824,9 +2827,135 @@ public class MainActivity extends Activity {
                         + "[style*='color:#1e293b'],[style*='color: #1e293b'],[style*='color:#0f172a'],[style*='color: #0f172a'],[style*='color:#334155'],[style*='color: #334155']{color:#E2E8F0 !important;}"
                         + "[style*='color:#475569'],[style*='color: #475569']{color:#CBD5E1 !important;}"
                         + sharedSyncDarkCss;
+            } else if (isSpaceUrl(url)) {
+                // Dedicated full dark-mode theme for space.html (owner banner, all modals, rich editor, upload zone, badges & pickers)
+                darkCss =
+                        ":root{"
+                        + "--bg:#0B0F1A !important;"
+                        + "--card:#131B2E !important;"
+                        + "--text:#E2E8F0 !important;"
+                        + "--muted:#94A3B8 !important;"
+                        + "--border:rgba(148,163,184,0.20) !important;"
+                        + "--primary:#3B82F6 !important;"
+                        + "--primary-hover:#2563EB !important;"
+                        + "--primary-soft:rgba(59,130,246,0.22) !important;"
+                        + "--primary-text:#93C5FD !important;"
+                        + "--warn-bg:rgba(245,158,11,0.22) !important;"
+                        + "--warn-text:#FDE68A !important;"
+                        + "}"
+                        + "html{color-scheme:dark !important;}"
+                        + "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
+                        // Header & actions
+                        + "header{background:linear-gradient(160deg,#0E1525 0%,#152138 65%,#1B2D4E 100%) !important;border-bottom:1px solid rgba(148,163,184,0.16) !important;}"
+                        + "header p{color:#94A3B8 !important;}"
+                        + ".space-role-chip{background:rgba(255,255,255,0.10) !important;border-color:rgba(148,163,184,0.28) !important;color:#F8FAFC !important;}"
+                        + ".space-role-chip.is-owner{background:rgba(15,118,110,0.42) !important;border-color:rgba(45,212,191,0.52) !important;color:#99F6E4 !important;}"
+                        + ".header-btn{background:rgba(255,255,255,0.06) !important;border-color:rgba(148,163,184,0.26) !important;color:#E2E8F0 !important;}"
+                        + ".header-btn-primary{background:linear-gradient(135deg,#2563EB,#3B82F6) !important;border-color:rgba(147,197,253,0.34) !important;color:#FFFFFF !important;}"
+                        + ".header-btn-owner{background:#0F766E !important;border-color:rgba(45,212,191,0.45) !important;color:#FFFFFF !important;}"
+                        // Gate cards
+                        + ".gate-card{background:#131B2E !important;border-color:rgba(148,163,184,0.20) !important;color:#E2E8F0 !important;box-shadow:0 12px 30px rgba(0,0,0,0.45) !important;}"
+                        + ".gate-card h2{color:#F8FAFC !important;}"
+                        + ".gate-card p{color:#94A3B8 !important;}"
+                        + ".spinner{border-color:rgba(148,163,184,0.22) !important;border-top-color:#3B82F6 !important;}"
+                        // Owner management banner
+                        + ".owner-banner{background:rgba(15,118,110,0.18) !important;border:1px solid rgba(45,212,191,0.36) !important;color:#CCFBF1 !important;}"
+                        + ".owner-banner-stats,.owner-banner strong{color:#E2E8F0 !important;}"
+                        + ".owner-banner-stats a{color:#5EEAD4 !important;}"
+                        // Buttons
+                        + ".btn{background:linear-gradient(135deg,#2563EB,#3B82F6) !important;color:#FFFFFF !important;border:1px solid rgba(147,197,253,0.28) !important;}"
+                        + ".btn.btn-secondary{background:#25334D !important;color:#E2E8F0 !important;border:1px solid rgba(148,163,184,0.28) !important;}"
+                        + ".btn.btn-outline{background:#162035 !important;color:#93C5FD !important;border:1px solid rgba(96,165,250,0.42) !important;}"
+                        + ".btn.btn-danger{background:#DC2626 !important;color:#FFFFFF !important;border:1px solid rgba(248,113,113,0.38) !important;}"
+                        + ".btn:disabled{background:#334155 !important;color:#94A3B8 !important;border-color:transparent !important;}"
+                        // Filter bar & search
+                        + ".cat-btn{background:#131B2E !important;border-color:rgba(148,163,184,0.22) !important;color:#CBD5E1 !important;}"
+                        + ".cat-btn.active{background:linear-gradient(135deg,#2563EB,#4F46E5) !important;border-color:transparent !important;color:#FFFFFF !important;}"
+                        + ".cat-count{background:rgba(255,255,255,0.10) !important;color:#94A3B8 !important;}"
+                        + ".cat-btn.active .cat-count{background:rgba(255,255,255,0.22) !important;color:#FFFFFF !important;}"
+                        + ".search-input{background:#0E1525 !important;border-color:rgba(148,163,184,0.24) !important;color:#F8FAFC !important;}"
+                        // Post cards, badges & rich content
+                        + ".space-card{background:#131B2E !important;border-color:rgba(148,163,184,0.18) !important;color:#E2E8F0 !important;box-shadow:0 10px 26px rgba(0,0,0,0.36) !important;}"
+                        + ".space-card.is-pinned{border-color:rgba(251,191,36,0.52) !important;box-shadow:0 10px 26px rgba(245,158,11,0.12) !important;}"
+                        + ".space-card.is-owner-only{border-left:4px solid #8B5CF6 !important;}"
+                        + ".badge{background:rgba(59,130,246,0.22) !important;color:#93C5FD !important;border:1px solid rgba(96,165,250,0.34) !important;}"
+                        + ".badge-pin{background:rgba(245,158,11,0.22) !important;color:#FDE68A !important;border:1px solid rgba(251,191,36,0.38) !important;}"
+                        + ".badge-vis-owner{background:rgba(139,92,246,0.24) !important;color:#DDD6FE !important;border:1px solid rgba(167,139,250,0.40) !important;}"
+                        + ".badge-vis-selected{background:rgba(14,165,233,0.22) !important;color:#7DD3FC !important;border:1px solid rgba(56,189,248,0.40) !important;}"
+                        + ".badge-vis-all{background:rgba(16,185,129,0.22) !important;color:#6EE7B7 !important;border:1px solid rgba(52,211,153,0.38) !important;}"
+                        + ".card-title{color:#F8FAFC !important;}"
+                        + ".card-footer{border-top-color:rgba(148,163,184,0.14) !important;}"
+                        + ".empty-msg{background:#131B2E !important;border-color:rgba(148,163,184,0.26) !important;color:#94A3B8 !important;}"
+                        + ".rich-content{color:#CBD5E1 !important;}"
+                        + ".rich-content h2,.rich-content h3{color:#F1F5F9 !important;}"
+                        + ".rich-content a{color:#60A5FA !important;}"
+                        + ".rich-content blockquote{background:rgba(59,130,246,0.12) !important;border-left-color:#3B82F6 !important;color:#CBD5E1 !important;}"
+                        + ".rich-content code,code{background:#1E293B !important;color:#93C5FD !important;border:1px solid rgba(148,163,184,0.24) !important;}"
+                        // Attachments
+                        + ".att-img-item{background:#0E1525 !important;border-color:rgba(148,163,184,0.20) !important;}"
+                        + ".att-video-card{border-color:rgba(148,163,184,0.22) !important;}"
+                        + ".att-video-bar,.att-video-hint{background:#1A243C !important;color:#CBD5E1 !important;border-top-color:rgba(148,163,184,0.18) !important;}"
+                        + ".att-file-card{background:#1A243C !important;border-color:rgba(148,163,184,0.20) !important;color:#E2E8F0 !important;}"
+                        + ".att-file-name{color:#F1F5F9 !important;}"
+                        + ".att-file-sub{color:#94A3B8 !important;}"
+                        + ".inline-preview-box{background:#0E1525 !important;border-color:rgba(148,163,184,0.22) !important;}"
+                        // Modals (read, composer, settings)
+                        + ".modal-backdrop{background:rgba(2,6,23,0.78) !important;}"
+                        + ".modal{background:#131B2E !important;border:1px solid rgba(148,163,184,0.22) !important;color:#E2E8F0 !important;box-shadow:0 24px 56px rgba(0,0,0,0.62) !important;}"
+                        + ".modal-head{border-bottom-color:rgba(148,163,184,0.18) !important;}"
+                        + ".modal-head h3{color:#F8FAFC !important;}"
+                        + ".modal-close{background:#1E293B !important;color:#E2E8F0 !important;border:1px solid rgba(148,163,184,0.24) !important;}"
+                        + ".modal div[style*='border-top:1px solid #f1f5f9'],.modal div[style*='border-top: 1px solid #f1f5f9']{border-top-color:rgba(148,163,184,0.18) !important;}"
+                        + "#set-primary-owner-box{border-top-color:rgba(148,163,184,0.28) !important;}"
+                        // Info & warn boxes
+                        + ".info-box{background:#1A243C !important;border-color:rgba(148,163,184,0.24) !important;color:#CBD5E1 !important;}"
+                        + ".info-box strong{color:#F1F5F9 !important;}"
+                        + ".warn-box{background:rgba(245,158,11,0.16) !important;border-color:rgba(251,191,36,0.38) !important;color:#FDE68A !important;}"
+                        + ".warn-box strong{color:#FEF3C7 !important;}"
+                        // Forms & inputs
+                        + ".form-group label,label{color:#CBD5E1 !important;}"
+                        + "input[type='text'],input[type='url'],input[type='search'],select,textarea{background:#0E1525 !important;color:#F8FAFC !important;border-color:rgba(148,163,184,0.24) !important;}"
+                        + "input[type='checkbox'],input[type='radio']{accent-color:#3B82F6 !important;}"
+                        + ".hyj-md-hint{color:#94A3B8 !important;}"
+                        // Rich editor & toolbar
+                        + ".editor-wrapper{background:#0E1525 !important;border-color:rgba(148,163,184,0.26) !important;}"
+                        + ".editor-wrapper.drag-over{background:rgba(37,99,235,0.14) !important;border-color:#60A5FA !important;}"
+                        + ".editor-toolbar{background:#1A243C !important;border-bottom-color:rgba(148,163,184,0.22) !important;}"
+                        + ".tb-btn,select.tb-btn{background:#11192C !important;border-color:rgba(148,163,184,0.30) !important;color:#E2E8F0 !important;}"
+                        + ".tb-btn-img{background:rgba(37,99,235,0.24) !important;border-color:rgba(96,165,250,0.44) !important;color:#93C5FD !important;}"
+                        + ".swatch-btn{border-color:rgba(255,255,255,0.28) !important;}"
+                        + ".rich-editor{background:#0E1525 !important;color:#F1F5F9 !important;}"
+                        + ".rich-editor:empty::before{color:#64748B !important;}"
+                        + ".rich-editor a{color:#60A5FA !important;}"
+                        // Upload dropzone, progress & draft attachments
+                        + ".upload-zone{background:#162035 !important;border-color:rgba(148,163,184,0.32) !important;}"
+                        + ".upload-zone:hover,.upload-zone.drag-over{background:rgba(37,99,235,0.16) !important;border-color:#60A5FA !important;}"
+                        + ".upload-zone-title{color:#F1F5F9 !important;}"
+                        + ".upload-zone-sub{color:#94A3B8 !important;}"
+                        + ".upload-prog-item,.draft-att-chip{background:#1A243C !important;border-color:rgba(148,163,184,0.22) !important;color:#E2E8F0 !important;}"
+                        + ".upload-prog-track{background:rgba(255,255,255,0.10) !important;}"
+                        + ".draft-att-name{color:#F1F5F9 !important;}"
+                        + ".draft-att-size,.prog-text{color:#94A3B8 !important;}"
+                        // User picker & category tags
+                        + ".user-picker-box{background:#0E1525 !important;border-color:rgba(148,163,184,0.24) !important;}"
+                        + ".user-pick-row{color:#E2E8F0 !important;}"
+                        + ".user-pick-row:hover{background:rgba(59,130,246,0.16) !important;}"
+                        + ".user-pick-nick{color:#F1F5F9 !important;}"
+                        + ".user-pick-email{color:#94A3B8 !important;}"
+                        + ".mini-tag-admin{background:rgba(20,184,166,0.22) !important;color:#5EEAD4 !important;}"
+                        + ".mini-tag-owner{background:rgba(139,92,246,0.24) !important;color:#DDD6FE !important;}"
+                        + ".cat-tag-chip{background:#1A243C !important;border-color:rgba(148,163,184,0.28) !important;color:#E2E8F0 !important;}"
+                        + ".cat-tag-chip button{color:#94A3B8 !important;}"
+                        // Lightbox, toast & inline dark text safety nets
+                        + ".lightbox-img{background:#0B0F1A !important;}"
+                        + ".toast{background:#1E293B !important;color:#F8FAFC !important;border:1px solid rgba(148,163,184,0.26) !important;}"
+                        + "[style*='color:#1e293b'],[style*='color: #1e293b'],[style*='color:#0f172a'],[style*='color: #0f172a'],[style*='color:#334155'],[style*='color: #334155']{color:#E2E8F0 !important;}"
+                        + "[style*='color:#475569'],[style*='color: #475569'],[style*='color:#64748b'],[style*='color: #64748b']{color:#94A3B8 !important;}"
+                        + ".rich-content [style*='254, 240, 138'],.rich-content [style*='254,240,138'],.rich-content [style*='fef08a'],.rich-content [style*='FEF08A'],.rich-editor [style*='254, 240, 138'],.rich-editor [style*='254,240,138'],.rich-editor [style*='fef08a'],.rich-editor [style*='FEF08A']{background-color:rgba(250,204,21,0.18) !important;color:#FDE68A !important;padding:1px 4px !important;border-radius:4px !important;}"
+                        + sharedSyncDarkCss;
             } else {
                 // Comprehensive dark mode across ALL 5 quiz sites (ee-ma-125, ee115-2-C-1-2, na-q,
-                // pe2-115up, qu2-hea-workbook-) + portal sub-pages (space/privacy).
+                // pe2-115up, qu2-hea-workbook-) + portal privacy page.
                 darkCss =
                         ":root{"
                         + "--bg:#0B0F1A !important;"
@@ -2864,6 +2993,9 @@ public class MainActivity extends Activity {
                         + "}"
                         + "html{color-scheme:dark !important;}"
                         + "html,body{background:#0B0F1A !important;color:#E2E8F0 !important;}"
+                        + ".wrap h1,.wrap h2{color:#F8FAFC !important;border-bottom-color:rgba(148,163,184,0.16) !important;}"
+                        + ".wrap p,.wrap li{color:#CBD5E1 !important;}"
+                        + ".wrap a:not(.back-btn){color:#60A5FA !important;}"
                         + ".app-header{background:rgba(14,21,37,0.94) !important;border-bottom-color:rgba(148,163,184,0.14) !important;}"
                         + ".sub-unit-wrap,.unit-grid{background:#162035 !important;border-color:rgba(148,163,184,0.16) !important;}"
                         // Stats cards, pills & progress tracks (fixes bright white cards & invisible progress numbers)
@@ -3460,6 +3592,19 @@ public class MainActivity extends Activity {
             if (path == null) return false;
             String lower = path.toLowerCase(Locale.ROOT);
             return lower.endsWith("/admin.html") || lower.equals("/create-by-hyj/admin");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean isSpaceUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            String path = uri.getPath();
+            if (path == null) return false;
+            String lower = path.toLowerCase(Locale.ROOT);
+            return lower.endsWith("/space.html") || lower.equals("/create-by-hyj/space");
         } catch (Throwable ignored) {
             return false;
         }

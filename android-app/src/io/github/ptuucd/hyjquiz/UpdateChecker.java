@@ -111,7 +111,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.7.6";
+        return "1.7.7";
     }
 
     public interface UpdateStatusCallback {

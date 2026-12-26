@@ -34,11 +34,11 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🌙", "#DBEAFE", "修復護眼深色模式首頁底色與卡片按鈕發白問題",
-                    "修正頁面載入順序導致深色模式被淺色樣式覆蓋的異常，完整恢復首頁背景、置頂貼文、分類標籤與「點開檢閱全文」深色質感，同時保留切換頁面不閃白體驗。"},
-            {"✨", "#DCFCE7", "全站子頁面深色細節與捲軸配色同步優化",
-                    "補齊空間分類標籤計數與系統深色表單／捲軸配色，並避免同一頁面載入期間重複注入樣式，切頁更順暢。"},
-            {"🔋", "#FEF3C7", "延續 v1.7.5 省電通知、Markdown 與全方位穩定性修補",
+            {"🌙", "#DBEAFE", "私密小空間深色模式全面補齊（彈窗、編輯器與狀態欄）",
+                    "修復小空間上方橫幅、可見對象徽章、新增／設定彈窗、文字編輯器工具列與檔案上傳區在深色模式下發白的問題，同時幫彈窗底部留白避開懸浮導覽列。"},
+            {"✨", "#DCFCE7", "首頁與隱私權等全站子頁面深色層級完整修正",
+                    "確保深色模式樣式永遠維持最高優先權不被淺色樣式覆蓋，補齊系統捲軸與表單深色配色，切換頁面更順暢不閃白。"},
+            {"🔋", "#FEF3C7", "延續省電通知、Markdown 工具列與全方位穩定性修補",
                     "包含背景通知省電與斷網秒重連、Markdown 工具列連點取消與網址保護、便利貼多圖與 Android 15 返回手勢支援。"}
     };
 
@@ -77,7 +77,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 34L;
+        return 35L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {
