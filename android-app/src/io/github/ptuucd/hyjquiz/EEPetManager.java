@@ -1079,15 +1079,26 @@ public final class EEPetManager {
     }
 
     static int resolveTargetExpForOverride(int curExp, int curLevel, int ovExp, int ovLevel) {
+        return resolveTargetExpForOverride(curExp, curLevel, ovExp, ovLevel,
+                clamp(ovLevel, 1, MAX_LEVEL) != curLevel, Math.max(0, ovExp) != curExp);
+    }
+
+    static int resolveTargetExpForOverride(int curExp, int curLevel, int ovExp, int ovLevel,
+                                           boolean levelChanged, boolean expChanged) {
         int safeLevel = clamp(ovLevel, 1, MAX_LEVEL);
         int safeExp = Math.max(0, ovExp);
-        boolean levelChanged = (safeLevel != curLevel);
-        boolean expChanged = (safeExp != curExp);
         if (expChanged && !levelChanged) {
-            // Admin edited petExp directly without changing petLevel -> honor petExp
+            // Admin edited petExp directly without changing petLevel -> honor exact petExp
             return safeExp;
         }
-        // Admin edited petLevel (or both) -> guarantee EXP matches target level if mismatched
+        if (levelChanged && !expChanged) {
+            // Admin edited petLevel only -> snap to that level's threshold if EXP doesn't match
+            if (computeLevel(safeExp) != safeLevel) {
+                return LEVEL_EXP_THRESHOLDS[safeLevel - 1];
+            }
+            return safeExp;
+        }
+        // Both changed or explicit flag without diff -> keep exact EXP if it already matches level, else snap
         if (computeLevel(safeExp) != safeLevel) {
             return LEVEL_EXP_THRESHOLDS[safeLevel - 1];
         }
@@ -1096,14 +1107,20 @@ public final class EEPetManager {
 
     /**
      * Applies values edited by the owner in the Google Sheets AppCloudData worksheet.
+     * Flushes any active foreground study session first so StudyStatsManager does not add
+     * +3 EXP right after applying the exact target EXP.
      */
-    static void applySheetOverride(Context ctx, String petName, int targetLevel, int targetExp) {
+    static void applySheetOverride(Context ctx, String petName, int targetLevel, int targetExp,
+                                   boolean hasDiffFlags, boolean levelChanged, boolean expChanged) {
         if (ctx == null) return;
+        StudyStatsManager.flushActiveSession(ctx);
         synchronized (STATE_LOCK) {
             PetState cur = getState(ctx);
             StudyStatsManager.StatsSnapshot study = StudyStatsManager.getSnapshot(ctx);
             int baseStudyExp = study.totalMinutes * 3 + study.totalCheckInDays * 15;
-            int resolvedTotalExp = resolveTargetExpForOverride(cur.totalExp, cur.level, targetExp, targetLevel);
+            int resolvedTotalExp = hasDiffFlags
+                    ? resolveTargetExpForOverride(cur.totalExp, cur.level, targetExp, targetLevel, levelChanged, expChanged)
+                    : resolveTargetExpForOverride(cur.totalExp, cur.level, targetExp, targetLevel);
             int nextBonusExp = resolvedTotalExp - baseStudyExp;
 
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

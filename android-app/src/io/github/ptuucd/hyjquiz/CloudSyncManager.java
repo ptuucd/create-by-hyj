@@ -411,6 +411,9 @@ public final class CloudSyncManager {
                 long usedBytes = Math.max(0L, resp.optLong("noteUsedBytes", 0L));
                 long quotaBytes = Math.max(1L, resp.optLong("noteQuotaBytes", NOTE_CLOUD_QUOTA_BYTES));
                 Set<String> cloudImgNames = extractNoteImageNames(resp.optJSONArray("noteImages"));
+                final JSONObject serverOverrides = resp.optJSONObject("serverOverrides");
+                final String pendingOvId = serverOverrides != null
+                        ? serverOverrides.optString("overrideId", "").trim() : "";
 
                 BackupRestoreManager.ParsedBackup parsed =
                         BackupRestoreManager.parseAndDecryptBackup(encryptedState, canonicalAcct);
@@ -419,8 +422,25 @@ public final class CloudSyncManager {
                     Activity act = actRef.get();
                     if (act == null || act.isFinishing() || act.isDestroyed()) return;
                     BackupRestoreManager.showRestoreConfirmSheet(act, dark, parsed, () -> {
-                        updateSyncMetadata(appCtx, accountId, serverRev, serverHash,
-                                "已從雲端還原（v" + serverRev + "）", usedBytes, quotaBytes, cloudImgNames);
+                        if (serverOverrides != null && !pendingOvId.isEmpty()) {
+                            applyServerOverridesLocally(appCtx, serverOverrides);
+                            Thread ackThread = new Thread(() -> {
+                                try {
+                                    BackupRestoreManager.CloudStateExport afterOv =
+                                            BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct);
+                                    uploadLocalStateBlocking(
+                                            appCtx, apiUrl, token.trim(), accountId, afterOv,
+                                            serverRev, true, pendingOvId, cloudImgNames, false, actRef);
+                                } catch (Throwable ignored) {
+                                }
+                            }, "hyj-cloud-restore-ack");
+                            ackThread.setDaemon(true);
+                            ackThread.start();
+                            Toast.makeText(act, "🛠️ 已還原並套用試算表修改的數據！", Toast.LENGTH_LONG).show();
+                        } else {
+                            updateSyncMetadata(appCtx, accountId, serverRev, serverHash,
+                                    "已從雲端還原（v" + serverRev + "）", usedBytes, quotaBytes, cloudImgNames);
+                        }
                         pulledInProcessAccount = accountId;
                         downloadMissingNoteImagesAsync(appCtx, apiUrl, token.trim(), cloudImgNames, actRef);
                         if (onRestored != null) onRestored.run();
@@ -638,10 +658,14 @@ public final class CloudSyncManager {
         int coins = ov.optInt("coins", 0);
         int freeCandy = ov.optInt("freeCandyCount", 0);
         int bossKills = ov.optInt("bossTotalKills", 0);
+        boolean hasDiffFlags = ov.has("petLevelChanged") && ov.has("petExpChanged");
+        boolean levelChanged = ov.optBoolean("petLevelChanged", false);
+        boolean expChanged = ov.optBoolean("petExpChanged", false);
 
         SUPPRESS_AUTO_UPLOAD.set(true);
         try {
-            EEPetManager.applySheetOverride(appCtx, petName, petLevel, petExp);
+            EEPetManager.applySheetOverride(appCtx, petName, petLevel, petExp,
+                    hasDiffFlags, levelChanged, expChanged);
             FunArcadeManager.applySheetOverride(appCtx, coins, freeCandy, bossKills);
         } finally {
             SUPPRESS_AUTO_UPLOAD.set(false);
