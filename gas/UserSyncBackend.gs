@@ -13,7 +13,8 @@ const SHEET_NAMES = {
   NOTICES: 'Notices',
   COUNTERS: 'SiteCounters',
   OWNER_SPACE_POSTS: 'OwnerSpacePosts',
-  OWNER_SPACE_CONFIG: 'OwnerSpaceConfig'
+  OWNER_SPACE_CONFIG: 'OwnerSpaceConfig',
+  APP_CLOUD_DATA: 'AppCloudData'
 };
 
 const GITHUB_OWNER_REPO = 'ptuucd/create-by-hyj';
@@ -75,6 +76,11 @@ function getSchemaMap_() {
     ],
     [SHEET_NAMES.OWNER_SPACE_CONFIG]: [
       'configKey', 'valueJson', 'updatedAt'
+    ],
+    [SHEET_NAMES.APP_CLOUD_DATA]: [
+      'userId', 'accountLabel', 'revision', 'petName', 'petLevel', 'petExp',
+      'coins', 'freeCandyCount', 'bossTotalKills', 'unlockedLootCount',
+      'unlockedBadgeCount', 'noteCount', 'noteUsedMB', 'updatedAt', 'applyOverride'
     ]
   };
 }
@@ -160,6 +166,7 @@ function doGet(e) {
       ownerGithubBound: Boolean(getPropCached_('COADMIN_GITHUB_TOKEN')),
       ownerSpaceSupported: true,
       appCloudSyncSupported: true,
+      appCloudSheetEnabled: true,
       appCloudNoteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
     });
   }
@@ -3305,9 +3312,104 @@ function readAppCloudStateObj_(userFolder) {
   }
 }
 
+function parseSheetBool_(val) {
+  if (val === true) return true;
+  if (val === false || val === null || val === undefined) return false;
+  const s = String(val).trim().toLowerCase();
+  return s === 'true' || s === '1' || s === 'yes' || s === 'y' || s === '是' || s === '套用';
+}
+
+function getAppCloudSheet_(ss, createIfMissing) {
+  if (!ss) return null;
+  const existing = ss.getSheetByName(SHEET_NAMES.APP_CLOUD_DATA);
+  if (existing) return existing;
+  if (!createIfMissing) return null;
+  const schemas = getSchemaMap_();
+  return ensureSheetSchema_(ss, SHEET_NAMES.APP_CLOUD_DATA, schemas[SHEET_NAMES.APP_CLOUD_DATA]);
+}
+
+function formatTaiwanTime_(ms) {
+  const t = Number(ms) || Date.now();
+  try {
+    return Utilities.formatDate(new Date(t), 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss');
+  } catch (e) {
+    return new Date(t).toISOString();
+  }
+}
+
+function readAppCloudSheetOverride_(ss, uid) {
+  try {
+    const sheet = getAppCloudSheet_(ss, false);
+    if (!sheet) return null;
+    const row = findRowByColumn_(sheet, 1, uid);
+    if (!row || !row.values) return null;
+    const v = row.values;
+    if (!parseSheetBool_(v[14])) return null;
+
+    const petName = String(v[3] || '').trim().slice(0, 24);
+    const petLevel = Math.max(1, Math.min(15, Math.round(Number(v[4]) || 1)));
+    const petExp = Math.max(0, Math.round(Number(v[5]) || 0));
+    const coins = Math.max(0, Math.min(999999, Math.round(Number(v[6]) || 0)));
+    const freeCandyCount = Math.max(0, Math.min(9999, Math.round(Number(v[7]) || 0)));
+    const bossTotalKills = Math.max(0, Math.min(99999, Math.round(Number(v[8]) || 0)));
+    const overrideId = [uid, petName, petLevel, petExp, coins, freeCandyCount, bossTotalKills].join('|');
+
+    return {
+      rowIndex: row.rowIndex,
+      overrideId,
+      petName,
+      petLevel,
+      petExp,
+      coins,
+      freeCandyCount,
+      bossTotalKills
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function upsertAppCloudSheetRow_(ss, uid, accountLabel, revision, summary, noteUsedBytes, updatedAtMs) {
+  try {
+    const sheet = getAppCloudSheet_(ss, true);
+    if (!sheet) return;
+    const s = summary && typeof summary === 'object' ? summary : {};
+    const usedMb = Math.round(((Math.max(0, Number(noteUsedBytes) || 0)) / (1024 * 1024)) * 100) / 100;
+    const rowData = [
+      String(uid || ''),
+      safeCellStr_(String(accountLabel || '')),
+      Math.max(0, Number(revision) || 0),
+      safeCellStr_(String(s.petName || 'EE 電寶')),
+      Math.max(1, Number(s.petLevel) || 1),
+      Math.max(0, Number(s.petExp) || 0),
+      Math.max(0, Number(s.coins) || 0),
+      Math.max(0, Number(s.freeCandyCount) || 0),
+      Math.max(0, Number(s.bossTotalKills) || 0),
+      Math.max(0, Number(s.unlockedLootCount) || 0),
+      Math.max(0, Number(s.unlockedBadgeCount) || 0),
+      Math.max(0, Number(s.noteCount) || 0),
+      usedMb,
+      formatTaiwanTime_(updatedAtMs),
+      false
+    ];
+    const existing = findRowByColumn_(sheet, 1, uid);
+    if (existing) {
+      sheet.getRange(existing.rowIndex, 1, 1, rowData.length).setValues([rowData]);
+    } else {
+      sheet.appendRow(rowData);
+    }
+  } catch (ignoredSheetErr) {}
+}
+
 function handleAppCloudLoad_(body) {
   const session = verifyToken_(body.token);
   try {
+    let ss = null;
+    try {
+      ss = SpreadsheetApp.getActiveSpreadsheet();
+    } catch (ignoredSs) {}
+    const pendingOverride = readAppCloudSheetOverride_(ss, session.uid);
+
     const userFolder = getOrCreateAppCloudUserFolder_(session.uid, false);
     if (!userFolder) {
       return {
@@ -3322,7 +3424,8 @@ function handleAppCloudLoad_(body) {
         stateHash: '',
         noteImages: [],
         noteUsedBytes: 0,
-        noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+        noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES,
+        serverOverrides: pendingOverride
       };
     }
 
@@ -3344,7 +3447,8 @@ function handleAppCloudLoad_(body) {
         stateHash: '',
         noteImages: noteStats.items,
         noteUsedBytes: noteStats.totalBytes + noteTextBytes,
-        noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+        noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES,
+        serverOverrides: pendingOverride
       };
     }
 
@@ -3360,7 +3464,8 @@ function handleAppCloudLoad_(body) {
       stateHash: String(stateObj.stateHash || ''),
       noteImages: noteStats.items,
       noteUsedBytes: noteStats.totalBytes + noteTextBytes,
-      noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+      noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES,
+      serverOverrides: pendingOverride
     };
   } catch (e) {
     throw wrapDriveError_(e);
@@ -3379,6 +3484,7 @@ function handleAppCloudSave_(body) {
 
   const baseRevision = Number(body.baseRevision);
   const forceOverwrite = Boolean(body.forceOverwrite);
+  const appliedOverrideId = String(body.appliedOverrideId || '').trim();
   const stateHash = String(body.stateHash || '').trim().slice(0, 128);
   const appVersion = String(body.appVersion || '').trim().slice(0, 32);
   const accountLabel = String(body.accountLabel || '').trim().slice(0, 100);
@@ -3387,6 +3493,23 @@ function handleAppCloudSave_(body) {
 
   try {
     return withLock_(() => {
+      let ss = null;
+      try {
+        ss = SpreadsheetApp.getActiveSpreadsheet();
+      } catch (ignoredSs) {}
+
+      // 若管理員剛在試算表勾選 applyOverride=TRUE，拒絕手機端舊資料覆蓋，改回傳 serverOverrides 要求手機先套用！
+      const pendingOverride = readAppCloudSheetOverride_(ss, session.uid);
+      if (pendingOverride && appliedOverrideId !== pendingOverride.overrideId) {
+        return {
+          ok: false,
+          overridePending: true,
+          accountId: session.uid,
+          serverOverrides: pendingOverride,
+          error: '後台試算表已有待套用的修改數據，請先同步套用'
+        };
+      }
+
       const userFolder = getOrCreateAppCloudUserFolder_(session.uid, true);
       const notesFolder = getOrCreateAppCloudNotesFolder_(userFolder, false);
       const noteStats = listUserNoteImagesStats_(notesFolder);
@@ -3419,6 +3542,7 @@ function handleAppCloudSave_(body) {
 
       const now = Date.now();
       const nextRevision = currentRevision + 1;
+      const totalUsedBytes = noteStats.totalBytes + noteTextBytes;
       const nextObj = {
         format: 'hyj_app_cloud_state_v1',
         accountId: session.uid,
@@ -3433,13 +3557,15 @@ function handleAppCloudSave_(body) {
       };
 
       writeTextFileInFolder_(userFolder, APP_CLOUD_STATE_FILENAME, JSON.stringify(nextObj));
+      // 同步寫入 Google 試算表「AppCloudData」工作表，並將 applyOverride 自動重設為 FALSE
+      upsertAppCloudSheetRow_(ss, session.uid, accountLabel, nextRevision, summary, totalUsedBytes, now);
 
       return {
         ok: true,
         accountId: session.uid,
         revision: nextRevision,
         updatedAt: now,
-        noteUsedBytes: noteStats.totalBytes + noteTextBytes,
+        noteUsedBytes: totalUsedBytes,
         noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
       };
     });
