@@ -3,6 +3,7 @@ package io.github.ptuucd.hyjquiz;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Dialog;
+import android.os.Build;
 import android.os.Bundle;
 import android.content.Context;
 import android.util.TypedValue;
@@ -11,8 +12,10 @@ import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.ScrollView;
 
 /**
  * Wraps any bottom-sheet Dialog root view in a lightweight gesture container that supports
@@ -28,6 +31,8 @@ public final class BottomSheetDragHelper {
 
     /**
      * Wraps {@code sheetContent} inside a swipe-to-dismiss container bound to {@code sheet}.
+     * Also applies Android 15 (targetSdk 35) edge-to-edge bottom navigation-bar & IME insets
+     * to {@code sheetContent} so pinned footers and bottom buttons are never clipped.
      *
      * @param sheet             The target bottom-sheet Dialog.
      * @param sheetContent      The visible rounded sheet view that slides downward with the finger.
@@ -42,7 +47,58 @@ public final class BottomSheetDragHelper {
                 matchParentHeight ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT
         );
         container.addView(sheetContent, lp);
+        applyBottomSystemInsets(sheetContent, true);
         return container;
+    }
+
+    /**
+     * Applies bottom system navigation-bar (and optionally IME keyboard) insets onto {@code target}
+     * without accumulating across repeated inset dispatches. Safe for API 24-35.
+     */
+    @SuppressWarnings("deprecation")
+    public static void applyBottomSystemInsets(View target, final boolean includeIme) {
+        if (target == null) return;
+        final int baseLeft = target.getPaddingLeft();
+        final int baseTop = target.getPaddingTop();
+        final int baseRight = target.getPaddingRight();
+        final int baseBottom = target.getPaddingBottom();
+        if (target instanceof ScrollView) {
+            ((ScrollView) target).setClipToPadding(false);
+        }
+        target.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (insets == null) return null;
+            int bottomInset;
+            if (Build.VERSION.SDK_INT >= 30) {
+                bottomInset = Api30InsetsHelper.getBottomInset(insets, includeIme);
+            } else {
+                bottomInset = Math.max(0, insets.getSystemWindowInsetBottom());
+            }
+            v.setPadding(baseLeft, baseTop, baseRight, baseBottom + bottomInset);
+            return insets;
+        });
+        target.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                v.requestApplyInsets();
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+            }
+        });
+        if (target.isAttachedToWindow()) {
+            target.requestApplyInsets();
+        }
+    }
+
+    private static final class Api30InsetsHelper {
+        static int getBottomInset(WindowInsets insets, boolean includeIme) {
+            int mask = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+            if (includeIme) {
+                mask |= WindowInsets.Type.ime();
+            }
+            return Math.max(0, insets.getInsets(mask).bottom);
+        }
     }
 
     private static final class DraggableSheetContainer extends FrameLayout {

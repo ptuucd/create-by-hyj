@@ -78,6 +78,9 @@ public final class UpdateChecker {
     private static final AtomicBoolean CHECK_IN_FLIGHT = new AtomicBoolean(false);
     private static WeakReference<Dialog> activeForceDialogRef = new WeakReference<>(null);
     private static WeakReference<Activity> activeForceActivityRef = new WeakReference<>(null);
+    private static volatile String activeForceTag = "";
+    private static volatile String activeForceDownloadUrl = "";
+    private static volatile AtomicBoolean activeForceDownloadingRef = null;
     private static Handler monitorHandler = null;
     private static WeakReference<Activity> monitoredActivityRef = new WeakReference<>(null);
     private static UpdateStatusCallback monitoredCallback = null;
@@ -122,7 +125,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.9.5";
+        return "1.9.6";
     }
 
     public static boolean isForceUpdateShowing() {
@@ -401,12 +404,18 @@ public final class UpdateChecker {
 
                 if (compareVersions(tagName, currentVersion) <= 0) {
                     clearCachedRequiredUpdate(prefs);
-                    if (statusCallback != null) {
-                        mainHandler.post(() -> statusCallback.onUpdateAvailability(false));
-                    }
-                    if (manual) {
-                        mainHandler.post(() -> showToastSafe(activityRef.get(), "目前已是最新版本（v" + currentVersion + "）"));
-                    }
+                    mainHandler.post(() -> {
+                        Dialog d = activeForceDialogRef.get();
+                        if (d != null && d.isShowing()) {
+                            try { d.dismiss(); } catch (Throwable ignored) {}
+                        }
+                        if (statusCallback != null) {
+                            statusCallback.onUpdateAvailability(false);
+                        }
+                        if (manual) {
+                            showToastSafe(activityRef.get(), "目前已是最新版本（v" + currentVersion + "）");
+                        }
+                    });
                     return;
                 }
 
@@ -678,8 +687,13 @@ public final class UpdateChecker {
             Dialog existing = activeForceDialogRef.get();
             Activity existingAct = activeForceActivityRef.get();
             if (existing != null && existing.isShowing() && existingAct == activity) {
-                if (onFinished != null) onFinished.run();
-                return;
+                boolean sameRelease = tagName.equals(activeForceTag)
+                        && (downloadUrl != null ? downloadUrl : "").equals(activeForceDownloadUrl);
+                boolean midDownload = activeForceDownloadingRef != null && activeForceDownloadingRef.get();
+                if (sameRelease || midDownload) {
+                    if (onFinished != null) onFinished.run();
+                    return;
+                }
             }
             if (existing != null && existing.isShowing()) {
                 try {
@@ -1055,6 +1069,7 @@ public final class UpdateChecker {
             subActions.addView(exitLink);
             footer.addView(subActions, saLp);
 
+            BottomSheetDragHelper.applyBottomSystemInsets(footer, false);
             root.addView(footer, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1063,6 +1078,9 @@ public final class UpdateChecker {
                 if (activeForceDialogRef.get() == sheet) {
                     activeForceDialogRef = new WeakReference<>(null);
                     activeForceActivityRef = new WeakReference<>(null);
+                    activeForceTag = "";
+                    activeForceDownloadUrl = "";
+                    activeForceDownloadingRef = null;
                 }
                 if (onFinished != null) {
                     onFinished.run();
@@ -1080,6 +1098,9 @@ public final class UpdateChecker {
             BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
             activeForceDialogRef = new WeakReference<>(sheet);
             activeForceActivityRef = new WeakReference<>(activity);
+            activeForceTag = tagName;
+            activeForceDownloadUrl = downloadUrl != null ? downloadUrl : "";
+            activeForceDownloadingRef = downloading;
             sheet.show();
         } catch (Throwable ignored) {
             if (onFinished != null) {

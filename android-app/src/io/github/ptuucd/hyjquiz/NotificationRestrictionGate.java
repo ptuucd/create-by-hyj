@@ -53,6 +53,9 @@ public final class NotificationRestrictionGate {
 
     private static WeakReference<Dialog> activeDialogRef = new WeakReference<>(null);
     private static WeakReference<Activity> activeActivityRef = new WeakReference<>(null);
+    private static volatile String activeStatusSig = "";
+    private static final java.util.concurrent.atomic.AtomicBoolean LIVE_PROBE_IN_FLIGHT =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private NotificationRestrictionGate() {
     }
@@ -92,6 +95,12 @@ public final class NotificationRestrictionGate {
 
         public boolean isAllReady() {
             return isNotificationReady() && isBackgroundReady() && isBackgroundChannelHealthy();
+        }
+
+        String buildSignature(boolean dark) {
+            String code = bgHealth != null ? bgHealth.blockCode : "";
+            return notificationsEnabled + "|" + broadcastChannelBlocked + "|" + backgroundRestricted
+                    + "|" + ignoringBatteryOptimizations + "|" + code + "|" + dark;
         }
     }
 
@@ -160,6 +169,7 @@ public final class NotificationRestrictionGate {
         Dialog d = activeDialogRef.get();
         activeDialogRef = new WeakReference<>(null);
         activeActivityRef = new WeakReference<>(null);
+        activeStatusSig = "";
         if (d != null && d.isShowing()) {
             try {
                 d.dismiss();
@@ -179,9 +189,16 @@ public final class NotificationRestrictionGate {
 
     private static void showOrRefreshGateSheet(Activity activity, GateStatus status) {
         try {
+            final boolean dark = isDarkModeEnabled(activity);
+            final String nextSig = status.buildSignature(dark);
+            Dialog existing = activeDialogRef.get();
+            Activity existingAct = activeActivityRef.get();
+            if (existing != null && existing.isShowing() && existingAct == activity
+                    && nextSig.equals(activeStatusSig)) {
+                return; // Avoid dialog recreate flicker or disrupting in-flight live probe
+            }
             dismissActiveDialogQuietly();
 
-            final boolean dark = isDarkModeEnabled(activity);
             final Dialog sheet = new Dialog(activity,
                     dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
             sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -401,9 +418,11 @@ public final class NotificationRestrictionGate {
             recheckBtn.setBackground(rBg);
             recheckBtn.setOnClickListener(v -> {
                 if (onlyBgChannelIssue) {
+                    if (!LIVE_PROBE_IN_FLIGHT.compareAndSet(false, true)) return;
                     recheckBtn.setEnabled(false);
                     recheckBtn.setText("⏳ 正在實測背景推播與網路連線…");
                     BackgroundHealthMonitor.runLiveProbeAsync(activity, result -> {
+                        LIVE_PROBE_IN_FLIGHT.set(false);
                         if (activity.isFinishing() || activity.isDestroyed()) return;
                         recheckBtn.setEnabled(true);
                         recheckBtn.setText(defaultFooterLabel);
@@ -438,6 +457,7 @@ public final class NotificationRestrictionGate {
             footer.addView(exitLink, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+            BottomSheetDragHelper.applyBottomSystemInsets(footer, false);
             root.addView(footer, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -445,6 +465,7 @@ public final class NotificationRestrictionGate {
                 if (activeDialogRef.get() == sheet) {
                     activeDialogRef = new WeakReference<>(null);
                     activeActivityRef = new WeakReference<>(null);
+                    activeStatusSig = "";
                 }
             });
             sheet.setContentView(root);
@@ -458,6 +479,7 @@ public final class NotificationRestrictionGate {
             BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
             activeDialogRef = new WeakReference<>(sheet);
             activeActivityRef = new WeakReference<>(activity);
+            activeStatusSig = nextSig;
             sheet.show();
         } catch (Throwable ignored) {
         }
@@ -546,19 +568,12 @@ public final class NotificationRestrictionGate {
 
     private static void openNotificationPermissionFlow(Activity activity, boolean channelBlocked) {
         try {
-            if (!channelBlocked && Build.VERSION.SDK_INT >= 33) {
-                SharedPreferences sp = activity.getSharedPreferences(PREFS_GATE, Context.MODE_PRIVATE);
-                boolean askedBefore = sp.getBoolean(KEY_RUNTIME_NOTIF_ASKED, false);
-                if (!askedBefore) {
-                    sp.edit().putBoolean(KEY_RUNTIME_NOTIF_ASKED, true).apply();
-                    activity.requestPermissions(
-                            new String[]{"android.permission.POST_NOTIFICATIONS"},
-                            REQ_CODE_POST_NOTIFICATIONS);
-                    return;
-                }
+            if (!channelBlocked) {
+                BroadcastNoticeManager.requestNotificationPermissionOrSettings(activity, REQ_CODE_POST_NOTIFICATIONS);
+                return;
             }
             if (Build.VERSION.SDK_INT >= 26) {
-                Intent intent = Api26SettingsHelper.buildNotificationSettingsIntent(activity, channelBlocked);
+                Intent intent = Api26SettingsHelper.buildNotificationSettingsIntent(activity, true);
                 activity.startActivity(intent);
             } else {
                 openAppDetailsSettings(activity);

@@ -318,12 +318,12 @@ public final class BroadcastNoticeManager {
      * Returns true if posted (or already delivered), false if OS notification permission is blocked.
      */
     @SuppressWarnings("deprecation")
-    public static boolean showNotificationIfNew(Context context,
-                                                String noticeId,
-                                                String rawTitle,
-                                                String message,
-                                                String targetType,
-                                                boolean forceIfAlreadyDelivered) {
+    public static synchronized boolean showNotificationIfNew(Context context,
+                                                             String noticeId,
+                                                             String rawTitle,
+                                                             String message,
+                                                             String targetType,
+                                                             boolean forceIfAlreadyDelivered) {
         if (context == null || noticeId == null || noticeId.trim().isEmpty()) return false;
         String cleanId = noticeId.trim();
         ParsedNotice parsed = parseNoticeTitle(rawTitle);
@@ -613,7 +613,7 @@ public final class BroadcastNoticeManager {
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.9.5");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.9.6");
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(bytes);

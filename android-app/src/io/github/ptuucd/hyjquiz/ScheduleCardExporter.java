@@ -390,7 +390,10 @@ public final class ScheduleCardExporter {
             Paint hSub = new Paint(Paint.ANTI_ALIAS_FLAG);
             hSub.setColor(Color.parseColor("#BFDBFE"));
             hSub.setTextSize(25f);
-            c.drawText("共 " + sessions.size() + " 節考試  •  HYJ 刷題考前指揮中心", headRect.left + 32, headRect.top + 112, hSub);
+            String countLabel = (shown < sessions.size())
+                    ? ("顯示前 " + shown + " / 共 " + sessions.size() + " 節考試  •  HYJ 刷題考前指揮中心")
+                    : ("共 " + sessions.size() + " 節考試  •  HYJ 刷題考前指揮中心");
+            c.drawText(countLabel, headRect.left + 32, headRect.top + 112, hSub);
 
             Paint cardBg = new Paint(Paint.ANTI_ALIAS_FLAG);
             cardBg.setColor(Color.parseColor(darkMode ? "#131B2E" : "#FFFFFF"));
@@ -422,7 +425,15 @@ public final class ScheduleCardExporter {
 
                 c.drawText("📅 " + s.dateLabel + "  •  " + s.periodLabel + "  (" + s.formatTimeRange() + ")",
                         r.left + 26, r.top + 38, metaP);
-                c.drawText(s.subject != null ? s.subject : "", r.left + 26, r.top + 82, subjP);
+                String subjText = s.subject != null ? s.subject.trim() : "";
+                float maxSubjW = r.width() - 52f;
+                if (subjP.measureText(subjText) > maxSubjW) {
+                    while (subjText.length() > 2 && subjP.measureText(subjText + "…") > maxSubjW) {
+                        subjText = subjText.substring(0, subjText.length() - 1);
+                    }
+                    subjText = subjText + "…";
+                }
+                c.drawText(subjText, r.left + 26, r.top + 82, subjP);
                 String sc = s.scope != null ? DiscordMarkdown.strip(s.scope.trim()).replace('\n', ' ') : "";
                 if (!sc.isEmpty()) {
                     if (sc.length() > 36) sc = sc.substring(0, 35) + "…";

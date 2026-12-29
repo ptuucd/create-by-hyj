@@ -205,6 +205,7 @@ public class StudyHubActivity extends Activity {
 
             petShakeDetector = new FunArcadeSheets.ShakeDetector(this, () -> runOnUiThread(this::onPetStageShaken));
 
+            BackgroundHealthMonitor.init(this);
             buildUi();
             configureSystemBars();
             setupInsets();
@@ -217,12 +218,17 @@ public class StudyHubActivity extends Activity {
 
     void onCloudStateRestored() {
         try {
-            updateMiniPetBadge();
-            if (activeTab == TAB_PET && petViewRef != null) {
-                refreshPetLiveViews(false);
-            } else {
-                switchTab(activeTab);
+            boolean latestDark = loadDarkModePref();
+            if (latestDark != darkMode) {
+                darkMode = latestDark;
+                buildUi();
+                configureSystemBars();
+                setupInsets();
             }
+            updateMiniPetBadge();
+            if (stickyNotesController != null) stickyNotesController.exitBatchMode();
+            if (photoVaultController != null) photoVaultController.exitBatchMode();
+            renderActiveTab();
             HYJHomeWidgetProvider.requestUpdate(this);
             HYJTimetableWidgetProvider.requestUpdate(this);
         } catch (Throwable ignored) {
@@ -233,6 +239,14 @@ public class StudyHubActivity extends Activity {
     protected void onResume() {
         super.onResume();
         isActivityResumed = true;
+        boolean latestDark = loadDarkModePref();
+        if (latestDark != darkMode) {
+            darkMode = latestDark;
+            buildUi();
+            configureSystemBars();
+            setupInsets();
+            renderActiveTab();
+        }
         UpdateChecker.startForegroundMonitor(this, null);
         NotificationRestrictionGate.enforceIfNeeded(this);
         CloudSyncManager.startForegroundSyncMonitor(this);
@@ -2221,8 +2235,8 @@ public class StudyHubActivity extends Activity {
         final int[] alertMin = {existing != null ? existing.alertMinute : 0};
 
         int dialogTheme = darkMode
-                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
-                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+                ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert;
 
         root.addView(createFieldLabel("考試名稱"));
         EditText titleEt = createStyledInput("例如：第三次段考、室內配線丙級", existing != null ? existing.title : "");
@@ -2282,7 +2296,8 @@ public class StudyHubActivity extends Activity {
                     "⏰ 考前通知時間：%02d:%02d（當天早上 07:30）", h, m));
         }, alertH[0], alertMin[0], true).show());
 
-        Switch alertSw = new Switch(this);
+        Switch alertSw = new Switch(new android.view.ContextThemeWrapper(
+                this, darkMode ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light));
         alertSw.setChecked(alertOn[0]);
         alertSw.setOnCheckedChangeListener((bv, checked) -> {
             alertOn[0] = checked;
@@ -2811,8 +2826,8 @@ public class StudyHubActivity extends Activity {
         final int[] eMin = {existing != null ? existing.endMinute : 0};
 
         int dlgTheme = darkMode
-                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
-                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+                ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert;
 
         root.addView(createFieldLabel("考試科目（可點選快填或自訂）"));
         EditText subjEt = createStyledInput("例如：數位邏輯", existing != null ? existing.subject : "");
@@ -3599,6 +3614,13 @@ public class StudyHubActivity extends Activity {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
+        // Cap tall WRAP_CONTENT sheets so they never extend behind the status bar/cutout
+        final int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.88f);
+        scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) -> {
+            if (b - t > maxH && w != null) {
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxH);
+            }
+        });
         trackDialog(sheet);
         sheet.show();
     }

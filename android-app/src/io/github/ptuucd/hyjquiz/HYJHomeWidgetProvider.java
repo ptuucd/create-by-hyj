@@ -179,7 +179,15 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
                     ACTIVE_GEN_BY_WIDGET.clear();
                 }
                 appCtx.getSharedPreferences(PREFS_FRAME_CACHE, Context.MODE_PRIVATE).edit().clear().apply();
-                WidgetFrameProvider.deleteAllFrames(appCtx);
+                java.util.Set<Integer> keepIds = new java.util.HashSet<>();
+                AppWidgetManager mgr = AppWidgetManager.getInstance(appCtx);
+                if (mgr != null) {
+                    int[] homeIds = mgr.getAppWidgetIds(new ComponentName(appCtx, HYJHomeWidgetProvider.class));
+                    if (homeIds != null) for (int id : homeIds) keepIds.add(id);
+                    int[] ttIds = mgr.getAppWidgetIds(new ComponentName(appCtx, HYJTimetableWidgetProvider.class));
+                    if (ttIds != null) for (int id : ttIds) keepIds.add(id);
+                }
+                WidgetFrameProvider.deleteFramesExceptActiveWidgets(appCtx, keepIds);
             } catch (Throwable ignored) {
             } finally {
                 if (pr != null) {

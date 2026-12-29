@@ -418,6 +418,11 @@ final class StickyNotesController {
         bg.setStroke(host.dp(1), Color.parseColor(host.darkMode ? "#3B82F6" : "#93C5FD"));
         bar.setBackground(bg);
 
+        // Prune hidden/filtered-out IDs so batch actions never silently delete/edit off-screen notes
+        Set<Integer> visibleIds = new HashSet<>();
+        for (StudyHubStore.StickyNoteItem n : visible) visibleIds.add(n.id);
+        selectedNoteIds.retainAll(visibleIds);
+
         LinearLayout top = new LinearLayout(host);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -429,7 +434,7 @@ final class StickyNotesController {
         countTv.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(countTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        boolean allSelected = !visible.isEmpty() && selectedNoteIds.size() >= visible.size();
+        boolean allSelected = !visible.isEmpty() && selectedNoteIds.size() == visible.size();
         Button selAllBtn = host.createSmallChipButton(allSelected ? "取消全選" : "全選", false);
         selAllBtn.setOnClickListener(v -> {
             if (allSelected) {
@@ -519,6 +524,7 @@ final class StickyNotesController {
         root.addView(host.createSubjectSelectorScroll(picked, null), host.createMarginLp(0, host.dp(8), 0, host.dp(14)));
         root.addView(host.createSheetButtonRow(sheet, "套用新科目", () -> {
             int n = StudyHubStore.batchUpdateNotes(host, new HashSet<>(selectedNoteIds), picked[0], null);
+            selectedNoteIds.clear();
             sheet.dismiss();
             Toast.makeText(host, "已將 " + n + " 張便利貼移至「" + picked[0] + "」", Toast.LENGTH_SHORT).show();
             populateNotesList();
@@ -886,13 +892,15 @@ final class StickyNotesController {
         final String[] pickedSubject = {existing != null ? existing.subject : StudyHubStore.SUBJECT_PRESETS[0]};
         final String[] pickedColor = {existing != null ? existing.colorKey : "amber"};
 
-        final List<String> originalNoteImages = existing != null ? existing.getExistingImageFiles(host) : new ArrayList<>();
+        // Preserve ALL normalized image filenames (including not-yet-downloaded cloud images) so text edits never wipe cloud attachments
+        final List<String> originalNoteImages = existing != null ? existing.getNormalizedImageFiles() : new ArrayList<>();
         final List<DraftAttachment> drafts = new ArrayList<>();
         for (String fn : originalNoteImages) drafts.add(DraftAttachment.fromExisting(fn));
 
         final List<Bitmap> transientBitmaps = new ArrayList<>();
         final List<File> transientCameraFiles = new ArrayList<>();
         final boolean[] saving = {false};
+        final int[] stripGen = {0};
 
         root.addView(host.createFieldLabel("科目標籤"));
         root.addView(host.createSubjectSelectorScroll(pickedSubject, null), host.createMarginLp(0, host.dp(4), 0, host.dp(10)));
@@ -948,6 +956,7 @@ final class StickyNotesController {
 
         final Runnable[] refreshStripRef = new Runnable[1];
         refreshStripRef[0] = () -> {
+            final int gen = ++stripGen[0];
             imgLabel.setText("附加圖片（" + drafts.size() + " / " + StudyHubStore.MAX_NOTE_IMAGES + "，選填）");
             imgStripRow.removeAllViews();
             imgStripScroll.setVisibility(drafts.isEmpty() ? View.GONE : View.VISIBLE);
@@ -980,7 +989,8 @@ final class StickyNotesController {
                     new Thread(() -> {
                         Bitmap bmp = PhotoVaultController.decodeDownsampledFromUri(host, u, 300);
                         host.runOnUiThread(() -> {
-                            if (host.isFinishing() || host.isDestroyed() || !sheet.isShowing() || !u.equals(iv.getTag())) {
+                            if (stripGen[0] != gen || host.isFinishing() || host.isDestroyed()
+                                    || !sheet.isShowing() || !u.equals(iv.getTag())) {
                                 if (bmp != null && !bmp.isRecycled()) bmp.recycle();
                                 return;
                             }
@@ -996,7 +1006,8 @@ final class StickyNotesController {
                     new Thread(() -> {
                         Bitmap bmp = PhotoVaultController.decodeDownsampledFromFile(cf, 300);
                         host.runOnUiThread(() -> {
-                            if (host.isFinishing() || host.isDestroyed() || !sheet.isShowing() || !cf.equals(iv.getTag())) {
+                            if (stripGen[0] != gen || host.isFinishing() || host.isDestroyed()
+                                    || !sheet.isShowing() || !cf.equals(iv.getTag())) {
                                 if (bmp != null && !bmp.isRecycled()) bmp.recycle();
                                 return;
                             }

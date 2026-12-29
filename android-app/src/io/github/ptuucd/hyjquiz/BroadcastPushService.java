@@ -128,11 +128,14 @@ public class BroadcastPushService extends Service {
         if (!enterForeground()) {
             serviceRunning = false;
             sseConnected = false;
-            BackgroundHealthMonitor.recordServiceStartFailure(this, "enterForeground_denied");
+            if (BackgroundHealthMonitor.isAppInForeground()) {
+                BackgroundHealthMonitor.recordServiceStartFailure(this, "enterForeground_denied");
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
         serviceRunning = true;
+        BackgroundHealthMonitor.clearServiceStartFailure(this);
         ensureSseWorkerRunning();
         return START_STICKY;
     }
@@ -243,7 +246,7 @@ public class BroadcastPushService extends Service {
                 conn.setReadTimeout(95000);
                 conn.setRequestProperty("Accept", "text/event-stream");
                 conn.setRequestProperty("Cache-Control", "no-cache");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.9.5");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.9.6");
 
                 int code = conn.getResponseCode();
                 if (code == 200) {

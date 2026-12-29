@@ -120,8 +120,9 @@ public class ReminderReceiver extends BroadcastReceiver {
             String originDate = intent.getStringExtra(ReminderManager.EXTRA_ORIGIN_DATE);
             ReminderManager.handleAlarmTrigger(context.getApplicationContext(), id, isRepeat, originDate);
         } else if (ReminderManager.ACTION_MARK_DONE.equals(action)) {
+            String originDate = intent.getStringExtra(ReminderManager.EXTRA_ORIGIN_DATE);
             ReminderManager.ReminderItem done =
-                    ReminderManager.markCompletedToday(context.getApplicationContext(), id);
+                    ReminderManager.markCompletedToday(context.getApplicationContext(), id, originDate);
             if (done != null) {
                 String msg = done.scheduleMode == ReminderManager.MODE_ONCE
                         ? ("✅ 已完成「" + done.title + "」，已停止提醒！")

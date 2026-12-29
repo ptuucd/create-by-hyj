@@ -102,6 +102,7 @@ public class ReminderActivity extends Activity {
         try {
             darkMode = loadDarkModePref();
             lastExactAlarmAllowed = ReminderManager.canScheduleExactAlarms(this);
+            BackgroundHealthMonitor.init(this);
             ReminderManager.ensureNotificationChannel(this);
             buildUi();
             configureSystemBars();
@@ -130,8 +131,8 @@ public class ReminderActivity extends Activity {
         registerChangeReceiver();
         boolean exactNow = ReminderManager.canScheduleExactAlarms(this);
         if (!lastExactAlarmAllowed && exactNow) {
-            // User just granted exact alarm permission in system settings -> upgrade alarms immediately
-            ReminderManager.rescheduleAll(getApplicationContext());
+            // User just granted exact alarm permission in system settings -> force-upgrade active alarms immediately
+            ReminderManager.rescheduleAll(getApplicationContext(), true);
             CountdownAlertManager.rescheduleAll(getApplicationContext());
         }
         lastExactAlarmAllowed = exactNow;
@@ -540,7 +541,8 @@ public class ReminderActivity extends Activity {
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         topRow.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
-        Switch toggle = new Switch(this);
+        Switch toggle = new Switch(new android.view.ContextThemeWrapper(
+                this, darkMode ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light));
         toggle.setChecked(item.enabled);
         toggle.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (isChecked) {

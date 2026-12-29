@@ -702,11 +702,14 @@ public final class StudyHubStore {
         List<ClassSlotItem> list = loadWeeklyTimetable(ctx);
         if (item.id <= 0) item.id = allocateId(ctx);
         boolean found = false;
-        for (int i = 0; i < list.size(); i++) {
-            if (list.get(i).id == item.id) {
+        for (int i = list.size() - 1; i >= 0; i--) {
+            ClassSlotItem ex = list.get(i);
+            if (ex.id == item.id) {
                 list.set(i, item);
                 found = true;
-                break;
+            } else if (ex.weekday == item.weekday && ex.period == item.period) {
+                // Prevent duplicate slots occupying the exact same (weekday, period)
+                list.remove(i);
             }
         }
         if (!found) list.add(item);
@@ -856,13 +859,16 @@ public final class StudyHubStore {
             if (item.scope == null) item.scope = "";
             item.dateLabel = String.format(Locale.US, "%04d/%02d/%02d", item.year, item.month, item.day);
             if (item.periodLabel == null || item.periodLabel.trim().isEmpty()) item.periodLabel = "第 1 節";
-            // Merge deduplication by same date + start time + subject
+            // Merge deduplication by same date + start time + normalized subject
             boolean replaced = false;
             if (!replaceAll) {
+                String normSubj = item.subject.trim().toLowerCase(Locale.ROOT);
                 for (int i = 0; i < base.size(); i++) {
                     ExamSessionItem ex = base.get(i);
+                    String exSubj = ex.subject != null ? ex.subject.trim().toLowerCase(Locale.ROOT) : "";
                     if (ex.year == item.year && ex.month == item.month && ex.day == item.day
-                            && ex.startHour == item.startHour && ex.startMinute == item.startMinute) {
+                            && ex.startHour == item.startHour && ex.startMinute == item.startMinute
+                            && normSubj.equals(exSubj)) {
                         item.id = ex.id;
                         base.set(i, item);
                         replaced = true;

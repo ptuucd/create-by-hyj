@@ -393,21 +393,33 @@ public final class ReminderManager {
     }
 
     public static ReminderItem markCompletedToday(Context context, int id) {
+        return markCompletedToday(context, id, null);
+    }
+
+    public static ReminderItem markCompletedToday(Context context, int id, String originDate) {
         ReminderItem target = null;
         boolean shouldReward = false;
         synchronized (ReminderManager.class) {
             List<ReminderItem> items = loadReminders(context);
             String today = getTodayDateString();
+            boolean crossedMidnight = originDate != null && !originDate.trim().isEmpty()
+                    && !today.equals(originDate.trim());
             for (ReminderItem item : items) {
                 if (item.id == id) {
-                    item.completedDate = today;
                     item.naggingActive = false;
                     item.snoozeCount = 0;
                     if (item.scheduleMode == MODE_ONCE) {
+                        item.completedDate = today;
                         item.enabled = false;
+                    } else if (crossedMidnight) {
+                        // Dismissing yesterday's late-night reminder after 00:00 -> record yesterday, do NOT skip today!
+                        item.completedDate = originDate.trim();
+                    } else {
+                        item.completedDate = today;
                     }
-                    if (!today.equals(item.lastRewardedDate)) {
-                        item.lastRewardedDate = today;
+                    String rewardKey = crossedMidnight ? originDate.trim() : today;
+                    if (!rewardKey.equals(item.lastRewardedDate)) {
+                        item.lastRewardedDate = rewardKey;
                         shouldReward = true;
                     }
                     target = item;
@@ -418,7 +430,7 @@ public final class ReminderManager {
             if (target != null) {
                 saveReminders(context, items);
                 if (target.enabled) {
-                    scheduleNextAlarm(context, target, true);
+                    scheduleNextAlarm(context, target, today.equals(target.completedDate));
                 } else {
                     cancelAlarm(context, id);
                 }
@@ -528,8 +540,7 @@ public final class ReminderManager {
             scheduleRepeatAlarm(context, target);
         } else {
             if (target.scheduleMode == MODE_ONCE) {
-                target.enabled = false;
-                target.naggingActive = false;
+                // Keep enabled & naggingActive true so user can still tap "✓ 已完成" in ReminderActivity
                 saveReminders(context, items);
                 cancelAlarm(context, id);
             } else {
@@ -558,6 +569,10 @@ public final class ReminderManager {
     }
 
     public static synchronized void rescheduleAll(Context context) {
+        rescheduleAll(context, false);
+    }
+
+    public static synchronized void rescheduleAll(Context context, boolean forceReschedule) {
         List<ReminderItem> items = loadReminders(context);
         String today = getTodayDateString();
         boolean changed = false;
@@ -571,9 +586,13 @@ public final class ReminderManager {
 
             if (item.scheduleMode == MODE_ONCE) {
                 if (item.isPendingNow() && item.repeatIntervalMinutes > 0) {
-                    if (!hasExistingTriggerAlarm(context, item.id)) {
+                    if (forceReschedule || !hasExistingTriggerAlarm(context, item.id)) {
                         scheduleRepeatAlarm(context, item);
                     }
+                } else if (item.repeatIntervalMinutes == 0
+                        && item.lastFireDate != null && !item.lastFireDate.isEmpty()) {
+                    // Already fired once (single-alert MODE_ONCE awaiting user completion) -> do not re-fire
+                    cancelAlarm(context, item.id);
                 } else {
                     long targetMs = item.getOnceTriggerMillis();
                     if (targetMs > now + 1000L) {
@@ -590,7 +609,7 @@ public final class ReminderManager {
                     changed = true;
                 }
                 if (item.isPendingNow() && item.repeatIntervalMinutes > 0) {
-                    if (!hasExistingTriggerAlarm(context, item.id)) {
+                    if (forceReschedule || !hasExistingTriggerAlarm(context, item.id)) {
                         scheduleRepeatAlarm(context, item);
                     }
                 } else {
@@ -736,7 +755,9 @@ public final class ReminderManager {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         try {
-            am.cancel(buildTriggerPendingIntent(context, id, false, ""));
+            PendingIntent pi = buildTriggerPendingIntent(context, id, false, "");
+            am.cancel(pi);
+            pi.cancel();
         } catch (Throwable ignored) {
         }
     }
@@ -783,10 +804,11 @@ public final class ReminderManager {
         );
     }
 
-    private static PendingIntent buildMarkDonePendingIntent(Context context, int id) {
+    private static PendingIntent buildMarkDonePendingIntent(Context context, int id, String originDate) {
         Intent intent = new Intent(context, ReminderReceiver.class);
         intent.setAction(ACTION_MARK_DONE);
         intent.putExtra(EXTRA_REMINDER_ID, id);
+        intent.putExtra(EXTRA_ORIGIN_DATE, originDate != null ? originDate : "");
         return PendingIntent.getBroadcast(
                 context,
                 id + 100000,
@@ -834,7 +856,7 @@ public final class ReminderManager {
 
         PendingIntent primaryActionPi = isTest
                 ? buildDismissTestPendingIntent(context, item.id)
-                : buildMarkDonePendingIntent(context, item.id);
+                : buildMarkDonePendingIntent(context, item.id, item.lastFireDate);
         String primaryActionLabel = isTest ? "關閉測試" : "✓ 已完成";
 
         String displayTitle = formatNotificationTitle(item);

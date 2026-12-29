@@ -199,7 +199,7 @@ public class FloatingPetOverlayView extends FrameLayout {
             if (anyLevelUp) {
                 bubbleMsg = "🎉 進化 Lv." + levelAfter + "！\n" + bossHit.summaryText;
             } else if (res.newlyUnlockedBadgeLabel != null && !res.newlyUnlockedBadgeLabel.isEmpty()) {
-                bubbleMsg = "🏆 解鎖「" + res.newlyUnlockedBadgeLabel + "」！\n" + bossHit.summaryText;
+                bubbleMsg = "🏆 " + res.newlyUnlockedBadgeLabel + "！\n" + bossHit.summaryText;
             } else {
                 bubbleMsg = bossHit.summaryText;
             }

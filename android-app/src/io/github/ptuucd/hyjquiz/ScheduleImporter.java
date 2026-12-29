@@ -207,9 +207,11 @@ public final class ScheduleImporter {
             StringBuilder sb = new StringBuilder();
             for (int j = 0; j < ts.getLength(); j++) {
                 Node t = ts.item(j);
-                if (t != null && t.getTextContent() != null) {
-                    sb.append(t.getTextContent());
-                }
+                if (t == null || t.getTextContent() == null) continue;
+                // Skip CJK phonetic ruby runs (<rPh><t>...</t></rPh>) embedded by Excel
+                Node parent = t.getParentNode();
+                if (parent != null && "rPh".equals(parent.getNodeName())) continue;
+                sb.append(t.getTextContent());
             }
             out.add(sb.toString());
         }
@@ -217,6 +219,7 @@ public final class ScheduleImporter {
     }
 
     private static final int MAX_XLSX_ROWS = 500;
+    private static final int MAX_XLSX_COLS = 64;
 
     private static List<List<String>> parseWorksheetXml(byte[] xmlBytes, List<String> sharedStrings) throws Exception {
         List<List<String>> rows = new ArrayList<>();
@@ -233,10 +236,14 @@ public final class ScheduleImporter {
                 Element cellEl = (Element) cellNodes.item(c);
                 int colIdx = parseColIndex(cellEl.getAttribute("r"), fallbackCol);
                 fallbackCol = colIdx + 1;
+                if (colIdx < 0 || colIdx >= MAX_XLSX_COLS) continue;
                 String type = cellEl.getAttribute("t");
                 String val = extractCellValue(cellEl, type, sharedStrings);
-                colValues.put(colIdx, val != null ? val.trim() : "");
-                if (colIdx > maxCol) maxCol = colIdx;
+                String trimmed = val != null ? val.trim() : "";
+                if (!trimmed.isEmpty()) {
+                    colValues.put(colIdx, trimmed);
+                    if (colIdx > maxCol) maxCol = colIdx;
+                }
             }
             if (maxCol < 0) continue;
             List<String> row = new ArrayList<>(maxCol + 1);
@@ -379,30 +386,85 @@ public final class ScheduleImporter {
         ParseResult<StudyHubStore.ClassSlotItem> res = new ParseResult<>();
         if (rows == null || rows.isEmpty()) return res;
 
+        // Check if table explicitly uses the standard 4-column list header before scanning for 2D matrix
+        boolean hasStandard4ColHeader = false;
+        for (int r = 0; r < Math.min(rows.size(), 10); r++) {
+            List<String> row = rows.get(r);
+            if (row.size() >= 3) {
+                String h0 = cellAt(row, 0);
+                String h1 = cellAt(row, 1);
+                String h2 = cellAt(row, 2);
+                if ((h0.contains("星期") || h0.equals("週") || h0.equals("週次")
+                        || h0.equalsIgnoreCase("day") || h0.equalsIgnoreCase("weekday"))
+                        && (h1.contains("節") || h1.equalsIgnoreCase("period")
+                        || h2.contains("科目") || h2.equalsIgnoreCase("subject"))) {
+                    hasStandard4ColHeader = true;
+                    break;
+                }
+            }
+        }
+
         // Detect 2D Matrix Timetable (header row has Mon..Fri columns; scan up to first 10 rows for school sheets with title headers)
         int matrixHeaderIdx = -1;
         int[] weekdayColMap = null; // weekday 1..5 -> col index
-        for (int r = 0; r < Math.min(rows.size(), 10); r++) {
-            int[] map = detectMatrixWeekdayCols(rows.get(r));
-            if (map != null) {
-                matrixHeaderIdx = r;
-                weekdayColMap = map;
-                break;
+        if (!hasStandard4ColHeader) {
+            for (int r = 0; r < Math.min(rows.size(), 10); r++) {
+                int[] map = detectMatrixWeekdayCols(rows.get(r));
+                if (map != null) {
+                    matrixHeaderIdx = r;
+                    weekdayColMap = map;
+                    break;
+                }
             }
         }
 
         if (matrixHeaderIdx >= 0 && weekdayColMap != null) {
             res.detectedFormat = "矩陣課表（週一～週五）";
+            int minWeekdayCol = Integer.MAX_VALUE;
+            for (int cIdx : weekdayColMap) {
+                if (cIdx >= 0 && cIdx < minWeekdayCol) minWeekdayCol = cIdx;
+            }
+            if (minWeekdayCol == Integer.MAX_VALUE) minWeekdayCol = 1;
+
             int periodFallback = 1;
             for (int r = matrixHeaderIdx + 1; r < rows.size(); r++) {
                 List<String> row = rows.get(r);
                 if (row.isEmpty()) continue;
-                String firstCell = row.get(0);
-                // Skip lunch / break rows
-                if (firstCell.contains("午休") || firstCell.contains("打掃") || firstCell.contains("朝會")) {
-                    continue;
+
+                // Scan leading columns (0 .. minWeekdayCol - 1) for break keywords and period number
+                boolean isBreakRow = false;
+                int period = -1;
+                int leadEnd = Math.min(row.size(), Math.max(1, minWeekdayCol));
+                for (int lc = 0; lc < leadEnd; lc++) {
+                    String cell = row.get(lc).trim();
+                    if (cell.isEmpty()) continue;
+                    if (cell.contains("午休") || cell.contains("打掃") || cell.contains("朝會")
+                            || cell.contains("早自習") || cell.contains("早修") || cell.contains("導師")
+                            || cell.contains("升旗") || cell.contains("下課")) {
+                        isBreakRow = true;
+                        break;
+                    }
+                    if (period <= 0) {
+                        int p = parsePeriodNumber(cell);
+                        if (p > 0) period = p;
+                    }
                 }
-                int period = parsePeriodNumber(firstCell);
+                if (isBreakRow) continue;
+
+                // Skip rows where all weekday cells are empty without advancing periodFallback
+                boolean anySubjectInRow = false;
+                for (int wd = 1; wd <= 5; wd++) {
+                    int col = weekdayColMap[wd - 1];
+                    if (col >= 0 && col < row.size()) {
+                        String s = row.get(col).trim();
+                        if (!s.isEmpty() && !"-".equals(s) && !"空堂".equals(s) && !"無".equals(s)) {
+                            anySubjectInRow = true;
+                            break;
+                        }
+                    }
+                }
+                if (!anySubjectInRow && period <= 0) continue;
+
                 if (period <= 0) {
                     period = periodFallback;
                 }
@@ -482,6 +544,9 @@ public final class ScheduleImporter {
         return res;
     }
 
+    private static final Pattern MATRIX_WEEKDAY_HEADER_PATTERN =
+            Pattern.compile("^(?:星期|禮拜|週|周)?([一二三四五])(?:\\s*[（(].*[)）])?$");
+
     private static int[] detectMatrixWeekdayCols(List<String> headerRow) {
         if (headerRow == null || headerRow.size() < 4) return null;
         int[] map = {-1, -1, -1, -1, -1};
@@ -489,17 +554,28 @@ public final class ScheduleImporter {
         for (int c = 0; c < headerRow.size(); c++) {
             String h = headerRow.get(c).trim();
             if (h.isEmpty()) continue;
-            // Require explicit weekday marker (not plain "1" which could be list data)
-            if (h.contains("一") || h.equalsIgnoreCase("mon") || h.equalsIgnoreCase("monday")) {
-                if (map[0] < 0) { map[0] = c; found++; }
-            } else if (h.contains("二") || h.equalsIgnoreCase("tue") || h.equalsIgnoreCase("tuesday")) {
-                if (map[1] < 0) { map[1] = c; found++; }
-            } else if (h.contains("三") || h.equalsIgnoreCase("wed") || h.equalsIgnoreCase("wednesday")) {
-                if (map[2] < 0) { map[2] = c; found++; }
-            } else if (h.contains("四") || h.equalsIgnoreCase("thu") || h.equalsIgnoreCase("thursday")) {
-                if (map[3] < 0) { map[3] = c; found++; }
-            } else if (h.contains("五") || h.equalsIgnoreCase("fri") || h.equalsIgnoreCase("friday")) {
-                if (map[4] < 0) { map[4] = c; found++; }
+            // Strict weekday header match (prevents "第一節" or "電一忠" in 4-col list rows from false-matching!)
+            int wd = -1;
+            String lower = h.toLowerCase(Locale.US);
+            if ("mon".equals(lower) || "monday".equals(lower)) wd = 1;
+            else if ("tue".equals(lower) || "tuesday".equals(lower)) wd = 2;
+            else if ("wed".equals(lower) || "wednesday".equals(lower)) wd = 3;
+            else if ("thu".equals(lower) || "thursday".equals(lower)) wd = 4;
+            else if ("fri".equals(lower) || "friday".equals(lower)) wd = 5;
+            else {
+                Matcher m = MATRIX_WEEKDAY_HEADER_PATTERN.matcher(h);
+                if (m.matches()) {
+                    char ch = m.group(1).charAt(0);
+                    if (ch == '一') wd = 1;
+                    else if (ch == '二') wd = 2;
+                    else if (ch == '三') wd = 3;
+                    else if (ch == '四') wd = 4;
+                    else if (ch == '五') wd = 5;
+                }
+            }
+            if (wd >= 1 && wd <= 5 && map[wd - 1] < 0) {
+                map[wd - 1] = c;
+                found++;
             }
         }
         return found >= 3 ? map : null;
@@ -528,7 +604,7 @@ public final class ScheduleImporter {
 
             // Skip header row even if AI included prose lines above the table
             if ((c0.contains("日期") || c0.equalsIgnoreCase("date"))
-                    && (c1.contains("節") || c2.contains("時間") || c3.contains("科目")
+                    && (c1.contains("節") || c1.contains("時間") || c2.contains("時間") || c3.contains("科目")
                     || c4.contains("科目") || c4.equalsIgnoreCase("subject"))) {
                 continue;
             }
@@ -555,30 +631,37 @@ public final class ScheduleImporter {
             String subject;
             String scope;
 
-            // Format A: combined time range in column 2 (日期, 節次, 08:10-09:00, 科目, 範圍)
-            int[] combinedRange = parseTimeRange(c2);
-            if (combinedRange != null) {
-                startHm = new int[]{combinedRange[0], combinedRange[1]};
-                endHm = new int[]{combinedRange[2], combinedRange[3]};
+            int[] altRangeC1 = parseTimeRange(c1);
+            int[] c1Single = parseSingleTime(c1);
+            int[] c2Single = parseSingleTime(c2);
+            int[] combinedRangeC2 = parseTimeRange(c2);
+
+            if (altRangeC1 != null) {
+                // Format C: 4-col without periodLabel (日期, 08:10-09:00, 科目, 範圍)
+                periodLabel = "考試";
+                startHm = new int[]{altRangeC1[0], altRangeC1[1]};
+                endHm = new int[]{altRangeC1[2], altRangeC1[3]};
+                subject = c2;
+                scope = c3;
+            } else if (c1Single != null && c2Single != null) {
+                // Format D: 5-col without periodLabel (日期, 開始時間, 結束時間, 科目, 範圍)
+                periodLabel = "考試";
+                startHm = c1Single;
+                endHm = c2Single;
+                subject = c3;
+                scope = c4;
+            } else if (combinedRangeC2 != null) {
+                // Format A: combined time range in column 2 (日期, 節次, 08:10-09:00, 科目, 範圍)
+                startHm = new int[]{combinedRangeC2[0], combinedRangeC2[1]};
+                endHm = new int[]{combinedRangeC2[2], combinedRangeC2[3]};
                 subject = c3;
                 scope = c4;
             } else {
                 // Standard 6-column format: 日期, 節次, 開始時間, 結束時間, 科目, 考試範圍
-                startHm = parseSingleTime(c2);
+                startHm = c2Single;
                 endHm = parseSingleTime(c3);
                 subject = c4;
                 scope = c5;
-                // Fallback if user omitted periodLabel (日期, 開始, 結束, 科目, 範圍)
-                if (startHm == null) {
-                    int[] altRange = parseTimeRange(c1);
-                    if (altRange != null) {
-                        periodLabel = "考試";
-                        startHm = new int[]{altRange[0], altRange[1]};
-                        endHm = new int[]{altRange[2], altRange[3]};
-                        subject = c2;
-                        scope = c3;
-                    }
-                }
             }
 
             if (subject == null || subject.trim().isEmpty()) {
@@ -645,12 +728,17 @@ public final class ScheduleImporter {
 
     static int parsePeriodNumber(String raw) {
         if (raw == null) return -1;
-        String s = normalizeFullWidthDigits(raw).trim()
-                .replace("第", "").replace("節", "").replace("堂", "").trim();
+        String orig = normalizeFullWidthDigits(raw).trim();
+        if (orig.isEmpty()) return -1;
+        // Reject pure clock-time strings like "8:10-9:00" or "08:10~09:00" unless explicitly prefixed with 第/節
+        if ((orig.contains(":") || orig.contains("：")) && !orig.contains("第") && !orig.contains("節") && !orig.contains("堂")) {
+            return -1;
+        }
+        String s = orig.replace("第", "").replace("節", "").replace("堂", "").trim();
         s = s.replaceFirst("^([1-8])\\.0+(?:$|\\s)", "$1");
         if (s.isEmpty()) return -1;
-        // Handle leading digits e.g. "1" or "1 (08:10)"
-        Matcher m = Pattern.compile("^([1-8])(?:[^0-9]|$)").matcher(s);
+        // Handle leading digits e.g. "1" or "1 (08:10)" — but never match digit followed by ':'/'：'
+        Matcher m = Pattern.compile("^([1-8])(?:[^0-9:：]|$)").matcher(s);
         if (m.find()) {
             return Integer.parseInt(m.group(1));
         }

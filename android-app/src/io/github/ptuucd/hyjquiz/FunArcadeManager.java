@@ -843,7 +843,7 @@ public final class FunArcadeManager {
                 ed.putInt(KEY_COINS, clampAdd(prefs.getInt(KEY_COINS, 0), coinsDelta, MAX_COINS));
             }
             if (freeCandyDelta > 0) {
-                ed.putInt(KEY_FREE_CANDY_COUNT, clampAdd(prefs.getInt(KEY_FREE_CANDY_COUNT, 0), freeCandyDelta, 999));
+                ed.putInt(KEY_FREE_CANDY_COUNT, clampAdd(prefs.getInt(KEY_FREE_CANDY_COUNT, 0), freeCandyDelta, 9999));
             }
             ed.apply();
 

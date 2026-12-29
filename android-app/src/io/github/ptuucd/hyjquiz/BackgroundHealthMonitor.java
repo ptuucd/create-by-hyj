@@ -79,9 +79,9 @@ public final class BackgroundHealthMonitor {
 
     private static final AtomicBoolean INITIALIZED = new AtomicBoolean(false);
     private static final Object LIFECYCLE_LOCK = new Object();
-    private static int startedActivities = 0;
-    private static boolean changingConfigurations = false;
-    private static volatile boolean appInForeground = true;
+    private static final java.util.IdentityHashMap<Activity, Boolean> STARTED_ACTIVITIES =
+            new java.util.IdentityHashMap<>();
+    private static volatile boolean appInForeground = false;
 
     private BackgroundHealthMonitor() {
     }
@@ -172,6 +172,16 @@ public final class BackgroundHealthMonitor {
      */
     public static void init(Context ctx) {
         if (ctx == null) return;
+        // If called from an already-running Activity (e.g. onCreate/onResume), record it immediately
+        if (ctx instanceof Activity) {
+            Activity act = (Activity) ctx;
+            if (!act.isFinishing() && !act.isDestroyed()) {
+                synchronized (LIFECYCLE_LOCK) {
+                    STARTED_ACTIVITIES.put(act, Boolean.TRUE);
+                    appInForeground = true;
+                }
+            }
+        }
         if (!INITIALIZED.compareAndSet(false, true)) return;
         try {
             Context appCtx = ctx.getApplicationContext();
@@ -185,15 +195,14 @@ public final class BackgroundHealthMonitor {
                 public void onActivityStarted(Activity activity) {
                     boolean becameForeground = false;
                     synchronized (LIFECYCLE_LOCK) {
-                        if (changingConfigurations) {
-                            changingConfigurations = false;
-                        } else {
-                            if (startedActivities == 0) {
-                                becameForeground = true;
-                            }
-                            startedActivities++;
+                        boolean wasEmpty = STARTED_ACTIVITIES.isEmpty();
+                        if (activity != null) {
+                            STARTED_ACTIVITIES.put(activity, Boolean.TRUE);
                         }
-                        appInForeground = startedActivities > 0;
+                        if (wasEmpty && !STARTED_ACTIVITIES.isEmpty()) {
+                            becameForeground = true;
+                        }
+                        appInForeground = !STARTED_ACTIVITIES.isEmpty();
                     }
                     if (becameForeground) {
                         onAppForegrounded(appCtx);
@@ -202,7 +211,12 @@ public final class BackgroundHealthMonitor {
 
                 @Override
                 public void onActivityResumed(Activity activity) {
-                    appInForeground = true;
+                    synchronized (LIFECYCLE_LOCK) {
+                        if (activity != null) {
+                            STARTED_ACTIVITIES.put(activity, Boolean.TRUE);
+                        }
+                        appInForeground = true;
+                    }
                 }
 
                 @Override
@@ -213,17 +227,14 @@ public final class BackgroundHealthMonitor {
                 public void onActivityStopped(Activity activity) {
                     boolean becameBackground = false;
                     synchronized (LIFECYCLE_LOCK) {
-                        if (activity != null && activity.isChangingConfigurations()) {
-                            changingConfigurations = true;
-                        } else {
-                            if (startedActivities > 0) {
-                                startedActivities--;
-                            }
-                            if (startedActivities == 0) {
-                                becameBackground = true;
-                            }
+                        boolean changing = activity != null && activity.isChangingConfigurations();
+                        if (activity != null) {
+                            STARTED_ACTIVITIES.remove(activity);
                         }
-                        appInForeground = startedActivities > 0;
+                        if (!changing && STARTED_ACTIVITIES.isEmpty()) {
+                            becameBackground = true;
+                        }
+                        appInForeground = !STARTED_ACTIVITIES.isEmpty();
                     }
                     if (becameBackground) {
                         onAppBackgrounded(appCtx);
@@ -236,6 +247,12 @@ public final class BackgroundHealthMonitor {
 
                 @Override
                 public void onActivityDestroyed(Activity activity) {
+                    synchronized (LIFECYCLE_LOCK) {
+                        if (activity != null) {
+                            STARTED_ACTIVITIES.remove(activity);
+                        }
+                        appInForeground = !STARTED_ACTIVITIES.isEmpty();
+                    }
                 }
             });
         } catch (Throwable ignored) {
@@ -250,9 +267,10 @@ public final class BackgroundHealthMonitor {
     private static void onAppBackgrounded(Context appCtx) {
         try {
             if (appCtx == null) return;
-            // Only arm background survival audit if standard permissions are already granted.
+            // Only arm background survival audit if standard permissions & Data Saver are already clear.
             if (!BroadcastNoticeManager.hasNotificationPermission(appCtx)
-                    || !NotificationRestrictionGate.isIgnoringBatteryOptimizations(appCtx)) {
+                    || !NotificationRestrictionGate.isIgnoringBatteryOptimizations(appCtx)
+                    || isDataSaverBlockingBackground(appCtx)) {
                 return;
             }
             long nowElapsed = SystemClock.elapsedRealtime();
@@ -267,6 +285,8 @@ public final class BackgroundHealthMonitor {
                     .putInt(KEY_BG_ENTER_BOOT, bootCount)
                     .putBoolean(KEY_BG_ENTER_ONLINE, online)
                     .putBoolean(KEY_BG_PROBE_OFFLINE, false)
+                    .putLong(KEY_LAST_BG_HEARTBEAT_ELAPSED, 0L)
+                    .putLong(KEY_LAST_BG_PROBE_OK_ELAPSED, 0L)
                     .putInt(KEY_BG_SSE_FAIL_STREAK, 0)
                     .apply();
 
@@ -363,6 +383,22 @@ public final class BackgroundHealthMonitor {
     }
 
     /**
+     * Called by BroadcastPushService when enterForeground() succeeds, immediately clearing any stale failure flag.
+     */
+    public static void clearServiceStartFailure(Context ctx) {
+        if (ctx == null) return;
+        try {
+            ctx.getApplicationContext()
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_SERVICE_START_FAILED, false)
+                    .putString(KEY_SERVICE_START_FAIL_REASON, "")
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
      * Called by BroadcastPushService when an SSE loop error occurs while in background.
      * Only flags BG_NET_BLOCKED after 3 consecutive online background failures with no heartbeat.
      */
@@ -370,7 +406,7 @@ public final class BackgroundHealthMonitor {
         if (ctx == null || appInForeground) return;
         try {
             Context appCtx = ctx.getApplicationContext();
-            if (!hasValidatedInternet(appCtx)) return;
+            if (!hasValidatedInternet(appCtx) || isDataSaverBlockingBackground(appCtx)) return;
             SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             int streak = sp.getInt(KEY_BG_SSE_FAIL_STREAK, 0) + 1;
             SharedPreferences.Editor ed = sp.edit().putInt(KEY_BG_SSE_FAIL_STREAK, streak);
@@ -403,6 +439,7 @@ public final class BackgroundHealthMonitor {
         if (ctx == null || appInForeground) return;
         try {
             Context appCtx = ctx.getApplicationContext();
+            if (isDataSaverBlockingBackground(appCtx)) return;
             SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             if (!hasValidatedInternet(appCtx)) {
                 sp.edit().putBoolean(KEY_BG_PROBE_OFFLINE, true).apply();
@@ -704,7 +741,7 @@ public final class BackgroundHealthMonitor {
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             conn.setRequestProperty("Cache-Control", "no-cache");
-            conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Probe/1.9.5");
+            conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Probe/1.9.6");
             int code = conn.getResponseCode();
             return code >= 200 && code < 400;
         } catch (Throwable ignored) {

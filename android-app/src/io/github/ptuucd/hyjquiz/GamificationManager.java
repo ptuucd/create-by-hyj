@@ -1104,6 +1104,7 @@ public final class GamificationManager {
     static void applySheetOverride(Context ctx, int gachaTickets, String unlockedBadgesJson, String unlockedLootJson) {
         if (ctx == null) return;
         synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             SharedPreferences.Editor ed = prefs.edit();
             if (gachaTickets >= 0) {

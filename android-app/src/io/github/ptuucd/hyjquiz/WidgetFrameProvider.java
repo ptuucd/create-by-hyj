@@ -190,7 +190,7 @@ public final class WidgetFrameProvider extends ContentProvider {
         pruneWidgetFrames(ctx, appWidgetId, -1L, -1L);
     }
 
-    public static void deleteAllFrames(Context ctx) {
+    public static void deleteFramesExceptActiveWidgets(Context ctx, java.util.Set<Integer> activeWidgetIds) {
         if (ctx == null) return;
         try {
             File dir = getFramesDir(ctx);
@@ -198,13 +198,30 @@ public final class WidgetFrameProvider extends ContentProvider {
             File[] files = dir.listFiles();
             if (files == null) return;
             for (File f : files) {
-                if (f != null && f.isFile()) {
+                if (f == null || !f.isFile()) continue;
+                String name = f.getName();
+                boolean keep = false;
+                if (activeWidgetIds != null && !activeWidgetIds.isEmpty() && name.startsWith("w")) {
+                    int us = name.indexOf('_');
+                    if (us > 1) {
+                        try {
+                            int id = Integer.parseInt(name.substring(1, us));
+                            if (activeWidgetIds.contains(id)) keep = true;
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                if (!keep) {
                     //noinspection ResultOfMethodCallIgnored
                     f.delete();
                 }
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    public static void deleteAllFrames(Context ctx) {
+        deleteFramesExceptActiveWidgets(ctx, null);
     }
 
     private static String extractSinglePathSegment(Uri uri) {

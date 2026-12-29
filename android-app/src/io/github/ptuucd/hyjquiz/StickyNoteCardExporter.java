@@ -166,7 +166,7 @@ public final class StickyNoteCardExporter {
             int fixedH = OUTER_PAD * 2 + INNER_PAD * 2 + headerH + 36 + footerH
                     + (titleLayout != null ? (26 + titleLayout.getHeight()) : 0)
                     + (imgGridH > 0 ? (30 + imgGridH) : 0);
-            int maxAllowedBodyH = Math.max(240, Math.min(1900, MAX_CARD_H - fixedH - 42));
+            int maxAllowedBodyH = Math.max(0, Math.min(1900, MAX_CARD_H - fixedH - 62));
             boolean bodyTruncated = bodyLayout != null && bodyLayout.getHeight() > maxAllowedBodyH;
             int drawnBodyH = bodyLayout != null ? Math.min(bodyLayout.getHeight(), maxAllowedBodyH) : 0;
             int truncNoticeH = bodyTruncated ? 40 : 0;

@@ -875,9 +875,11 @@ public class EEPetView extends View {
             drawCatEars(canvas, left, top, right, bw, bh, th[0], th[2]);
         }
 
-        // 3d. Back-anchored Headgear (Crown / Cyber Horns / Quantum Halo / Reindeer Antlers / Holo Sound Crown / Cyber Fox Ears)
+        // 3d. Back-anchored Headgear (Crown / Cyber Horns / Quantum Halo / Reindeer Antlers / Holo Sound Crown / Cyber Fox Ears / Sovereign Horn Bases)
         if (headGear == 3 || headGear == 5 || headGear == 6 || headGear == 8 || headGear == 9 || headGear == 11) {
             drawHeadGear(canvas, cx, top, left, right, bw, bh, capH, unit, th[0], th[2]);
+        } else if (headGear == 14) {
+            drawCyberHorns(canvas, left, top, right, bw, bh, 0xFF38BDF8, 0xFFFDE047);
         }
 
         // 3e. Main Body Silhouette + Clipped Liquid Energy Gauge + Glossy Glass Sheen
@@ -1095,16 +1097,17 @@ public class EEPetView extends View {
 
     // Lv.11 🌟 超新星耀殿 — Radiant golden-magenta supernova burst rays + starfield
     private void drawBackdropSupernova(Canvas c, int w, int h, float cx) {
-        drawTwinklingStars(c, w, h, 0xFFFDE68A, 190);
+        c.drawRect(0f, 0f, w, h, bgAccentPaint);
+        drawTwinklingStars(c, w, h, STARS.length, 0.85f, 0xFFFDE68A, 190);
         float sy = h * 0.42f;
-        float pulse = 0.92f + 0.08f * (float) Math.sin(phase * 2.1f);
+        float pulse = 0.92f + 0.08f * (float) Math.sin(phase * 2f);
         bgDetailPaint.setColor(Color.argb(46, 251, 191, 36));
         c.drawCircle(cx, sy, Math.min(w, h) * 0.40f * pulse, bgDetailPaint);
         bgDetailPaint.setColor(Color.argb(36, 244, 114, 182));
         c.drawCircle(cx, sy, Math.min(w, h) * 0.56f * pulse, bgDetailPaint);
         bgStrokePaint.setStrokeWidth(dpf(1.6f));
         for (int i = 0; i < 12; i++) {
-            double ang = (i * Math.PI / 6.0) + phase * 0.12f;
+            double ang = (i * Math.PI / 6.0) + phase / 6.0;
             float r1 = Math.min(w, h) * 0.14f;
             float r2 = Math.min(w, h) * ((i % 2 == 0) ? 0.62f : 0.46f);
             bgStrokePaint.setColor(Color.argb(i % 2 == 0 ? 74 : 46, 254, 240, 138));
@@ -1115,7 +1118,8 @@ public class EEPetView extends View {
 
     // Lv.12 🌀 時空裂隙門 — Concentric glowing cyan-violet chrono rings & floating clock ticks
     private void drawBackdropTimeRift(Canvas c, int w, int h, float cx) {
-        drawTwinklingStars(c, w, h, 0xFF7DD3FC, 165);
+        c.drawRect(0f, 0f, w, h, bgAccentPaint);
+        drawTwinklingStars(c, w, h, STARS.length, 0.85f, 0xFF7DD3FC, 165);
         float sy = h * 0.48f;
         float baseR = Math.min(w, h) * 0.34f;
         for (int i = 0; i < 3; i++) {
@@ -1124,11 +1128,11 @@ public class EEPetView extends View {
             bgStrokePaint.setColor(i == 1 ? Color.argb(95, 56, 189, 248) : Color.argb(60, 167, 139, 250));
             c.drawCircle(cx, sy, r, bgStrokePaint);
         }
-        // Rotating clock tick markers around middle ring
+        // Rotating clock tick markers around middle ring (12-fold symmetry -> phase/6 loops seamlessly)
         bgStrokePaint.setStrokeWidth(dpf(2.0f));
         bgStrokePaint.setColor(Color.argb(120, 125, 211, 252));
         for (int i = 0; i < 12; i++) {
-            double ang = (i * Math.PI / 6.0) + phase * 0.25f;
+            double ang = (i * Math.PI / 6.0) + phase / 6.0;
             float rIn = baseR * 0.96f;
             float rOut = baseR * 1.12f;
             c.drawLine(cx + (float) Math.cos(ang) * rIn, sy + (float) Math.sin(ang) * rIn,
@@ -1138,7 +1142,8 @@ public class EEPetView extends View {
 
     // Lv.13 ⚡ 蒼穹雷霆塔 — Twin sky-citadel spires & periodic silver-blue lightning arcs
     private void drawBackdropThunderSpire(Canvas c, int w, int h, float cx) {
-        drawTwinklingStars(c, w, h, 0xFFBAE6FD, 170);
+        c.drawRect(0f, 0f, w, h, bgAccentPaint);
+        drawTwinklingStars(c, w, h, STARS.length, 0.80f, 0xFFBAE6FD, 170);
         // Silhouetted twin thunder pylons flanking left and right
         bgDetailPaint.setColor(0x990B132B);
         c.drawRect(w * 0.08f, h * 0.28f, w * 0.16f, h, bgDetailPaint);
@@ -1148,11 +1153,11 @@ public class EEPetView extends View {
         c.drawCircle(w * 0.88f, h * 0.26f, dpf(7f), bgDetailPaint);
 
         // Glowing electric arc bridging the two spires above the pet
-        float flick = 0.55f + 0.45f * (float) Math.sin(phase * 5.2f);
+        float flick = 0.55f + 0.45f * (float) Math.sin(phase * 5f);
         bgStrokePaint.setColor(Color.argb((int) (135 * flick), 125, 211, 252));
         bgStrokePaint.setStrokeWidth(dpf(2.2f));
         float yArc = h * 0.24f;
-        float midJitter = (float) Math.sin(phase * 7.3f) * dpf(8f);
+        float midJitter = (float) Math.sin(phase * 7f) * dpf(8f);
         c.drawLine(w * 0.12f, yArc, w * 0.34f, yArc - dpf(10f) + midJitter, bgStrokePaint);
         c.drawLine(w * 0.34f, yArc - dpf(10f) + midJitter, cx, yArc + dpf(6f) - midJitter, bgStrokePaint);
         c.drawLine(cx, yArc + dpf(6f) - midJitter, w * 0.68f, yArc - dpf(8f) + midJitter, bgStrokePaint);
@@ -1161,7 +1166,8 @@ public class EEPetView extends View {
 
     // Lv.14 🌌 黑洞奇點海 — Deep-space singularity core with tilted luminous accretion disk
     private void drawBackdropSingularity(Canvas c, int w, int h, float cx) {
-        drawTwinklingStars(c, w, h, 0xFFE9D5FF, 200);
+        c.drawRect(0f, 0f, w, h, bgAccentPaint);
+        drawTwinklingStars(c, w, h, STARS.length, 0.88f, 0xFFE9D5FF, 200);
         float sy = h * 0.46f;
         float rx = Math.min(w, h) * 0.46f;
         float ry = Math.min(w, h) * 0.14f;
@@ -1192,10 +1198,10 @@ public class EEPetView extends View {
         bgStrokePaint.setColor(Color.argb(125, 253, 224, 71));
         bgStrokePaint.setStrokeWidth(dpf(2.0f));
         c.drawCircle(cx, sy, outerR, bgStrokePaint);
-        // 12 celestial star nodes orbiting the divine sanctuary ring
+        // 12 celestial star nodes (4-fold symmetry via i % 3 == 0 -> phase/4 loops seamlessly)
         bgDetailPaint.setColor(Color.argb(200, 254, 240, 138));
         for (int i = 0; i < 12; i++) {
-            double ang = (i * Math.PI / 6.0) + phase * 0.22f;
+            double ang = (i * Math.PI / 6.0) + phase / 4.0;
             float nx = cx + (float) Math.cos(ang) * outerR;
             float ny = sy + (float) Math.sin(ang) * outerR;
             c.drawCircle(nx, ny, dpf(i % 3 == 0 ? 3.6f : 2.1f), bgDetailPaint);
@@ -1871,13 +1877,20 @@ public class EEPetView extends View {
     }
 
     private void drawTwinklingStars(Canvas c, int w, int h, int count, float maxYFrac) {
-        int n = Math.min(count, STARS.length);
+        drawTwinklingStars(c, w, h, count, maxYFrac, 0xFFF1F5F9, 215);
+    }
+
+    private void drawTwinklingStars(Canvas c, int w, int h, int count, float maxYFrac, int tintRgb, int maxAlpha) {
+        int n = Math.max(0, Math.min(count, STARS.length));
+        int r = Color.red(tintRgb);
+        int g = Color.green(tintRgb);
+        int b = Color.blue(tintRgb);
         for (int i = 0; i < n; i++) {
             float sy = STARS[i][1] * h;
             if (sy > h * maxYFrac) continue;
             float sx = STARS[i][0] * w;
             float twinkle = 0.45f + 0.55f * (float) Math.sin(phase * 2f + STARS[i][3]);
-            bgDetailPaint.setColor(Color.argb((int) (twinkle * 215f), 241, 245, 249));
+            bgDetailPaint.setColor(Color.argb((int) (twinkle * maxAlpha), r, g, b));
             c.drawCircle(sx, sy, dpf(1.25f) * STARS[i][2], bgDetailPaint);
         }
     }
@@ -1946,7 +1959,7 @@ public class EEPetView extends View {
         wingStrokePaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
         c.drawCircle(cx, cy, rInner, wingStrokePaint);
         for (int i = 0; i < 8; i++) {
-            double a = (i * Math.PI / 4.0) + phase * 0.85f;
+            double a = (i * Math.PI / 4.0) + phase / 4.0;
             float nx = cx + (float) Math.cos(a) * rOuter;
             float ny = cy + (float) Math.sin(a) * rOuter;
             armorPaint.setColor(i % 2 == 0 ? 0xFF38BDF8 : 0xFFFDE047);
@@ -1978,7 +1991,7 @@ public class EEPetView extends View {
         wingStrokePaint.setStrokeWidth(Math.max(dpf(1.4f), unit * 0.012f));
         c.drawCircle(cx, cy, rInner, wingStrokePaint);
         for (int i = 0; i < 12; i++) {
-            double a = (i * Math.PI / 6.0) + phase * 0.55f;
+            double a = (i * Math.PI / 6.0) + phase / 6.0;
             float x1 = cx + (float) Math.cos(a) * rInner;
             float y1 = cy + (float) Math.sin(a) * rInner;
             float x2 = cx + (float) Math.cos(a) * (rOuter * 1.12f);
@@ -2608,7 +2621,7 @@ public class EEPetView extends View {
 
     // 13: 🌟 星耀冠冕 (Lv.11) — Floating golden-pink stellar tiara with 3 glowing star gems
     private void drawStellarCrown(Canvas c, float cx, float top, float bw, float bh, float unit) {
-        float y = top - bh * 0.14f + (float) Math.sin(phase * 2.2f) * dpf(2f);
+        float y = top - bh * 0.14f + (float) Math.sin(phase * 2f) * dpf(2f);
         crownPath.reset();
         crownPath.moveTo(cx - bw * 0.30f, y + bh * 0.08f);
         crownPath.lineTo(cx - bw * 0.22f, y - bh * 0.12f);
@@ -2627,10 +2640,9 @@ public class EEPetView extends View {
         c.drawCircle(cx, y - bh * 0.22f, Math.max(dpf(3.2f), unit * 0.032f), armorPaint);
     }
 
-    // 14: ⚡ 聖王雙雷角 (Lv.13) — Swept twin silver-cyan lightning sovereign horns + floating forehead crystal
+    // 14: ⚡ 聖王雙雷角 (Lv.13) — Forehead crystal (swept sovereign horns rendered behind body in pass 3d)
     private void drawSovereignHorns(Canvas c, float left, float top, float right,
                                     float bw, float bh, float unit) {
-        drawCyberHorns(c, left, top, right, bw, bh, 0xFF38BDF8, 0xFFFDE047);
         float cx = (left + right) * 0.5f;
         float cy = top - bh * 0.06f;
         crownPath.reset();

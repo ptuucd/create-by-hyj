@@ -18,7 +18,7 @@ public class BootReceiver extends BroadcastReceiver {
                 || Intent.ACTION_TIME_CHANGED.equals(action)
                 || Intent.ACTION_TIMEZONE_CHANGED.equals(action)
                 || "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED".equals(action)) {
-            ReminderManager.rescheduleAll(context.getApplicationContext());
+            ReminderManager.rescheduleAll(context.getApplicationContext(), true);
             CountdownAlertManager.rescheduleAll(context.getApplicationContext());
             BroadcastNoticeManager.schedulePeriodicPoll(context.getApplicationContext());
             BroadcastPushService.startIfAllowed(context.getApplicationContext());

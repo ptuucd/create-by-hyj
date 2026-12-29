@@ -39,6 +39,20 @@ public final class GamificationSheets {
     public static final int SECTION_QUESTS = 0;
     public static final int SECTION_BADGES = 1;
 
+    private static final java.util.WeakHashMap<Activity, Dialog> ACTIVE_SHEETS =
+            new java.util.WeakHashMap<>();
+
+    private static void registerActiveSheet(Activity activity, Dialog sheet) {
+        if (activity == null || sheet == null) return;
+        Dialog prev = ACTIVE_SHEETS.put(activity, sheet);
+        if (prev != null && prev != sheet && prev.isShowing()) {
+            try {
+                prev.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private GamificationSheets() {
     }
 
@@ -49,9 +63,11 @@ public final class GamificationSheets {
         GamificationManager.ensureInitialized(activity);
 
         final Handler handler = new Handler(Looper.getMainLooper());
+        final AnimatorSet[] activeShakeAnim = {null};
         final Dialog sheet = new Dialog(activity,
                 dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
         sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        registerActiveSheet(activity, sheet);
 
         LinearLayout outerRoot = new LinearLayout(activity);
         outerRoot.setOrientation(LinearLayout.VERTICAL);
@@ -209,11 +225,14 @@ public final class GamificationSheets {
         for (int i = 0; i < drawButtons.length; i++) {
             Button b = drawButtons[i];
             b.setSingleLine(true);
-            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            b.setPadding(dp(activity, 6), dp(activity, 11), dp(activity, 6), dp(activity, 11));
+            b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            b.setPadding(dp(activity, 4), dp(activity, 11), dp(activity, 4), dp(activity, 11));
             LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             if (i < drawButtons.length - 1) {
-                bLp.rightMargin = dp(activity, 7);
+                bLp.rightMargin = dp(activity, 6);
             }
             drawRow.addView(b, bLp);
         }
@@ -413,9 +432,13 @@ public final class GamificationSheets {
                     0f, -16f, 16f, -14f, 14f, -10f, 10f, 0f);
             ObjectAnimator scaleX = ObjectAnimator.ofFloat(bigEmojiTv, "scaleX", 1f, 1.25f, 0.92f, 1.30f, 1f);
             ObjectAnimator scaleY = ObjectAnimator.ofFloat(bigEmojiTv, "scaleY", 1f, 0.88f, 1.22f, 0.90f, 1f);
+            if (activeShakeAnim[0] != null) {
+                try { activeShakeAnim[0].cancel(); } catch (Throwable ignored) {}
+            }
             AnimatorSet anim = new AnimatorSet();
             anim.playTogether(shake, scaleX, scaleY);
             anim.setDuration(620L);
+            activeShakeAnim[0] = anim;
             anim.start();
 
             handler.postDelayed(() -> {
@@ -647,7 +670,13 @@ public final class GamificationSheets {
 
         refreshUiRef[0].run();
 
-        sheet.setOnDismissListener(d -> handler.removeCallbacksAndMessages(null));
+        sheet.setOnDismissListener(d -> {
+            handler.removeCallbacksAndMessages(null);
+            if (activeShakeAnim[0] != null) {
+                try { activeShakeAnim[0].cancel(); } catch (Throwable ignored) {}
+                activeShakeAnim[0] = null;
+            }
+        });
         sheet.setContentView(BottomSheetDragHelper.wrap(sheet, outerRoot, true));
         Window w = sheet.getWindow();
         if (w != null) {
@@ -656,6 +685,7 @@ public final class GamificationSheets {
             int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.88f);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxH);
         }
+        BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
         sheet.show();
     }
 
@@ -776,6 +806,7 @@ public final class GamificationSheets {
 
         renderRef[0].run();
 
+        registerActiveSheet(activity, sheet);
         sheet.setContentView(BottomSheetDragHelper.wrap(sheet, outerRoot, true));
         Window w = sheet.getWindow();
         if (w != null) {
@@ -784,6 +815,7 @@ public final class GamificationSheets {
             int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.86f);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxH);
         }
+        BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
         sheet.show();
     }
 

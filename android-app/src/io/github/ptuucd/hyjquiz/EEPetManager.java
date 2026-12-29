@@ -532,8 +532,9 @@ public final class EEPetManager {
         if (dailyUsedCount >= MAX_DAILY_PAT_REWARDS) {
             return new TapRewardDecision(false, 0, 0, 0, true, burstTapsInWindow >= 4);
         }
-        long elapsed = (lastRewardMs > 0L) ? Math.max(0L, nowMs - lastRewardMs) : PAT_REWARD_COOLDOWN_MS;
-        if (lastRewardMs > 0L && elapsed < PAT_REWARD_COOLDOWN_MS) {
+        boolean clockRolledBack = lastRewardMs > 0L && nowMs < lastRewardMs;
+        long elapsed = (lastRewardMs > 0L && !clockRolledBack) ? (nowMs - lastRewardMs) : PAT_REWARD_COOLDOWN_MS;
+        if (lastRewardMs > 0L && !clockRolledBack && elapsed < PAT_REWARD_COOLDOWN_MS) {
             int remSec = (int) Math.ceil((PAT_REWARD_COOLDOWN_MS - elapsed) / 1000.0);
             return new TapRewardDecision(false, 0, 0, Math.max(1, remSec), false, burstTapsInWindow >= 4);
         }
@@ -927,7 +928,7 @@ public final class EEPetManager {
             int chargeGain = correct ? (combo.comboTier >= 2 ? 4 : 2) : 1;
             int awarded = 0;
 
-            boolean cooldownOk = (lastQuizMs == 0L) || (now - lastQuizMs >= QUIZ_ANSWER_COOLDOWN_MS);
+            boolean cooldownOk = (lastQuizMs == 0L) || (now < lastQuizMs) || (now - lastQuizMs >= QUIZ_ANSWER_COOLDOWN_MS);
             if (cooldownOk && todayEarned < MAX_DAILY_QUIZ_EXP) {
                 awarded = Math.min(desiredExp, MAX_DAILY_QUIZ_EXP - todayEarned);
                 int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
@@ -996,7 +997,7 @@ public final class EEPetManager {
 
             long winStart = prefs.getLong(KEY_RECENT_TAP_WINDOW_MS, 0L);
             int burst = prefs.getInt(KEY_RECENT_TAP_BURST, 0);
-            if (now - winStart > 6_000L) {
+            if (now < winStart || now - winStart > 6_000L) {
                 winStart = now;
                 burst = 1;
             } else {
@@ -1146,10 +1147,10 @@ public final class EEPetManager {
             if (petAppearanceJson != null && !petAppearanceJson.trim().isEmpty()) {
                 try {
                     org.json.JSONObject app = new org.json.JSONObject(petAppearanceJson.trim());
-                    if (app.has("color")) ed.putInt(KEY_COLOR_THEME, clamp(app.optInt("color", 0), 0, 12));
+                    if (app.has("color")) ed.putInt(KEY_COLOR_THEME, clamp(app.optInt("color", 0), 0, COLOR_THEME_NAMES.length - 1));
                     if (app.has("bg")) ed.putInt(KEY_BACKGROUND_STYLE, clamp(app.optInt("bg", 0), 0, MAX_BACKDROP_ID));
-                    if (app.has("head")) ed.putInt(KEY_HEAD_STYLE, clamp(app.optInt("head", 0), 0, 20));
-                    if (app.has("back")) ed.putInt(KEY_BACK_STYLE, clamp(app.optInt("back", 0), 0, 20));
+                    if (app.has("head")) ed.putInt(KEY_HEAD_STYLE, clamp(app.optInt("head", 0), 0, HEAD_STYLE_NAMES.length - 1));
+                    if (app.has("back")) ed.putInt(KEY_BACK_STYLE, clamp(app.optInt("back", 0), 0, BACK_STYLE_NAMES.length - 1));
                     if (app.has("form")) ed.putInt(KEY_EQUIPPED_FORM_LV, clamp(app.optInt("form", 0), 0, MAX_LEVEL));
                 } catch (Throwable ignored) {
                 }

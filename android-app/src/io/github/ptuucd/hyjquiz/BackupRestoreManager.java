@@ -367,6 +367,12 @@ public final class BackupRestoreManager {
      * so unchanged state never triggers redundant uploads, and encrypts with Schema v2 AES-256-GCM.
      */
     static CloudStateExport exportLocalStateForCloud(Context ctx, String overrideAccountId) throws Exception {
+        return exportLocalStateForCloud(ctx, overrideAccountId, true);
+    }
+
+    static CloudStateExport exportLocalStateForCloud(Context ctx, String overrideAccountId,
+                                                     boolean flushStudySession) throws Exception {
+        if (ctx == null) throw new IllegalArgumentException("Context is null");
         String rawId = (overrideAccountId != null && !overrideAccountId.trim().isEmpty())
                 ? overrideAccountId
                 : getActiveAccountId(ctx);
@@ -376,7 +382,9 @@ public final class BackupRestoreManager {
         }
         String accountLabel = getActiveAccountLabel(ctx);
 
-        StudyStatsManager.flushActiveSession(ctx);
+        if (flushStudySession) {
+            StudyStatsManager.flushActiveSession(ctx);
+        }
 
         Map<String, Map<String, Object>> allPrefs = new LinkedHashMap<>();
         JSONObject summary = new JSONObject();
@@ -410,15 +418,41 @@ public final class BackupRestoreManager {
                                     }
                                 }
                                 if ("hyj_fun_arcade_prefs".equals(prefName)) {
-                                    if (v instanceof Integer && ((Integer) v) > 0) meaningful = true;
-                                    else if (v instanceof Long && ((Long) v) > 0L) meaningful = true;
-                                    else if (v instanceof String && ((String) v).trim().length() > 2) meaningful = true;
+                                    // Ignore fresh-install starter welcome gift (coins == 40, initialized flags, default widget skins "[0]")
+                                    if ("arcade_coins".equals(k)) {
+                                        if (v instanceof Integer && ((Integer) v) != 40 && ((Integer) v) > 0) meaningful = true;
+                                    } else if ("arcade_initialized_v170".equals(k) || "welcome_coins_v170".equals(k)
+                                            || "unlocked_widget_skins_json".equals(k)) {
+                                        if ("unlocked_widget_skins_json".equals(k) && v instanceof String) {
+                                            String s = ((String) v).trim();
+                                            if (s.length() > 3 && !"[0]".equals(s)) meaningful = true;
+                                        }
+                                    } else {
+                                        if (v instanceof Integer && ((Integer) v) > 0) meaningful = true;
+                                        else if (v instanceof Long && ((Long) v) > 0L) meaningful = true;
+                                        else if (v instanceof String && ((String) v).trim().length() > 2
+                                                && !"[]".equals(((String) v).trim()) && !"{}".equals(((String) v).trim())) {
+                                            meaningful = true;
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                     allPrefs.put(prefName, filtered);
                 }
+
+                // Read arcade/gamification values passively so export never mutates prefs via ensureInitialized()
+                SharedPreferences arcadeSp = ctx.getSharedPreferences("hyj_fun_arcade_prefs", Context.MODE_PRIVATE);
+                int passiveCoins = arcadeSp.contains("arcade_coins") ? Math.max(0, arcadeSp.getInt("arcade_coins", 0)) : 40;
+                int passiveFreeCandy = Math.max(0, arcadeSp.getInt("free_candy_count", 0));
+                int passiveBossKills = Math.max(0, arcadeSp.getInt("boss_total_kills", 0));
+                int passiveDecorMask = FunArcadeManager.getOwnedDecorMask(ctx);
+                String passiveWidgetSkinsJson = FunArcadeManager.getUnlockedWidgetSkinsSummaryJson(ctx);
+
+                SharedPreferences gamSp = ctx.getSharedPreferences("hyj_gamification_prefs", Context.MODE_PRIVATE);
+                int passiveGachaTickets = gamSp.contains("gacha_tickets")
+                        ? Math.max(0, gamSp.getInt("gacha_tickets", 0)) : 1;
 
                 EEPetManager.PetState pet = EEPetManager.getState(ctx);
                 StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(ctx);
@@ -431,19 +465,19 @@ public final class BackupRestoreManager {
                 summary.put("petName", pet.name);
                 summary.put("petLevel", pet.level);
                 summary.put("petExp", pet.totalExp);
-                summary.put("coins", FunArcadeManager.getCoins(ctx));
-                summary.put("freeCandyCount", FunArcadeManager.getFreeCandyCount(ctx));
-                summary.put("bossTotalKills", FunArcadeManager.getBossTotalKills(ctx));
+                summary.put("coins", passiveCoins);
+                summary.put("freeCandyCount", passiveFreeCandy);
+                summary.put("bossTotalKills", passiveBossKills);
                 summary.put("unlockedLootCount", lootCount);
                 summary.put("unlockedBadgeCount", badgeCount);
                 summary.put("bestStreak", stats.bestStreak);
                 summary.put("countdownCount", countdownCount);
                 summary.put("noteCount", noteCount);
-                summary.put("gachaTickets", GamificationManager.getGachaTickets(ctx));
+                summary.put("gachaTickets", passiveGachaTickets);
                 summary.put("unlockedBadgesJson", GamificationManager.getUnlockedBadgesSummaryJson(ctx));
                 summary.put("unlockedLootJson", GamificationManager.getUnlockedLootSummaryJson(ctx));
-                summary.put("unlockedWidgetSkinsJson", FunArcadeManager.getUnlockedWidgetSkinsSummaryJson(ctx));
-                summary.put("ownedDecorMask", FunArcadeManager.getOwnedDecorMask(ctx));
+                summary.put("unlockedWidgetSkinsJson", passiveWidgetSkinsJson);
+                summary.put("ownedDecorMask", passiveDecorMask);
                 summary.put("petAppearanceJson", EEPetManager.getAppearanceSummaryJson(ctx));
 
                 SharedPreferences hubSp = ctx.getSharedPreferences("hyj_study_hub_prefs", Context.MODE_PRIVATE);
@@ -453,8 +487,12 @@ public final class BackupRestoreManager {
                 summary.put("weeklyTimetableJson", hubSp.getString("weekly_timetable_json", "[]"));
                 summary.put("stickyNotesJson", hubSp.getString("sticky_notes_json", "[]"));
 
-                if (pet.totalExp > 0 || pet.level > 1 || stats.totalCheckInDays > 0 || stats.bestStreak > 0
-                        || lootCount > 0 || badgeCount > 0 || countdownCount > 0 || noteCount > 0) {
+                // Fresh install onSessionResume sets totalCheckInDays=1, bestStreak=1, totalExp=15 (day-1 check-in bonus).
+                // Require progress genuinely beyond fresh-install launch defaults so reinstalls auto-restore cleanly!
+                if (pet.level > 1 || pet.totalExp > 15 || stats.totalCheckInDays > 1 || stats.bestStreak > 1
+                        || stats.totalMinutes > 0 || lootCount > 0 || badgeCount > 0
+                        || countdownCount > 0 || noteCount > 0 || passiveDecorMask > 0
+                        || passiveBossKills > 0 || passiveFreeCandy > 0 || passiveGachaTickets > 1) {
                     meaningful = true;
                 }
             }
@@ -628,7 +666,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.9.5");
+        root.put("appVersion", appVersion != null ? appVersion : "1.9.6");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);
@@ -1370,7 +1408,7 @@ public final class BackupRestoreManager {
                 Thread worker = new Thread(() -> {
                     Throwable err = null;
                     try {
-                        applyBackup(appCtx, backup);
+                        CloudSyncManager.applyBackupSuppressed(appCtx, backup);
                     } catch (Throwable t) {
                         err = t;
                     }

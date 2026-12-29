@@ -123,7 +123,8 @@ public final class DiscordMarkdown {
         String p = prefix != null ? prefix : "";
         if (raw == null || raw.isEmpty()) return p;
         if (!mayContainMarkup(raw)) return p + raw;
-        CharSequence body = renderInternal(raw, true);
+        boolean inlineFirstQuote = !p.isEmpty() && !p.endsWith("\n");
+        CharSequence body = renderInternal(raw, true, inlineFirstQuote);
         if (p.isEmpty()) return body;
         SpannableStringBuilder sb = new SpannableStringBuilder(p);
         sb.append(body);
@@ -135,10 +136,14 @@ public final class DiscordMarkdown {
      * without large font-size or fixed background spans so OS light & dark notification shades stay crisp.
      */
     public static CharSequence renderNotification(String raw) {
-        return renderInternal(raw, false);
+        return renderInternal(raw, false, false);
     }
 
     private static CharSequence renderInternal(String raw, boolean allowRichLayoutSpans) {
+        return renderInternal(raw, allowRichLayoutSpans, false);
+    }
+
+    private static CharSequence renderInternal(String raw, boolean allowRichLayoutSpans, boolean inlineFirstLineQuote) {
         if (raw == null || raw.isEmpty()) return "";
         if (!mayContainMarkup(raw)) return raw;
         List<Line> lines;
@@ -150,7 +155,7 @@ public final class DiscordMarkdown {
         SpannableStringBuilder sb = new SpannableStringBuilder();
         for (int li = 0; li < lines.size(); li++) {
             Line line = lines.get(li);
-            if (li > 0) sb.append('\n');
+            boolean hasNextLine = (li < lines.size() - 1);
             int lineStart = sb.length();
             if (line.type == T_HR) {
                 sb.append("──────────────");
@@ -158,12 +163,15 @@ public final class DiscordMarkdown {
                     sb.setSpan(new ForegroundColorSpan(Color.parseColor("#94A3B8")), lineStart, sb.length(),
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
+                if (hasNextLine) sb.append('\n');
                 continue;
             }
+            boolean useParagraphQuoteSpan = (line.type == T_QUOTE && allowRichLayoutSpans
+                    && !(li == 0 && inlineFirstLineQuote));
             if (line.type == T_BULLET) {
                 for (int k = 0; k < line.indent; k++) sb.append("  ");
                 sb.append("•  ");
-            } else if (line.type == T_QUOTE && !allowRichLayoutSpans) {
+            } else if (line.type == T_QUOTE && !useParagraphQuoteSpan) {
                 sb.append("▎ ");
             }
             int contentStart = sb.length();
@@ -206,7 +214,13 @@ public final class DiscordMarkdown {
                     sb.setSpan(new RelativeSizeSpan(size), contentStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 sb.setSpan(new StyleSpan(Typeface.BOLD), contentStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            } else if (line.type == T_QUOTE && end > lineStart && allowRichLayoutSpans) {
+            }
+            // Append trailing '\n' BEFORE applying ParagraphStyle (QuoteBarSpan) so span ends at a legal paragraph boundary
+            if (hasNextLine) {
+                sb.append('\n');
+            }
+            int paraEnd = sb.length();
+            if (useParagraphQuoteSpan && end > lineStart) {
                 float density = 2.5f;
                 try {
                     density = Resources.getSystem().getDisplayMetrics().density;
@@ -215,7 +229,7 @@ public final class DiscordMarkdown {
                 int stripePx = Math.max(3, Math.round(3f * density));
                 int gapPx = Math.max(8, Math.round(8f * density));
                 sb.setSpan(new QuoteBarSpan(Color.parseColor("#3B82F6"), stripePx, gapPx),
-                        lineStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        lineStart, paraEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
         return sb;

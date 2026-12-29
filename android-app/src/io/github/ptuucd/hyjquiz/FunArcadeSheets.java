@@ -1765,7 +1765,7 @@ public final class FunArcadeSheets {
     // ==================== Shared Native Bottom Sheet UI Helpers ====================
 
     private static void maybeHaptic(Context ctx, View v) {
-        if (v != null && SoundFxManager.isHapticsEnabled(ctx)) {
+        if (v != null && SoundFxManager.shouldVibrate(ctx)) {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         }
     }
@@ -1927,10 +1927,11 @@ public final class FunArcadeSheets {
         btn.setAllCaps(false);
         btn.setText(label);
         btn.setTextColor(Color.WHITE);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
-        btn.setMinHeight(0);
-        btn.setMinimumHeight(0);
+        btn.setMinHeight(dp(activity, 42));
+        btn.setMinimumHeight(dp(activity, 42));
+        btn.setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8));
         btn.setStateListAnimator(null);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(colorHex));
@@ -1944,10 +1945,11 @@ public final class FunArcadeSheets {
         btn.setAllCaps(false);
         btn.setText(label);
         btn.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#1E293B"));
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
-        btn.setMinHeight(0);
-        btn.setMinimumHeight(0);
+        btn.setMinHeight(dp(activity, 42));
+        btn.setMinimumHeight(dp(activity, 42));
+        btn.setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8));
         btn.setStateListAnimator(null);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(dark ? "#1E293B" : "#F8FAFC"));

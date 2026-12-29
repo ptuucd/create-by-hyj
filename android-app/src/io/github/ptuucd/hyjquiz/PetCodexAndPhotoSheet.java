@@ -355,12 +355,6 @@ public final class PetCodexAndPhotoSheet {
             int textPrimary = Color.parseColor(darkMode ? "#F8FAFC" : "#0F172A");
             int textMuted = Color.parseColor(darkMode ? "#94A3B8" : "#64748B");
 
-            Paint headP = new Paint(Paint.ANTI_ALIAS_FLAG);
-            headP.setColor(textPrimary);
-            headP.setTextSize(42f);
-            headP.setTypeface(Typeface.DEFAULT_BOLD);
-            c.drawText("📸 " + pet.name + " 的秘密基地", 74f, 114f, headP);
-
             String lvBadge = "Lv." + pet.level + " / " + EEPetManager.MAX_LEVEL;
             Paint lvTextP = new Paint(Paint.ANTI_ALIAS_FLAG);
             lvTextP.setColor(Color.WHITE);
@@ -368,6 +362,26 @@ public final class PetCodexAndPhotoSheet {
             lvTextP.setTypeface(Typeface.DEFAULT_BOLD);
             float lw = lvTextP.measureText(lvBadge) + 38f;
             RectF lvRect = new RectF(W - 74f - lw, 76f, W - 74f, 124f);
+
+            Paint headP = new Paint(Paint.ANTI_ALIAS_FLAG);
+            headP.setColor(textPrimary);
+            headP.setTypeface(Typeface.DEFAULT_BOLD);
+            String titleStr = "📸 " + pet.name + " 的秘密基地";
+            float maxTitleW = Math.max(200f, lvRect.left - 74f - 20f);
+            float titleSize = 42f;
+            headP.setTextSize(titleSize);
+            while (titleSize > 24f && headP.measureText(titleStr) > maxTitleW) {
+                titleSize -= 2f;
+                headP.setTextSize(titleSize);
+            }
+            if (headP.measureText(titleStr) > maxTitleW) {
+                while (titleStr.length() > 4 && headP.measureText(titleStr + "…") > maxTitleW) {
+                    titleStr = titleStr.substring(0, titleStr.length() - 1);
+                }
+                titleStr = titleStr + "…";
+            }
+            c.drawText(titleStr, 74f, 114f, headP);
+
             Paint lvBgP = new Paint(Paint.ANTI_ALIAS_FLAG);
             lvBgP.setShader(new LinearGradient(lvRect.left, lvRect.top, lvRect.right, lvRect.bottom,
                     Color.parseColor(pet.level >= 11 ? "#D97706" : "#2563EB"),

@@ -130,16 +130,54 @@ public final class HYJTimetableWidgetProvider extends AppWidgetProvider {
         });
     }
 
+    private static final String PREFS_TT_GEN = "hyj_timetable_widget_gen";
+
     @Override
     public void onDeleted(Context context, int[] appWidgetIds) {
         if (context == null || appWidgetIds == null) return;
         final Context appCtx = context.getApplicationContext();
-        for (int id : appWidgetIds) {
-            synchronized (ACTIVE_GEN) {
-                ACTIVE_GEN.remove(id);
+        WORKER.execute(() -> {
+            android.content.SharedPreferences.Editor ed =
+                    appCtx.getSharedPreferences(PREFS_TT_GEN, Context.MODE_PRIVATE).edit();
+            for (int id : appWidgetIds) {
+                synchronized (ACTIVE_GEN) {
+                    ACTIVE_GEN.remove(id);
+                }
+                ed.remove("gen_" + id);
+                WidgetFrameProvider.deleteAllFramesForWidget(appCtx, id);
             }
-            WidgetFrameProvider.deleteAllFramesForWidget(appCtx, id);
-        }
+            ed.apply();
+        });
+    }
+
+    @Override
+    public void onDisabled(Context context) {
+        super.onDisabled(context);
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
+        final PendingResult pr = goAsync();
+        WORKER.execute(() -> {
+            try {
+                synchronized (ACTIVE_GEN) {
+                    ACTIVE_GEN.clear();
+                }
+                appCtx.getSharedPreferences(PREFS_TT_GEN, Context.MODE_PRIVATE).edit().clear().apply();
+                java.util.Set<Integer> keepIds = new java.util.HashSet<>();
+                AppWidgetManager mgr = AppWidgetManager.getInstance(appCtx);
+                if (mgr != null) {
+                    int[] homeIds = mgr.getAppWidgetIds(new ComponentName(appCtx, HYJHomeWidgetProvider.class));
+                    if (homeIds != null) for (int id : homeIds) keepIds.add(id);
+                    int[] ttIds = mgr.getAppWidgetIds(new ComponentName(appCtx, HYJTimetableWidgetProvider.class));
+                    if (ttIds != null) for (int id : ttIds) keepIds.add(id);
+                }
+                WidgetFrameProvider.deleteFramesExceptActiveWidgets(appCtx, keepIds);
+            } catch (Throwable ignored) {
+            } finally {
+                if (pr != null) {
+                    try { pr.finish(); } catch (Throwable ignored) {}
+                }
+            }
+        });
     }
 
     public static void requestUpdate(Context ctx) {
@@ -172,12 +210,18 @@ public final class HYJTimetableWidgetProvider extends AppWidgetProvider {
         Bitmap bmp = null;
         try {
             Bundle opts = mgr.getAppWidgetOptions(appWidgetId);
-            int minWdp = opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320) : 320;
-            int minHdp = opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 240) : 240;
-            if (minWdp < 160) minWdp = 320;
-            if (minHdp < 100) minHdp = 240;
+            boolean landscape = appCtx.getResources().getConfiguration().orientation
+                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+            int minW = opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320) : 320;
+            int maxW = opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minW) : minW;
+            int minH = opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 240) : 240;
+            int maxH = opts != null ? opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minH) : minH;
+            int wDp = landscape ? (maxW > 0 ? maxW : minW) : minW;
+            int hDp = landscape ? minH : (maxH > 0 ? maxH : minH);
+            if (wDp < 160) wDp = 320;
+            if (hDp < 100) hDp = 240;
 
-            float aspect = Math.max(0.45f, Math.min(1.85f, (float) minHdp / (float) minWdp));
+            float aspect = Math.max(0.45f, Math.min(1.85f, (float) hDp / (float) wDp));
             int bmpW = 960;
             int bmpH = Math.max(520, Math.min(1480, Math.round(bmpW * aspect)));
 
@@ -187,26 +231,19 @@ public final class HYJTimetableWidgetProvider extends AppWidgetProvider {
             bmp = renderTimetableBitmap(slots, bmpW, bmpH, darkMode);
 
             RemoteViews views = new RemoteViews(appCtx.getPackageName(), R.layout.widget_hyj_timetable);
+            android.content.SharedPreferences genSp = appCtx.getSharedPreferences(PREFS_TT_GEN, Context.MODE_PRIVATE);
             long prevGen;
             long newGen = System.currentTimeMillis() * 100L + (GEN_SEQ.incrementAndGet() % 100L);
             synchronized (ACTIVE_GEN) {
                 Long prev = ACTIVE_GEN.get(appWidgetId);
-                prevGen = prev != null ? prev : -1L;
+                prevGen = prev != null ? prev : genSp.getLong("gen_" + appWidgetId, -1L);
                 ACTIVE_GEN.put(appWidgetId, newGen);
             }
+            genSp.edit().putLong("gen_" + appWidgetId, newGen).apply();
 
             Uri uri = WidgetFrameProvider.writeFramePng(appCtx, appWidgetId, newGen, 0, bmp);
             if (uri != null) {
                 views.setImageViewUri(R.id.timetable_widget_img, uri);
-                final long keepGen = newGen;
-                WidgetFrameProvider.pruneWidgetFrames(appCtx, appWidgetId, keepGen, prevGen);
-                MAIN_HANDLER.postDelayed(() -> {
-                    synchronized (ACTIVE_GEN) {
-                        Long cur = ACTIVE_GEN.get(appWidgetId);
-                        if (cur == null || cur != keepGen) return;
-                    }
-                    WidgetFrameProvider.pruneWidgetFrames(appCtx, appWidgetId, keepGen, -1L);
-                }, 4000L);
             } else {
                 views.setImageViewBitmap(R.id.timetable_widget_img, bmp);
             }
@@ -221,7 +258,20 @@ public final class HYJTimetableWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(R.id.timetable_widget_root, openPi);
             views.setOnClickPendingIntent(R.id.timetable_widget_img, openPi);
 
+            // Deliver new URI BEFORE pruning obsolete PNG frames
             mgr.updateAppWidget(appWidgetId, views);
+
+            if (uri != null) {
+                final long keepGen = newGen;
+                WidgetFrameProvider.pruneWidgetFrames(appCtx, appWidgetId, keepGen, prevGen);
+                MAIN_HANDLER.postDelayed(() -> WORKER.execute(() -> {
+                    synchronized (ACTIVE_GEN) {
+                        Long cur = ACTIVE_GEN.get(appWidgetId);
+                        if (cur == null || cur != keepGen) return;
+                    }
+                    WidgetFrameProvider.pruneWidgetFrames(appCtx, appWidgetId, keepGen, -1L);
+                }), 4000L);
+            }
         } catch (Throwable ignored) {
         } finally {
             if (bmp != null && !bmp.isRecycled()) {

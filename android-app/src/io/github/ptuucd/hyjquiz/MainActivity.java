@@ -650,7 +650,9 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, "已隱藏寫題陪伴寵物，可至工具或寵物頁重新開啟", Toast.LENGTH_SHORT).show();
                     });
 
-            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, false));
+            ScrollView quickScroll = new ScrollView(this);
+            quickScroll.addView(root);
+            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, quickScroll, false));
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -1116,19 +1118,20 @@ public class MainActivity extends Activity {
 
             scroll.addView(root);
             outerRoot.addView(scroll, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
             sheet.setOnDismissListener(d -> {
                 if (!reopeningForTheme[0] && nativeNavBar != null) {
                     nativeNavBar.setActiveTab(NativeNavBarView.TAB_HOME);
                 }
             });
-            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, outerRoot, false));
+            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, outerRoot, true));
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 w.setGravity(Gravity.BOTTOM);
-                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.86f);
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxH);
             }
             if (isFinishing() || isDestroyed()) return;
             trackDialog(sheet);
@@ -1167,13 +1170,13 @@ public class MainActivity extends Activity {
             canvas.restore();
 
             if (scratchpadOverlay != null
-                    && (scratchpadOverlay.getVisibility() == View.VISIBLE || scratchpadOverlay.hasStrokes())
+                    && scratchpadOverlay.getVisibility() == View.VISIBLE
                     && scratchpadOverlay.getWidth() > 0 && scratchpadOverlay.getHeight() > 0) {
                 float sx = outW / (float) scratchpadOverlay.getWidth();
                 float sy = outH / (float) scratchpadOverlay.getHeight();
                 canvas.save();
                 canvas.scale(sx, sy);
-                scratchpadOverlay.drawCanvasOnly(canvas);
+                scratchpadOverlay.drawInkForComposite(canvas);
                 canvas.restore();
             }
 
@@ -1271,13 +1274,13 @@ public class MainActivity extends Activity {
             // 2. Composite clean scratchpad canvas (grid + ink strokes only, zero floating buttons!)
             boolean drewInk = false;
             if (includeScratchpad && scratchpadOverlay != null
-                    && (scratchpadOverlay.getVisibility() == View.VISIBLE || scratchpadOverlay.hasStrokes())
+                    && scratchpadOverlay.getVisibility() == View.VISIBLE
                     && scratchpadOverlay.getWidth() > 0 && scratchpadOverlay.getHeight() > 0) {
                 float sx = outW / (float) scratchpadOverlay.getWidth();
                 float sy = outH / (float) scratchpadOverlay.getHeight();
                 canvas.save();
                 canvas.scale(sx, sy);
-                scratchpadOverlay.drawCanvasOnly(canvas);
+                scratchpadOverlay.drawInkForComposite(canvas);
                 canvas.restore();
                 drewInk = scratchpadOverlay.hasStrokes();
             }
@@ -1894,7 +1897,8 @@ public class MainActivity extends Activity {
 
         row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Switch sw = new Switch(this);
+        Switch sw = new Switch(new android.view.ContextThemeWrapper(
+                this, dark ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light));
         sw.setChecked(initialChecked);
         sw.setOnCheckedChangeListener((buttonView, isChecked) -> callback.onChanged(isChecked));
         row.addView(sw);
@@ -2055,7 +2059,7 @@ public class MainActivity extends Activity {
         container.setOrientation(LinearLayout.VERTICAL);
         container.setGravity(Gravity.CENTER);
         int pad = dp(24);
-        container.setPadding(pad, pad, pad, pad);
+        container.setPadding(pad, pad, pad, dp(96));
 
         errorCard = new LinearLayout(this);
         errorCard.setOrientation(LinearLayout.VERTICAL);
@@ -2176,7 +2180,15 @@ public class MainActivity extends Activity {
 
     private void setupInsets() {
         if (Build.VERSION.SDK_INT >= 30) {
-            Api30Helper.attachRootInsets(rootLayout, topInsetSpacer, bottomInsetSpacer, contentFrame);
+            Api30Helper.attachRootInsets(rootLayout, topInsetSpacer, bottomInsetSpacer, contentFrame, imeVisible -> {
+                if (nativeNavBar == null) return;
+                if (imeVisible) {
+                    nativeNavBar.setVisibility(View.GONE);
+                } else if (customView == null && splashDismissed
+                        && (scratchpadOverlay == null || scratchpadOverlay.getVisibility() != View.VISIBLE)) {
+                    nativeNavBar.setVisibility(View.VISIBLE);
+                }
+            });
         }
     }
 
@@ -2273,10 +2285,15 @@ public class MainActivity extends Activity {
             });
         }
 
+        private long lastQuizAnswerBridgeMs = 0L;
+
         @JavascriptInterface
         public void onQuizAnswer(boolean correct) {
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
+                long nowMs = android.os.SystemClock.elapsedRealtime();
+                if (nowMs - lastQuizAnswerBridgeMs < 300L) return;
+                lastQuizAnswerBridgeMs = nowMs;
                 if (floatingPetOverlay != null && floatingPetOverlay.getVisibility() == View.VISIBLE) {
                     floatingPetOverlay.onQuizAnswered(correct);
                 } else {
@@ -2399,8 +2416,8 @@ public class MainActivity extends Activity {
                .append("body.hyj-has-dock{padding-bottom:148px !important;}")
                .append(".hyj-sync-dock{bottom:84px !important;right:12px !important;}")
                .append(".hyj-sync-toast{bottom:138px !important;right:12px !important;}")
-               .append(".hyj-auth-backdrop,.hyj-notice-backdrop{padding:16px 14px 92px !important;box-sizing:border-box !important;}")
-               .append(".hyj-auth-card{max-height:calc(100vh - 112px) !important;overflow-y:auto !important;}")
+               .append(".hyj-auth-backdrop,.hyj-notice-backdrop,.modal-backdrop{padding:16px 14px 92px !important;box-sizing:border-box !important;}")
+               .append(".hyj-auth-card,.modal-box{max-height:calc(100vh - 112px) !important;overflow-y:auto !important;}")
                .append("button,.btn,.cat-btn,.header-btn,.bookmark-btn{-webkit-user-select:none;user-select:none;}");
 
             // Portal homepage ONLY — never hijack quiz sub-page headers (.app-header) or semantic .btn variants!
@@ -2811,13 +2828,13 @@ public class MainActivity extends Activity {
                         + ".badge-new{background:rgba(16,185,129,0.18) !important;color:#6EE7B7 !important;border:1px solid rgba(52,211,153,0.28) !important;}"
                         + ".badge-score-warn{background:rgba(220,38,38,0.22) !important;color:#FCA5A5 !important;border:1px solid rgba(248,113,113,0.45) !important;}"
                         + "[style*='254, 240, 138'],[style*='254,240,138'],[style*='fef08a'],[style*='FEF08A']{background-color:rgba(250,204,21,0.18) !important;color:#FDE68A !important;padding:1px 5px !important;border-radius:5px !important;}"
-                        + "[style*='255, 255, 255'],[style*='255,255,255']{background-color:transparent !important;}"
-                        + "[style*='133, 133, 133'],[style*='133,133,133']{color:#94A3B8 !important;}"
-                        + "[style*='37, 99, 235'],[style*='37,99,235']{color:#60A5FA !important;}"
-                        + "[style*='220, 38, 38'],[style*='220,38,38']{color:#F87171 !important;}"
-                        + "[style*='124, 58, 237'],[style*='124,58,237']{color:#C084FC !important;}"
-                        + "[style*='22, 163, 74'],[style*='22,163,74']{color:#4ADE80 !important;}"
-                        + "[style*='217, 119, 6'],[style*='217,119,6']{color:#FBBF24 !important;}"
+                        + "[style*='background-color: rgb(255, 255, 255)']:not(#hyj-home-countdown):not(#hyj-home-countdown *),[style*='background-color:rgb(255,255,255)']:not(#hyj-home-countdown):not(#hyj-home-countdown *){background-color:transparent !important;}"
+                        + "[style*='color: rgb(133, 133, 133)']:not(#hyj-home-countdown):not(#hyj-home-countdown *),[style*='color:rgb(133,133,133)']:not(#hyj-home-countdown):not(#hyj-home-countdown *){color:#94A3B8 !important;}"
+                        + "[style*='color: rgb(37, 99, 235)']:not(#hyj-home-countdown):not(#hyj-home-countdown *),[style*='color:rgb(37,99,235)']:not(#hyj-home-countdown):not(#hyj-home-countdown *){color:#60A5FA !important;}"
+                        + "[style*='color: rgb(220, 38, 38)']:not(#hyj-home-countdown):not(#hyj-home-countdown *),[style*='color:rgb(220,38,38)']:not(#hyj-home-countdown):not(#hyj-home-countdown *){color:#F87171 !important;}"
+                        + "[style*='color: rgb(124, 58, 237)']:not(#hyj-home-countdown):not(#hyj-home-countdown *),[style*='color:rgb(124,58,237)']:not(#hyj-home-countdown):not(#hyj-home-countdown *){color:#C084FC !important;}"
+                        + "[style*='color: rgb(22, 163, 74)']:not(#hyj-home-countdown):not(#hyj-home-countdown *),[style*='color:rgb(22,163,74)']:not(#hyj-home-countdown):not(#hyj-home-countdown *){color:#4ADE80 !important;}"
+                        + "[style*='color: rgb(217, 119, 6)']:not(#hyj-home-countdown):not(#hyj-home-countdown *),[style*='color:rgb(217,119,6)']:not(#hyj-home-countdown):not(#hyj-home-countdown *){color:#FBBF24 !important;}"
                         + "[style*='color:#0f172a'],[style*='color: #0f172a'],[style*='color:#1e293b'],[style*='color: #1e293b']{color:#F1F5F9 !important;}"
                         + "[style*='color:#475569'],[style*='color: #475569'],[style*='color:#64748b'],[style*='color: #64748b']{color:#94A3B8 !important;}"
                         + ".post-footer{border-top-color:rgba(255,255,255,0.07) !important;}"
@@ -4244,7 +4261,9 @@ public class MainActivity extends Activity {
             btnRow.addView(allowBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             root.addView(btnRow);
 
-            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, false));
+            ScrollView notifScroll = new ScrollView(this);
+            notifScroll.addView(root);
+            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, notifScroll, false));
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -4672,10 +4691,15 @@ public class MainActivity extends Activity {
             }
         }
 
+        interface ImeVisibilityListener {
+            void onImeVisibilityChanged(boolean visible);
+        }
+
         static void attachRootInsets(View rootLayout,
                                      View topInsetSpacer,
                                      View bottomInsetSpacer,
-                                     View contentFrame) {
+                                     View contentFrame,
+                                     ImeVisibilityListener imeListener) {
             rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
                 android.graphics.Insets sys = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -4683,6 +4707,9 @@ public class MainActivity extends Activity {
 
                 int top = sys.top;
                 int bottom = Math.max(sys.bottom, ime.bottom);
+                if (imeListener != null) {
+                    imeListener.onImeVisibilityChanged(ime.bottom > sys.bottom);
+                }
 
                 ViewGroup.LayoutParams topLp = topInsetSpacer.getLayoutParams();
                 if (topLp != null && topLp.height != top) {

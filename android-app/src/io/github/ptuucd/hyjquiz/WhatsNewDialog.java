@@ -75,7 +75,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 46L;
+        return 48L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {
@@ -319,36 +319,7 @@ public final class WhatsNewDialog {
         root.addView(footer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        final android.app.Application app = activity.getApplication();
-        final android.app.Application.ActivityLifecycleCallbacks[] lcRef = {null};
-        if (app != null) {
-            lcRef[0] = new android.app.Application.ActivityLifecycleCallbacks() {
-                @Override public void onActivityCreated(Activity a, android.os.Bundle b) {}
-                @Override public void onActivityStarted(Activity a) {}
-                @Override public void onActivityResumed(Activity a) {}
-                @Override public void onActivityPaused(Activity a) {}
-                @Override public void onActivityStopped(Activity a) {}
-                @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) {}
-                @Override public void onActivityDestroyed(Activity a) {
-                    if (a == activity) {
-                        try {
-                            if (sheet.isShowing()) sheet.dismiss();
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                }
-            };
-            app.registerActivityLifecycleCallbacks(lcRef[0]);
-        }
-
         sheet.setOnDismissListener(d -> {
-            if (app != null && lcRef[0] != null) {
-                try {
-                    app.unregisterActivityLifecycleCallbacks(lcRef[0]);
-                } catch (Throwable ignored) {
-                }
-                lcRef[0] = null;
-            }
             if (onClosed != null && !jumpedToReminders[0]) {
                 onClosed.run();
             }
@@ -362,6 +333,7 @@ public final class WhatsNewDialog {
             int maxHeight = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.84f);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxHeight);
         }
+        BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
         sheet.show();
     }
 

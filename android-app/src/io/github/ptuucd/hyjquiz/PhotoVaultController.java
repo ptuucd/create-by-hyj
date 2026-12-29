@@ -217,6 +217,11 @@ final class PhotoVaultController {
         bg.setStroke(host.dp(1), Color.parseColor(host.darkMode ? "#3B82F6" : "#93C5FD"));
         bar.setBackground(bg);
 
+        // Prune hidden/filtered-out IDs so batch actions never silently affect off-screen photos
+        Set<Integer> visibleIds = new HashSet<>();
+        for (StudyHubStore.PhotoNoteItem p : visible) visibleIds.add(p.id);
+        selectedPhotoIds.retainAll(visibleIds);
+
         LinearLayout top = new LinearLayout(host);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -228,7 +233,7 @@ final class PhotoVaultController {
         countTv.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(countTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        boolean allSel = !visible.isEmpty() && selectedPhotoIds.size() >= visible.size();
+        boolean allSel = !visible.isEmpty() && selectedPhotoIds.size() == visible.size();
         Button selAllBtn = host.createSmallChipButton(allSel ? "取消全選" : "全選", false);
         selAllBtn.setOnClickListener(v -> {
             if (allSel) selectedPhotoIds.clear();
@@ -305,6 +310,7 @@ final class PhotoVaultController {
         root.addView(host.createSubjectSelectorScroll(picked, null), host.createMarginLp(0, host.dp(8), 0, host.dp(14)));
         root.addView(host.createSheetButtonRow(sheet, "移至所選科目", () -> {
             int n = StudyHubStore.batchMovePhotosSubject(host, new HashSet<>(selectedPhotoIds), picked[0]);
+            selectedPhotoIds.clear();
             sheet.dismiss();
             Toast.makeText(host, "已將 " + n + " 張照片移至「" + picked[0] + "」", Toast.LENGTH_SHORT).show();
             populatePhotoGrid();

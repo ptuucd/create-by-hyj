@@ -404,6 +404,16 @@ public class ScratchpadOverlayView extends FrameLayout {
         canvasView.draw(canvas);
     }
 
+    /**
+     * Composites only grid lines (if in grid mode) and ink/highlighter strokes WITHOUT the opaque
+     * BG_PAPER backdrop fill, so the underlying WebView quiz question remains 100% legible.
+     */
+    public void drawInkForComposite(Canvas canvas) {
+        if (canvas == null || canvasView == null) return;
+        canvasView.finishActiveGesture();
+        canvasView.drawForComposite(canvas);
+    }
+
     public void setDarkMode(boolean dark) {
         this.darkMode = dark;
         refreshToolbarStyle();
@@ -868,6 +878,35 @@ public class ScratchpadOverlayView extends FrameLayout {
             // 3. Live eraser cursor ring while dragging eraser
             if (showEraserCursor) {
                 canvas.drawCircle(eraserX, eraserY, dpf(18f), eraserRingPaint);
+            }
+        }
+
+        void drawForComposite(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            if (bgMode == BG_GRID) {
+                gridPaint.setColor(darkMode ? Color.argb(34, 148, 163, 184) : Color.argb(44, 100, 116, 139));
+                majorGridPaint.setColor(darkMode ? Color.argb(62, 96, 165, 250) : Color.argb(64, 37, 99, 235));
+                float step = dpf(24f);
+                int idx = 0;
+                for (float x = 0f; x <= w; x += step, idx++) {
+                    canvas.drawLine(x, 0f, x, h, (idx % 4 == 0) ? majorGridPaint : gridPaint);
+                }
+                idx = 0;
+                for (float y = 0f; y <= h; y += step, idx++) {
+                    canvas.drawLine(0f, y, w, y, (idx % 4 == 0) ? majorGridPaint : gridPaint);
+                }
+            }
+
+            for (Stroke s : strokes) {
+                if (s.toolType != TOOL_HIGHLIGHTER) continue;
+                drawStroke(canvas, s);
+            }
+            for (Stroke s : strokes) {
+                if (s.toolType == TOOL_HIGHLIGHTER) continue;
+                drawStroke(canvas, s);
             }
         }
 

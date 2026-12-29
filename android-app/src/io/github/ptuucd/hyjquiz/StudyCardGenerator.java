@@ -827,17 +827,45 @@ public final class StudyCardGenerator {
             svBg.setCornerRadius(dp(activity, 999));
             svBg.setStroke(dp(activity, 1), Color.parseColor(darkMode ? "#334155" : "#CBD5E1"));
             saveBtn.setBackground(svBg);
+            final boolean[] exportBusy = {false};
             saveBtn.setOnClickListener(v -> {
-                boolean ok = saveToGallery(activity, cardBmpRef[0]);
-                String msg;
-                if (!ok) {
-                    msg = "儲存圖片失敗，請改用直接分享";
-                } else if (Build.VERSION.SDK_INT >= 29) {
-                    msg = "✅ 戰績圖卡已儲存至手機相簿（Pictures/HYJ刷題）！";
-                } else {
-                    msg = "✅ 圖卡已儲存至 App 圖片資料夾（建議點「分享給同學」傳到相簿或 LINE）";
+                if (exportBusy[0]) return;
+                Bitmap src = cardBmpRef[0];
+                if (src == null || src.isRecycled()) {
+                    Toast.makeText(activity, "圖片已釋放，請重新產生戰績圖卡", Toast.LENGTH_SHORT).show();
+                    return;
                 }
-                Toast.makeText(activity, msg, Toast.LENGTH_LONG).show();
+                exportBusy[0] = true;
+                saveBtn.setEnabled(false);
+                saveBtn.setText("⏳ 儲存中...");
+                final Bitmap copy = src.copy(Bitmap.Config.ARGB_8888, false);
+                final Context appCtx = activity.getApplicationContext();
+                Thread t = new Thread(() -> {
+                    boolean ok = false;
+                    try {
+                        ok = saveToGallery(appCtx, copy);
+                    } finally {
+                        if (copy != null && !copy.isRecycled()) copy.recycle();
+                    }
+                    final boolean finalOk = ok;
+                    activity.runOnUiThread(() -> {
+                        exportBusy[0] = false;
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                        saveBtn.setEnabled(true);
+                        saveBtn.setText("💾 儲存到相簿");
+                        String msg;
+                        if (!finalOk) {
+                            msg = "儲存圖片失敗，請改用直接分享";
+                        } else if (Build.VERSION.SDK_INT >= 29) {
+                            msg = "✅ 戰績圖卡已儲存至手機相簿（Pictures/HYJ刷題）！";
+                        } else {
+                            msg = "✅ 圖卡已儲存至 App 圖片資料夾（建議點「分享給同學」傳到相簿或 LINE）";
+                        }
+                        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show();
+                    });
+                }, "hyj-card-save");
+                t.setDaemon(true);
+                t.start();
             });
             LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             svLp.rightMargin = dp(activity, 10);
@@ -859,7 +887,67 @@ public final class StudyCardGenerator {
             );
             shBg.setCornerRadius(dp(activity, 999));
             shareBtn.setBackground(shBg);
-            shareBtn.setOnClickListener(v -> shareCardBitmap(activity, cardBmpRef[0]));
+            shareBtn.setOnClickListener(v -> {
+                if (exportBusy[0]) return;
+                Bitmap src = cardBmpRef[0];
+                if (src == null || src.isRecycled()) {
+                    Toast.makeText(activity, "圖片已釋放，請重新產生戰績圖卡", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                exportBusy[0] = true;
+                shareBtn.setEnabled(false);
+                shareBtn.setText("⏳ 準備分享...");
+                final Context appCtx = activity.getApplicationContext();
+                final Bitmap copy = src.copy(Bitmap.Config.ARGB_8888, false);
+                Thread t = new Thread(() -> {
+                    boolean ok = false;
+                    try {
+                        File outFile = ApkFileProvider.getShareCardFile(appCtx);
+                        File tmpFile = ApkFileProvider.createAtomicTempFile(outFile);
+                        boolean compressed;
+                        try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
+                            compressed = copy.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                            fos.flush();
+                        } catch (Throwable ex) {
+                            if (tmpFile.exists()) {
+                                //noinspection ResultOfMethodCallIgnored
+                                tmpFile.delete();
+                            }
+                            throw ex;
+                        }
+                        ok = compressed && ApkFileProvider.commitAtomicTempFile(tmpFile, outFile)
+                                && outFile.exists() && outFile.length() > 0L;
+                    } catch (Throwable ignored) {
+                        ok = false;
+                    } finally {
+                        if (copy != null && !copy.isRecycled()) copy.recycle();
+                    }
+                    final boolean finalOk = ok;
+                    activity.runOnUiThread(() -> {
+                        exportBusy[0] = false;
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                        shareBtn.setEnabled(true);
+                        shareBtn.setText("📤 分享給同學");
+                        if (!finalOk) {
+                            Toast.makeText(activity, "分享圖卡失敗，請先點「儲存到相簿」再傳送", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        try {
+                            Uri uri = ApkFileProvider.getShareCardUri(activity);
+                            Intent share = new Intent(Intent.ACTION_SEND);
+                            share.setType("image/png");
+                            share.putExtra(Intent.EXTRA_STREAM, uri);
+                            share.putExtra(Intent.EXTRA_TEXT, "我在 HYJ 刷題 App 的最新考前戰績與 EE 電寶！⚡");
+                            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            activity.startActivity(Intent.createChooser(share, "分享戰績圖卡"));
+                        } catch (Throwable e) {
+                            Toast.makeText(activity, "分享圖卡失敗，請先點「儲存到相簿」再傳送", Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }, "hyj-card-share");
+                t.setDaemon(true);
+                t.start();
+            });
             btnRow.addView(shareBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
 
             root.addView(btnRow);
@@ -870,7 +958,9 @@ public final class StudyCardGenerator {
                     cardBmpRef[0].recycle();
                 }
             });
-            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, false));
+            ScrollView outerScroll = new ScrollView(activity);
+            outerScroll.addView(root);
+            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, outerScroll, false));
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

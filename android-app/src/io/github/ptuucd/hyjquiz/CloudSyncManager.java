@@ -73,7 +73,9 @@ public final class CloudSyncManager {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final AtomicBoolean SYNC_IN_FLIGHT = new AtomicBoolean(false);
-    private static final AtomicBoolean SUPPRESS_AUTO_UPLOAD = new AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicInteger SUPPRESS_AUTO_UPLOAD_DEPTH =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+    private static final AtomicBoolean PENDING_UPLOAD_RETRY = new AtomicBoolean(false);
     private static final AtomicBoolean AUTO_SAVE_REGISTERED = new AtomicBoolean(false);
     private static final List<SharedPreferences> REGISTERED_PREFS = new ArrayList<>();
     private static SharedPreferences.OnSharedPreferenceChangeListener autoSaveListener = null;
@@ -84,7 +86,7 @@ public final class CloudSyncManager {
     private static volatile boolean backendNotDeployedYet = false;
 
     private static Handler mainHandler = null;
-    private static Runnable pendingUploadRunnable = null;
+    private static volatile Runnable pendingUploadRunnable = null;
     private static WeakReference<Activity> monitoredActivityRef = new WeakReference<>(null);
     private static Runnable foregroundSyncRunnable = null;
     private static WeakReference<Dialog> conflictDialogRef = new WeakReference<>(null);
@@ -202,7 +204,7 @@ public final class CloudSyncManager {
         boolean matchesAccount = loggedIn && accountId.equals(syncedAcct);
         long rev = matchesAccount ? sp.getLong(KEY_CLOUD_REVISION, 0L) : 0L;
         long lastMs = matchesAccount ? sp.getLong(KEY_LAST_SYNC_MS, 0L) : 0L;
-        String status = sp.getString(KEY_LAST_STATUS, "");
+        String status = matchesAccount ? sp.getString(KEY_LAST_STATUS, "") : "";
         if (!loggedIn) {
             status = "請先在首頁登入 HYJ 帳號，即可自動啟用雲端同步";
         } else if (status == null || status.trim().isEmpty()) {
@@ -230,10 +232,12 @@ public final class CloudSyncManager {
         if (ctx == null || !AUTO_SAVE_REGISTERED.compareAndSet(false, true)) return;
         final Context appCtx = ctx.getApplicationContext();
         autoSaveListener = (sharedPreferences, key) -> {
-            if (SUPPRESS_AUTO_UPLOAD.get()) return;
+            if (SUPPRESS_AUTO_UPLOAD_DEPTH.get() > 0) return;
             if (key == null) return;
+            // Ignore admin session keys, local photo vault, and high-frequency per-second study timer flushes
             if ("pet_admin_session_active".equals(key) || "pet_admin_session_label".equals(key)
-                    || "photo_vault_json".equals(key)) {
+                    || "photo_vault_json".equals(key)
+                    || "daily_seconds_json".equals(key) || "total_seconds_all_time".equals(key)) {
                 return;
             }
             scheduleAutoUpload(appCtx);
@@ -328,7 +332,7 @@ public final class CloudSyncManager {
      * Strictly gated on initial pull completion so a fresh install can never overwrite a cloud save.
      */
     public static void scheduleAutoUpload(Context ctx) {
-        if (ctx == null || SUPPRESS_AUTO_UPLOAD.get()) return;
+        if (ctx == null || SUPPRESS_AUTO_UPLOAD_DEPTH.get() > 0) return;
         final Context appCtx = ctx.getApplicationContext();
         String accountId = BackupRestoreManager.getActiveAccountId(appCtx);
         String token = BroadcastNoticeManager.getUserToken(appCtx);
@@ -341,11 +345,16 @@ public final class CloudSyncManager {
         if (backendNotDeployedYet) return;
 
         Handler h = getMainHandler();
-        if (pendingUploadRunnable != null) {
-            h.removeCallbacks(pendingUploadRunnable);
-        }
-        pendingUploadRunnable = () -> runBackgroundUploadAsync(appCtx, false, false, null);
-        h.postDelayed(pendingUploadRunnable, UPLOAD_DEBOUNCE_MS);
+        h.post(() -> {
+            if (SUPPRESS_AUTO_UPLOAD_DEPTH.get() > 0) return;
+            Runnable prev = pendingUploadRunnable;
+            if (prev != null) {
+                h.removeCallbacks(prev);
+            }
+            Runnable next = () -> runBackgroundUploadAsync(appCtx, false, false, null);
+            pendingUploadRunnable = next;
+            h.postDelayed(next, UPLOAD_DEBOUNCE_MS);
+        });
     }
 
     /**
@@ -423,23 +432,45 @@ public final class CloudSyncManager {
                     if (act == null || act.isFinishing() || act.isDestroyed()) return;
                     BackupRestoreManager.showRestoreConfirmSheet(act, dark, parsed, () -> {
                         if (serverOverrides != null && !pendingOvId.isEmpty()) {
-                            applyServerOverridesLocally(appCtx, serverOverrides);
                             Thread ackThread = new Thread(() -> {
+                                boolean locked = SYNC_IN_FLIGHT.compareAndSet(false, true);
                                 try {
+                                    applyServerOverridesLocally(appCtx, serverOverrides);
                                     BackupRestoreManager.CloudStateExport afterOv =
-                                            BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct);
-                                    uploadLocalStateBlocking(
+                                            BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct, false);
+                                    boolean ackOk = uploadLocalStateBlocking(
                                             appCtx, apiUrl, token.trim(), accountId, afterOv,
                                             serverRev, true, pendingOvId, cloudImgNames, false, actRef);
+                                    if (!ackOk) {
+                                        PENDING_UPLOAD_RETRY.set(true);
+                                    }
+                                    notifyRestoredUi(actRef, "🛠️ 已還原並套用試算表修改的數據！");
                                 } catch (Throwable ignored) {
+                                } finally {
+                                    if (locked) {
+                                        SYNC_IN_FLIGHT.set(false);
+                                        if (PENDING_UPLOAD_RETRY.getAndSet(false)) {
+                                            scheduleAutoUpload(appCtx);
+                                        }
+                                    }
                                 }
                             }, "hyj-cloud-restore-ack");
                             ackThread.setDaemon(true);
                             ackThread.start();
-                            Toast.makeText(act, "🛠️ 已還原並套用試算表修改的數據！", Toast.LENGTH_LONG).show();
                         } else {
-                            updateSyncMetadata(appCtx, accountId, serverRev, serverHash,
-                                    "已從雲端還原（v" + serverRev + "）", usedBytes, quotaBytes, cloudImgNames);
+                            Thread metaThread = new Thread(() -> {
+                                String finalHash = serverHash;
+                                try {
+                                    BackupRestoreManager.CloudStateExport afterRestore =
+                                            BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct, false);
+                                    finalHash = afterRestore.stateHash;
+                                } catch (Throwable ignored) {
+                                }
+                                updateSyncMetadata(appCtx, accountId, serverRev, finalHash,
+                                        "已從雲端還原（v" + serverRev + "）", usedBytes, quotaBytes, cloudImgNames);
+                            }, "hyj-cloud-restore-meta");
+                            metaThread.setDaemon(true);
+                            metaThread.start();
                         }
                         pulledInProcessAccount = accountId;
                         downloadMissingNoteImagesAsync(appCtx, apiUrl, token.trim(), cloudImgNames, actRef);
@@ -517,11 +548,10 @@ public final class CloudSyncManager {
 
                 backendNotDeployedYet = false;
                 if (resp.optBoolean("unchanged", false) && resp.optJSONObject("serverOverrides") == null) {
-                    // Cloud unchanged and no pending Sheet override -> push any local unsynced edits if dirty
+                    // Cloud unchanged and no pending Sheet override -> only upload if a local retry is actually pending
                     pulledInProcessAccount = accountId;
                     lastPullAttemptMs = System.currentTimeMillis();
                     finishCallback(callback, true, "雲端無變動");
-                    getMainHandler().post(() -> scheduleAutoUpload(appCtx));
                     return;
                 }
 
@@ -539,7 +569,7 @@ public final class CloudSyncManager {
                         ? serverOverrides.optString("overrideId", "").trim() : "";
 
                 BackupRestoreManager.CloudStateExport localExport =
-                        BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct);
+                        BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct, manual);
 
                 SharedPreferences sp = appCtx.getSharedPreferences(PREFS_CLOUD, Context.MODE_PRIVATE);
                 boolean wasSyncedSameAcct = accountId.equals(sp.getString(KEY_SYNCED_ACCOUNT, ""));
@@ -548,19 +578,23 @@ public final class CloudSyncManager {
                 boolean localDirty = wasSyncedSameAcct && !localExport.stateHash.equals(lastSyncedHash);
                 boolean sameHash = cloudExists && !serverHash.isEmpty() && serverHash.equals(localExport.stateHash);
 
-                // If admin edited the Google Sheet and set applyOverride=TRUE, apply it immediately and ACK back!
+                // If admin edited the Google Sheet, restore newer/base cloud state first when appropriate, then apply override & ACK back!
                 if (!pendingOverrideId.isEmpty()) {
-                    if (cloudExists && !localExport.hasMeaningfulLocalData && !encryptedState.isEmpty()) {
+                    boolean shouldRestoreCloudBase = cloudExists && !encryptedState.isEmpty()
+                            && (!localExport.hasMeaningfulLocalData
+                            || !wasSyncedSameAcct
+                            || (!localDirty && serverRev > localRev));
+                    if (shouldRestoreCloudBase) {
                         try {
                             BackupRestoreManager.ParsedBackup baseBackup =
                                     BackupRestoreManager.parseAndDecryptBackup(encryptedState, canonicalAcct);
-                            BackupRestoreManager.applyBackup(appCtx, baseBackup);
+                            applyBackupSuppressed(appCtx, baseBackup);
                         } catch (Throwable ignored) {
                         }
                     }
                     applyServerOverridesLocally(appCtx, serverOverrides);
                     BackupRestoreManager.CloudStateExport afterOverride =
-                            BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct);
+                            BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct, false);
                     boolean ackOk = uploadLocalStateBlocking(
                             appCtx, apiUrl, token.trim(), accountId, afterOverride,
                             serverRev, true, pendingOverrideId, cloudImgNames, false, actRef);
@@ -619,7 +653,7 @@ public final class CloudSyncManager {
                 if (decision == ReconcileDecision.AUTO_RESTORE_CLOUD) {
                     applyBackupSuppressed(appCtx, cloudBackup);
                     BackupRestoreManager.CloudStateExport afterRestore =
-                            BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct);
+                            BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct, false);
                     updateSyncMetadata(appCtx, accountId, serverRev, afterRestore.stateHash,
                             "已自動從雲端還原（v" + serverRev + "）", usedBytes, quotaBytes, cloudImgNames);
                     pulledInProcessAccount = accountId;
@@ -643,18 +677,36 @@ public final class CloudSyncManager {
                 finishCallback(callback, false, msg);
             } finally {
                 SYNC_IN_FLIGHT.set(false);
+                if (PENDING_UPLOAD_RETRY.getAndSet(false)) {
+                    scheduleAutoUpload(appCtx);
+                }
             }
         }, "hyj-cloud-reconcile");
         worker.setDaemon(true);
         worker.start();
     }
 
-    private static void applyBackupSuppressed(Context appCtx, BackupRestoreManager.ParsedBackup backup) {
-        SUPPRESS_AUTO_UPLOAD.set(true);
+    private static void endAutoUploadSuppressionAsync() {
+        Handler h = getMainHandler();
+        h.post(() -> {
+            Runnable prev = pendingUploadRunnable;
+            if (prev != null) {
+                h.removeCallbacks(prev);
+                pendingUploadRunnable = null;
+            }
+            int v = SUPPRESS_AUTO_UPLOAD_DEPTH.decrementAndGet();
+            if (v < 0) {
+                SUPPRESS_AUTO_UPLOAD_DEPTH.set(0);
+            }
+        });
+    }
+
+    static void applyBackupSuppressed(Context appCtx, BackupRestoreManager.ParsedBackup backup) {
+        SUPPRESS_AUTO_UPLOAD_DEPTH.incrementAndGet();
         try {
             BackupRestoreManager.applyBackup(appCtx, backup);
         } finally {
-            SUPPRESS_AUTO_UPLOAD.set(false);
+            endAutoUploadSuppressionAsync();
         }
     }
 
@@ -676,7 +728,7 @@ public final class CloudSyncManager {
         int ownedDecorMask = ov.optInt("ownedDecorMask", -1);
         String petAppearanceJson = ov.optString("petAppearanceJson", "");
 
-        SUPPRESS_AUTO_UPLOAD.set(true);
+        SUPPRESS_AUTO_UPLOAD_DEPTH.incrementAndGet();
         try {
             EEPetManager.applySheetOverride(appCtx, petName, petLevel, petExp,
                     hasDiffFlags, levelChanged, expChanged, petAppearanceJson);
@@ -684,7 +736,7 @@ public final class CloudSyncManager {
                     unlockedWidgetSkinsJson, ownedDecorMask);
             GamificationManager.applySheetOverride(appCtx, gachaTickets, unlockedBadgesJson, unlockedLootJson);
         } finally {
-            SUPPRESS_AUTO_UPLOAD.set(false);
+            endAutoUploadSuppressionAsync();
         }
         HYJHomeWidgetProvider.requestUpdate(appCtx);
     }
@@ -705,13 +757,18 @@ public final class CloudSyncManager {
             return;
         }
         if (!SYNC_IN_FLIGHT.compareAndSet(false, true)) {
+            if (!forceOverwrite) {
+                PENDING_UPLOAD_RETRY.set(true);
+            }
             finishCallback(callback, false, "同步進行中");
             return;
         }
+        final WeakReference<Activity> actRef = monitoredActivityRef;
         Thread worker = new Thread(() -> {
             try {
+                // Never flush per-second study timer during debounced auto-uploads (prevents infinite 3s upload storm)
                 BackupRestoreManager.CloudStateExport localExport =
-                        BackupRestoreManager.exportLocalStateForCloud(appCtx, accountId);
+                        BackupRestoreManager.exportLocalStateForCloud(appCtx, accountId, forceOverwrite || notifyUser);
                 String lastHash = sp.getString(KEY_LAST_STATE_HASH, "");
                 long baseRev = sp.getLong(KEY_CLOUD_REVISION, 0L);
                 Set<String> knownCloudImgs = loadStringSet(sp, KEY_UPLOADED_IMAGES);
@@ -723,18 +780,21 @@ public final class CloudSyncManager {
                 if (stateChanged) {
                     ok = uploadLocalStateBlocking(
                             appCtx, apiUrl, token.trim(), accountId, localExport,
-                            baseRev, forceOverwrite, "", knownCloudImgs, notifyUser, new WeakReference<>(null));
+                            baseRev, forceOverwrite, "", knownCloudImgs, notifyUser, actRef);
                 } else {
                     // State unchanged: still check if any newly attached/deleted sticky-note images need sync
                     syncNoteImagesBlocking(
                             appCtx, apiUrl, token.trim(), knownCloudImgs, localExport.noteTextBytes,
-                            knownUsed, knownQuota, notifyUser, new WeakReference<>(null));
+                            knownUsed, knownQuota, notifyUser, actRef);
                 }
                 finishCallback(callback, ok, ok ? "已同步到雲端" : "同步失敗");
             } catch (Throwable e) {
                 finishCallback(callback, false, e.getMessage() != null ? e.getMessage() : "同步失敗");
             } finally {
                 SYNC_IN_FLIGHT.set(false);
+                if (PENDING_UPLOAD_RETRY.getAndSet(false)) {
+                    scheduleAutoUpload(appCtx);
+                }
             }
         }, "hyj-cloud-upload");
         worker.setDaemon(true);
@@ -1036,6 +1096,7 @@ public final class CloudSyncManager {
         try {
             Dialog old = conflictDialogRef.get();
             if (old != null && old.isShowing()) {
+                finishCallback(callback, false, "衝突視窗已開啟");
                 return;
             }
             boolean dark = isDarkModeEnabled(activity);
@@ -1080,14 +1141,14 @@ public final class CloudSyncManager {
                     "• 🐾 EE 電寶：" + cloudBackup.petName + "（Lv." + cloudBackup.petLevel + "）\n"
                             + "• 🎁 盲盒 " + cloudBackup.unlockedLootCount + " 款｜🏆 徽章 " + cloudBackup.unlockedBadgeCount + " 個\n"
                             + "• 📚 倒數 " + cloudBackup.countdownCount + " 個｜便利貼 " + cloudBackup.noteCount + " 則｜提醒 " + cloudBackup.reminderCount + " 個",
-                    "#2563EB"), marginBottomLp(activity, 10));
+                    dark ? "#60A5FA" : "#2563EB"), marginBottomLp(activity, 10));
 
             JSONObject localSum = localExport.summaryJson;
             root.addView(buildCompareCard(activity, dark, "📱 這支手機目前的本機資料",
                     "• 🐾 EE 電寶：" + localSum.optString("petName", "EE 電寶") + "（Lv." + localSum.optInt("petLevel", 1) + "）\n"
                             + "• 🎁 盲盒 " + localSum.optInt("unlockedLootCount", 0) + " 款｜🏆 徽章 " + localSum.optInt("unlockedBadgeCount", 0) + " 個\n"
                             + "• 📚 倒數 " + localSum.optInt("countdownCount", 0) + " 個｜便利貼 " + localSum.optInt("noteCount", 0) + " 則｜提醒 " + localSum.optInt("reminderCount", 0) + " 個",
-                    "#059669"), marginBottomLp(activity, 14));
+                    dark ? "#34D399" : "#059669"), marginBottomLp(activity, 14));
 
             final Context appCtx = activity.getApplicationContext();
             final String apiUrl = BroadcastNoticeManager.getSyncApiUrl(appCtx);
@@ -1097,17 +1158,22 @@ public final class CloudSyncManager {
             Button useCloudBtn = createButton(activity, "☁️ 還原雲端資料（建議）", "#2563EB", "#4F46E5", Color.WHITE);
             useCloudBtn.setOnClickListener(v -> {
                 sheet.dismiss();
-                BackupRestoreManager.applyBackup(appCtx, cloudBackup);
-                try {
-                    BackupRestoreManager.CloudStateExport restored =
-                            BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct);
-                    updateSyncMetadata(appCtx, accountId, serverRev, restored.stateHash,
-                            "已還原雲端資料（v" + serverRev + "）", usedBytes, quotaBytes, cloudImgNames);
-                } catch (Throwable ignored) {
-                }
-                downloadMissingNoteImagesAsync(appCtx, apiUrl, token.trim(), cloudImgNames, actRef);
-                notifyRestoredUi(actRef, "☁️ 已還原雲端存檔（v" + serverRev + "）");
-                finishCallback(callback, true, "已還原雲端資料");
+                Toast.makeText(activity, "☁️ 正在還原雲端資料...", Toast.LENGTH_SHORT).show();
+                Thread restoreWorker = new Thread(() -> {
+                    try {
+                        applyBackupSuppressed(appCtx, cloudBackup);
+                        BackupRestoreManager.CloudStateExport restored =
+                                BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct, false);
+                        updateSyncMetadata(appCtx, accountId, serverRev, restored.stateHash,
+                                "已還原雲端資料（v" + serverRev + "）", usedBytes, quotaBytes, cloudImgNames);
+                    } catch (Throwable ignored) {
+                    }
+                    downloadMissingNoteImagesAsync(appCtx, apiUrl, token.trim(), cloudImgNames, actRef);
+                    notifyRestoredUi(actRef, "☁️ 已還原雲端存檔（v" + serverRev + "）");
+                    finishCallback(callback, true, "已還原雲端資料");
+                }, "hyj-cloud-conflict-restore");
+                restoreWorker.setDaemon(true);
+                restoreWorker.start();
             });
             root.addView(useCloudBtn, marginBottomLp(activity, 10));
 
@@ -1116,10 +1182,15 @@ public final class CloudSyncManager {
                     Color.parseColor(dark ? "#E2E8F0" : "#1E293B"));
             useLocalBtn.setOnClickListener(v -> {
                 sheet.dismiss();
-                // Mark synced account first so force upload proceeds cleanly
+                // Mark synced account and preserve known cloud image list so overwritten Drive images are cleaned up
+                JSONArray imgArr = new JSONArray();
+                if (cloudImgNames != null) {
+                    for (String name : cloudImgNames) imgArr.put(name);
+                }
                 appCtx.getSharedPreferences(PREFS_CLOUD, Context.MODE_PRIVATE).edit()
                         .putString(KEY_SYNCED_ACCOUNT, accountId)
                         .putLong(KEY_CLOUD_REVISION, serverRev)
+                        .putString(KEY_UPLOADED_IMAGES, imgArr.toString())
                         .apply();
                 Toast.makeText(activity, "☁️ 正在上傳本機資料至雲端...", Toast.LENGTH_SHORT).show();
                 runBackgroundUploadAsync(appCtx, true, true, callback);
@@ -1128,7 +1199,8 @@ public final class CloudSyncManager {
 
             ScrollView scroll = new ScrollView(activity);
             scroll.addView(root);
-            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, scroll, false));
+            BottomSheetDragHelper.applyBottomSystemInsets(root, false);
+            sheet.setContentView(scroll);
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
