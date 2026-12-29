@@ -409,6 +409,9 @@ public final class CloudSyncManager {
                 long usedBytes = Math.max(0L, resp.optLong("noteUsedBytes", 0L));
                 long quotaBytes = Math.max(1L, resp.optLong("noteQuotaBytes", NOTE_CLOUD_QUOTA_BYTES));
                 Set<String> cloudImgNames = extractNoteImageNames(resp.optJSONArray("noteImages"));
+                JSONObject serverOverrides = resp.optJSONObject("serverOverrides");
+                String pendingOverrideId = serverOverrides != null
+                        ? serverOverrides.optString("overrideId", "").trim() : "";
 
                 BackupRestoreManager.CloudStateExport localExport =
                         BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct);
@@ -419,6 +422,32 @@ public final class CloudSyncManager {
                 String lastSyncedHash = wasSyncedSameAcct ? sp.getString(KEY_LAST_STATE_HASH, "") : "";
                 boolean localDirty = wasSyncedSameAcct && !localExport.stateHash.equals(lastSyncedHash);
                 boolean sameHash = cloudExists && !serverHash.isEmpty() && serverHash.equals(localExport.stateHash);
+
+                // If admin edited the Google Sheet and set applyOverride=TRUE, apply it immediately and ACK back!
+                if (!pendingOverrideId.isEmpty()) {
+                    if (cloudExists && !localExport.hasMeaningfulLocalData && !encryptedState.isEmpty()) {
+                        try {
+                            BackupRestoreManager.ParsedBackup baseBackup =
+                                    BackupRestoreManager.parseAndDecryptBackup(encryptedState, canonicalAcct);
+                            BackupRestoreManager.applyBackup(appCtx, baseBackup);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    applyServerOverridesLocally(appCtx, serverOverrides);
+                    BackupRestoreManager.CloudStateExport afterOverride =
+                            BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct);
+                    boolean ackOk = uploadLocalStateBlocking(
+                            appCtx, apiUrl, token.trim(), accountId, afterOverride,
+                            serverRev, true, pendingOverrideId, cloudImgNames, false, actRef);
+                    if (ackOk) {
+                        pulledInProcessAccount = accountId;
+                        notifyRestoredUi(actRef, "🛠️ 已套用後台試算表修改的數據！");
+                    } else if (manual) {
+                        postToast(actRef, "⚠️ 已於本機套用試算表修改，但回寫雲端失敗，稍後會自動重試");
+                    }
+                    finishCallback(callback, ackOk, ackOk ? "已套用試算表修改" : "回寫失敗");
+                    return;
+                }
 
                 ReconcileDecision decision = decideReconcileAction(
                         cloudExists, sameHash, localExport.hasMeaningfulLocalData,
@@ -442,7 +471,7 @@ public final class CloudSyncManager {
                 if (decision == ReconcileDecision.UPLOAD_LOCAL) {
                     boolean savedOk = uploadLocalStateBlocking(
                             appCtx, apiUrl, token.trim(), accountId, localExport,
-                            cloudExists ? serverRev : 0L, false, cloudImgNames, manual, actRef);
+                            cloudExists ? serverRev : 0L, false, "", cloudImgNames, manual, actRef);
                     if (savedOk) {
                         pulledInProcessAccount = accountId;
                     }
@@ -487,6 +516,20 @@ public final class CloudSyncManager {
         worker.start();
     }
 
+    private static void applyServerOverridesLocally(Context appCtx, JSONObject ov) {
+        if (appCtx == null || ov == null) return;
+        String petName = ov.optString("petName", "");
+        int petLevel = ov.optInt("petLevel", 1);
+        int petExp = ov.optInt("petExp", 0);
+        int coins = ov.optInt("coins", 0);
+        int freeCandy = ov.optInt("freeCandyCount", 0);
+        int bossKills = ov.optInt("bossTotalKills", 0);
+
+        EEPetManager.applySheetOverride(appCtx, petName, petLevel, petExp);
+        FunArcadeManager.applySheetOverride(appCtx, coins, freeCandy, bossKills);
+        HYJHomeWidgetProvider.requestUpdate(appCtx);
+    }
+
     private static void runBackgroundUploadAsync(Context appCtx, boolean forceOverwrite,
                                                  boolean notifyUser, SyncResultCallback callback) {
         final String accountId = BackupRestoreManager.getActiveAccountId(appCtx);
@@ -521,7 +564,7 @@ public final class CloudSyncManager {
                 if (stateChanged) {
                     ok = uploadLocalStateBlocking(
                             appCtx, apiUrl, token.trim(), accountId, localExport,
-                            baseRev, forceOverwrite, knownCloudImgs, notifyUser, new WeakReference<>(null));
+                            baseRev, forceOverwrite, "", knownCloudImgs, notifyUser, new WeakReference<>(null));
                 } else {
                     // State unchanged: still check if any newly attached/deleted sticky-note images need sync
                     syncNoteImagesBlocking(
@@ -546,6 +589,7 @@ public final class CloudSyncManager {
                                                     BackupRestoreManager.CloudStateExport localExport,
                                                     long baseRevision,
                                                     boolean forceOverwrite,
+                                                    String appliedOverrideId,
                                                     Set<String> knownCloudImgs,
                                                     boolean notifyUser,
                                                     WeakReference<Activity> actRef) throws Exception {
@@ -554,6 +598,9 @@ public final class CloudSyncManager {
         req.put("token", token);
         req.put("baseRevision", baseRevision);
         req.put("forceOverwrite", forceOverwrite);
+        if (appliedOverrideId != null && !appliedOverrideId.isEmpty()) {
+            req.put("appliedOverrideId", appliedOverrideId);
+        }
         req.put("stateHash", localExport.stateHash);
         req.put("appVersion", UpdateChecker.getCurrentVersionName(appCtx));
         req.put("accountLabel", BackupRestoreManager.getActiveAccountLabel(appCtx));
@@ -567,6 +614,23 @@ public final class CloudSyncManager {
             return false;
         }
         JSONObject resp = new JSONObject(respText);
+        if (resp.optBoolean("overridePending", false)) {
+            JSONObject pendingOv = resp.optJSONObject("serverOverrides");
+            String ovId = pendingOv != null ? pendingOv.optString("overrideId", "").trim() : "";
+            if (pendingOv != null && !ovId.isEmpty() && (appliedOverrideId == null || appliedOverrideId.isEmpty())) {
+                applyServerOverridesLocally(appCtx, pendingOv);
+                BackupRestoreManager.CloudStateExport updatedExport =
+                        BackupRestoreManager.exportLocalStateForCloud(appCtx, accountId);
+                boolean ackOk = uploadLocalStateBlocking(
+                        appCtx, apiUrl, token, accountId, updatedExport,
+                        baseRevision, true, ovId, knownCloudImgs, false, actRef);
+                if (ackOk) {
+                    notifyRestoredUi(actRef, "🛠️ 已套用後台試算表修改的數據！");
+                }
+                return ackOk;
+            }
+            return false;
+        }
         if (resp.optBoolean("conflict", false)) {
             // Another device updated the cloud while we were offline -> let next resume reconcile safely
             long srvRev = Math.max(0L, resp.optLong("revision", baseRevision));

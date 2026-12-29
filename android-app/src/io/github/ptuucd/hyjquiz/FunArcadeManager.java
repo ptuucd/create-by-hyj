@@ -519,6 +519,33 @@ public final class FunArcadeManager {
         }
     }
 
+    public static int getBossTotalKills(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return 0;
+            return Math.max(0, ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getInt(KEY_BOSS_TOTAL_KILLS, 0));
+        }
+    }
+
+    /**
+     * Applies values edited by the owner in the Google Sheets AppCloudData worksheet.
+     */
+    static void applySheetOverride(Context ctx, int coins, int freeCandyCount, int bossTotalKills) {
+        if (ctx == null) return;
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int safeCoins = Math.max(0, Math.min(MAX_COINS, coins));
+            int safeCandy = Math.max(0, Math.min(9999, freeCandyCount));
+            int safeKills = Math.max(0, Math.min(99999, bossTotalKills));
+            prefs.edit()
+                    .putInt(KEY_COINS, safeCoins)
+                    .putInt(KEY_FREE_CANDY_COUNT, safeCandy)
+                    .putInt(KEY_BOSS_TOTAL_KILLS, safeKills)
+                    .commit();
+        }
+    }
+
     /**
      * Called on every quiz answer: awards capped daily Energy Coins & deals anti-spam-gated
      * damage to the Weekly Boss. Wrong answers never kill the Boss or consume the Cake crit buff.

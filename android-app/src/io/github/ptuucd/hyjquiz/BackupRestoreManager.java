@@ -429,6 +429,10 @@ public final class BackupRestoreManager {
 
                 summary.put("petName", pet.name);
                 summary.put("petLevel", pet.level);
+                summary.put("petExp", pet.totalExp);
+                summary.put("coins", FunArcadeManager.getCoins(ctx));
+                summary.put("freeCandyCount", FunArcadeManager.getFreeCandyCount(ctx));
+                summary.put("bossTotalKills", FunArcadeManager.getBossTotalKills(ctx));
                 summary.put("unlockedLootCount", lootCount);
                 summary.put("unlockedBadgeCount", badgeCount);
                 summary.put("bestStreak", stats.bestStreak);
@@ -608,7 +612,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.9.0");
+        root.put("appVersion", appVersion != null ? appVersion : "1.9.1");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);

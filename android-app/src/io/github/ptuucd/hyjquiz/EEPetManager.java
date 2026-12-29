@@ -1078,6 +1078,45 @@ public final class EEPetManager {
         return "⚡ 狀態穩定！寫題目、打卡或完成複習清單都能快速幫我升級喔～";
     }
 
+    static int resolveTargetExpForOverride(int curExp, int curLevel, int ovExp, int ovLevel) {
+        int safeLevel = clamp(ovLevel, 1, MAX_LEVEL);
+        int safeExp = Math.max(0, ovExp);
+        boolean levelChanged = (safeLevel != curLevel);
+        boolean expChanged = (safeExp != curExp);
+        if (expChanged && !levelChanged) {
+            // Admin edited petExp directly without changing petLevel -> honor petExp
+            return safeExp;
+        }
+        // Admin edited petLevel (or both) -> guarantee EXP matches target level if mismatched
+        if (computeLevel(safeExp) != safeLevel) {
+            return LEVEL_EXP_THRESHOLDS[safeLevel - 1];
+        }
+        return safeExp;
+    }
+
+    /**
+     * Applies values edited by the owner in the Google Sheets AppCloudData worksheet.
+     */
+    static void applySheetOverride(Context ctx, String petName, int targetLevel, int targetExp) {
+        if (ctx == null) return;
+        synchronized (STATE_LOCK) {
+            PetState cur = getState(ctx);
+            StudyStatsManager.StatsSnapshot study = StudyStatsManager.getSnapshot(ctx);
+            int baseStudyExp = study.totalMinutes * 3 + study.totalCheckInDays * 15;
+            int resolvedTotalExp = resolveTargetExpForOverride(cur.totalExp, cur.level, targetExp, targetLevel);
+            int nextBonusExp = resolvedTotalExp - baseStudyExp;
+
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences.Editor ed = prefs.edit().putInt(KEY_BONUS_EXP, nextBonusExp);
+            if (petName != null && !petName.trim().isEmpty()) {
+                String cleanName = petName.trim();
+                if (cleanName.length() > 24) cleanName = cleanName.substring(0, 24);
+                ed.putString(KEY_NAME, cleanName);
+            }
+            ed.commit();
+        }
+    }
+
     private static String todayDateKey() {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().getTime());
     }
