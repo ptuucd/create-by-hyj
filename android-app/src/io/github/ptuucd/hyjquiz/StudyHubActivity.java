@@ -231,6 +231,7 @@ public class StudyHubActivity extends Activity {
     @Override
     protected void onPause() {
         UpdateChecker.stopForegroundMonitor(this);
+        CloudSyncManager.scheduleAutoUpload(this);
         isActivityResumed = false;
         if (petShakeDetector != null) {
             petShakeDetector.stop();

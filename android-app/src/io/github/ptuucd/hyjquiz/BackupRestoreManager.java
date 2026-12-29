@@ -344,6 +344,166 @@ public final class BackupRestoreManager {
                 UpdateChecker.getCurrentVersionName(ctx), System.currentTimeMillis(), noteImagesBase64);
     }
 
+    static final class CloudStateExport {
+        final String encryptedState;
+        final String stateHash;
+        final JSONObject summaryJson;
+        final long noteTextBytes;
+        final boolean hasMeaningfulLocalData;
+
+        CloudStateExport(String encryptedState, String stateHash, JSONObject summaryJson,
+                         long noteTextBytes, boolean hasMeaningfulLocalData) {
+            this.encryptedState = encryptedState;
+            this.stateHash = stateHash;
+            this.summaryJson = summaryJson;
+            this.noteTextBytes = noteTextBytes;
+            this.hasMeaningfulLocalData = hasMeaningfulLocalData;
+        }
+    }
+
+    /**
+     * Snapshots all account-bound SharedPreferences WITHOUT embedding note images (images are
+     * synced individually to Drive with a 1 GB/user quota), computes a deterministic SHA-256 hash
+     * so unchanged state never triggers redundant uploads, and encrypts with Schema v2 AES-256-GCM.
+     */
+    static CloudStateExport exportLocalStateForCloud(Context ctx, String overrideAccountId) throws Exception {
+        String rawId = (overrideAccountId != null && !overrideAccountId.trim().isEmpty())
+                ? overrideAccountId
+                : getActiveAccountId(ctx);
+        String accountId = normalizeAccountId(rawId);
+        if (accountId.isEmpty()) {
+            throw new IllegalStateException("未登入 HYJ 帳號，無法進行雲端同步");
+        }
+        String accountLabel = getActiveAccountLabel(ctx);
+
+        StudyStatsManager.flushActiveSession(ctx);
+
+        Map<String, Map<String, Object>> allPrefs = new LinkedHashMap<>();
+        JSONObject summary = new JSONObject();
+        long noteTextBytes = 0L;
+        boolean meaningful = false;
+
+        synchronized (EEPetManager.STATE_LOCK) {
+            synchronized (StudyStatsManager.class) {
+                for (String prefName : BACKUP_PREF_FILES) {
+                    SharedPreferences sp = ctx.getSharedPreferences(prefName, Context.MODE_PRIVATE);
+                    Map<String, ?> raw = sp.getAll();
+                    Map<String, Object> filtered = new LinkedHashMap<>();
+                    Set<String> blocked = EXCLUDED_KEYS.get(prefName);
+                    if (raw != null) {
+                        for (Map.Entry<String, ?> e : raw.entrySet()) {
+                            String k = e.getKey();
+                            Object v = e.getValue();
+                            if (k == null || v == null) continue;
+                            if (blocked != null && blocked.contains(k)) continue;
+                            if (v instanceof Float && !Float.isFinite((Float) v)) continue;
+                            if (v instanceof String || v instanceof Integer || v instanceof Long
+                                    || v instanceof Boolean || v instanceof Float) {
+                                filtered.put(k, v);
+                                if ("hyj_study_hub_prefs".equals(prefName) && v instanceof String) {
+                                    String sVal = ((String) v).trim();
+                                    if (k.toLowerCase(Locale.US).contains("note")) {
+                                        noteTextBytes += sVal.getBytes(StandardCharsets.UTF_8).length;
+                                    }
+                                    if (sVal.startsWith("[") && sVal.length() > 2) {
+                                        meaningful = true;
+                                    }
+                                }
+                                if ("hyj_fun_arcade_prefs".equals(prefName)) {
+                                    if (v instanceof Integer && ((Integer) v) > 0) meaningful = true;
+                                    else if (v instanceof Long && ((Long) v) > 0L) meaningful = true;
+                                    else if (v instanceof String && ((String) v).trim().length() > 2) meaningful = true;
+                                }
+                            }
+                        }
+                    }
+                    allPrefs.put(prefName, filtered);
+                }
+
+                EEPetManager.PetState pet = EEPetManager.getState(ctx);
+                StudyStatsManager.StatsSnapshot stats = StudyStatsManager.getSnapshot(ctx);
+                int lootCount = GamificationManager.getUnlockedLootCount(ctx);
+                int badgeCount = GamificationManager.getUnlockedBadgeIds(ctx).size();
+                int countdownCount = StudyHubStore.loadCountdowns(ctx).size();
+                int noteCount = StudyHubStore.loadNotes(ctx).size();
+
+                summary.put("petName", pet.name);
+                summary.put("petLevel", pet.level);
+                summary.put("unlockedLootCount", lootCount);
+                summary.put("unlockedBadgeCount", badgeCount);
+                summary.put("bestStreak", stats.bestStreak);
+                summary.put("countdownCount", countdownCount);
+                summary.put("noteCount", noteCount);
+
+                if (pet.totalExp > 0 || pet.level > 1 || stats.totalCheckInDays > 0 || stats.bestStreak > 0
+                        || lootCount > 0 || badgeCount > 0 || countdownCount > 0 || noteCount > 0) {
+                    meaningful = true;
+                }
+            }
+        }
+        int reminderCount = ReminderManager.loadReminders(ctx).size();
+        summary.put("reminderCount", reminderCount);
+        summary.put("noteImageCount", 0);
+        if (reminderCount > 0) meaningful = true;
+
+        String canonicalPrefsJson = buildCanonicalPrefsJson(allPrefs).toString();
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        String stateHash = bytesToHex(sha.digest(canonicalPrefsJson.getBytes(StandardCharsets.UTF_8)));
+
+        String encrypted = encodeEncryptedBackup(
+                allPrefs, summary, accountId, maskAccountHint(accountLabel),
+                UpdateChecker.getCurrentVersionName(ctx), System.currentTimeMillis(), Collections.<String, String>emptyMap());
+
+        return new CloudStateExport(encrypted, stateHash, summary, noteTextBytes, meaningful);
+    }
+
+    private static JSONObject buildCanonicalPrefsJson(Map<String, Map<String, Object>> allPrefs) throws Exception {
+        JSONObject prefsObj = new JSONObject();
+        TreeMap<String, Map<String, Object>> sortedFiles = new TreeMap<>();
+        if (allPrefs != null) {
+            sortedFiles.putAll(allPrefs);
+        }
+        for (Map.Entry<String, Map<String, Object>> fileEntry : sortedFiles.entrySet()) {
+            String prefName = fileEntry.getKey();
+            if (!isAllowedPrefFile(prefName)) continue;
+            Set<String> blocked = EXCLUDED_KEYS.get(prefName);
+            JSONObject fileJson = new JSONObject();
+            TreeMap<String, Object> sortedKeys = new TreeMap<>();
+            if (fileEntry.getValue() != null) {
+                sortedKeys.putAll(fileEntry.getValue());
+            }
+            for (Map.Entry<String, Object> kv : sortedKeys.entrySet()) {
+                String k = kv.getKey();
+                Object v = kv.getValue();
+                if (k == null || v == null) continue;
+                if (blocked != null && blocked.contains(k)) continue;
+                JSONObject typed = new JSONObject();
+                if (v instanceof String) {
+                    typed.put("t", "s");
+                    typed.put("v", v);
+                } else if (v instanceof Integer) {
+                    typed.put("t", "i");
+                    typed.put("v", ((Integer) v).intValue());
+                } else if (v instanceof Long) {
+                    typed.put("t", "l");
+                    typed.put("v", ((Long) v).longValue());
+                } else if (v instanceof Boolean) {
+                    typed.put("t", "b");
+                    typed.put("v", ((Boolean) v).booleanValue());
+                } else if (v instanceof Float) {
+                    if (!Float.isFinite((Float) v)) continue;
+                    typed.put("t", "f");
+                    typed.put("v", ((Float) v).doubleValue());
+                } else {
+                    continue;
+                }
+                fileJson.put(k, typed);
+            }
+            prefsObj.put(prefName, fileJson);
+        }
+        return prefsObj;
+    }
+
     /**
      * Pure-JVM testable AES-256-GCM account-bound backup encoder (Schema v2).
      */
@@ -448,7 +608,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.8.9");
+        root.put("appVersion", appVersion != null ? appVersion : "1.9.0");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);
@@ -701,6 +861,7 @@ public final class BackupRestoreManager {
         ReminderManager.rescheduleAll(ctx);
         CountdownAlertManager.rescheduleAll(ctx);
         HYJHomeWidgetProvider.requestUpdate(ctx);
+        HYJTimetableWidgetProvider.requestUpdate(ctx);
     }
 
     private static void putTyped(SharedPreferences.Editor ed, String k, Object v) {
@@ -820,7 +981,7 @@ public final class BackupRestoreManager {
     }
 
     /**
-     * Opens the sleek theme-aware Account-Bound Encrypted Backup & Restore Bottom Sheet.
+     * Opens the sleek theme-aware Cloud Sync & Account-Bound Encrypted Backup Bottom Sheet.
      */
     public static void showBackupRestoreSheet(Activity activity, boolean dark, BackupHostCallbacks callbacks) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
@@ -856,14 +1017,14 @@ public final class BackupRestoreManager {
             root.addView(handle, hLp);
 
             TextView title = new TextView(activity);
-            title.setText("🔒 帳號專屬加密備份與還原");
+            title.setText("☁️ 雲端自動同步與加密備份");
             title.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
             title.setTypeface(Typeface.DEFAULT_BOLD);
             root.addView(title);
 
             TextView sub = new TextView(activity);
-            sub.setText("備份檔採用 AES-256 加密並嚴格綁定本人 HYJ 帳號，他人拿到檔案也無法匯入或竄改，本人換機登入同帳號即可無痛還原！");
+            sub.setText("登入 HYJ 帳號後，電寶、電幣、課表、考程、便利貼與提醒將自動加密同步至雲端，重裝或換手機不遺失！（便利貼雲端空間每人限 1 GB，超過僅存本機）");
             sub.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
             sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             sub.setLineSpacing(dp(activity, 3), 1f);
@@ -886,7 +1047,7 @@ public final class BackupRestoreManager {
                 abBg.setColor(dark ? Color.argb(46, 16, 185, 129) : Color.parseColor("#ECFDF5"));
                 abBg.setStroke(dp(activity, 1), Color.parseColor(dark ? "#10B981" : "#6EE7B7"));
             } else {
-                acctBadge.setText("⚠️ 尚未登入 HYJ 帳號 — 請先回首頁登入後再匯出或還原備份");
+                acctBadge.setText("⚠️ 尚未登入 HYJ 帳號 — 請先回首頁登入即可自動啟用雲端同步");
                 acctBadge.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#B45309"));
                 abBg.setColor(dark ? Color.argb(50, 245, 158, 11) : Color.parseColor("#FFFBEB"));
                 abBg.setStroke(dp(activity, 1), Color.parseColor(dark ? "#F59E0B" : "#FCD34D"));
@@ -896,6 +1057,81 @@ public final class BackupRestoreManager {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             abLp.bottomMargin = dp(activity, 12);
             root.addView(acctBadge, abLp);
+
+            // Automatic Cloud Sync Card + 1 GB Sticky-Note Quota Bar
+            CloudSyncManager.CloudStatusSnapshot cs = CloudSyncManager.getStatusSnapshot(activity);
+            LinearLayout cloudCard = new LinearLayout(activity);
+            cloudCard.setOrientation(LinearLayout.VERTICAL);
+            cloudCard.setPadding(dp(activity, 16), dp(activity, 14), dp(activity, 16), dp(activity, 14));
+            GradientDrawable ccBg = new GradientDrawable();
+            ccBg.setColor(dark ? Color.argb(40, 37, 99, 235) : Color.parseColor("#EFF6FF"));
+            ccBg.setCornerRadius(dp(activity, 16));
+            ccBg.setStroke(dp(activity, 1), Color.parseColor(dark ? "#3B82F6" : "#BFDBFE"));
+            cloudCard.setBackground(ccBg);
+
+            TextView cloudTitle = new TextView(activity);
+            cloudTitle.setText("☁️ 雲端自動同步狀態");
+            cloudTitle.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#1D4ED8"));
+            cloudTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            cloudTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            cloudCard.addView(cloudTitle);
+
+            String syncTimeText = cs.lastSyncMs > 0L
+                    ? new SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(new Date(cs.lastSyncMs))
+                    : "尚未同步";
+            TextView cloudInfo = new TextView(activity);
+            cloudInfo.setText("• 狀態：" + cs.statusText + "\n"
+                    + "• 上次同步：" + syncTimeText + (cs.revision > 0 ? "（雲端版本 v" + cs.revision + "）" : "") + "\n"
+                    + "• 便利貼雲端空間：" + CloudSyncManager.formatBytes(cs.noteUsedBytes)
+                    + " / " + CloudSyncManager.formatBytes(cs.noteQuotaBytes)
+                    + (cs.localOnlyImageCount > 0 ? "（⚠️ " + cs.localOnlyImageCount + " 張超出 1 GB 僅存本機）" : ""));
+            cloudInfo.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#1E293B"));
+            cloudInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+            cloudInfo.setLineSpacing(dp(activity, 3), 1f);
+            LinearLayout.LayoutParams cliLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cliLp.topMargin = dp(activity, 6);
+            cliLp.bottomMargin = dp(activity, 10);
+            cloudCard.addView(cloudInfo, cliLp);
+
+            LinearLayout cloudBtnRow = new LinearLayout(activity);
+            cloudBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+            Button cloudSyncBtn = createPrimaryButton(activity, "☁️ 立即同步雲端", "#0284C7", "#2563EB");
+            cloudSyncBtn.setAlpha(isLoggedIn ? 1f : 0.5f);
+            cloudSyncBtn.setOnClickListener(v -> {
+                if (!isLoggedIn) {
+                    Toast.makeText(activity, "🔒 請先在首頁登入 HYJ 帳號", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                sheet.dismiss();
+                CloudSyncManager.manualSyncNow(activity, null);
+            });
+            LinearLayout.LayoutParams csbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            csbLp.rightMargin = dp(activity, 8);
+            cloudBtnRow.addView(cloudSyncBtn, csbLp);
+
+            Button cloudRestoreBtn = createSecondaryButton(activity, "⬇️ 從雲端還原", dark);
+            cloudRestoreBtn.setAlpha(isLoggedIn ? 1f : 0.5f);
+            cloudRestoreBtn.setOnClickListener(v -> {
+                if (!isLoggedIn) {
+                    Toast.makeText(activity, "🔒 請先在首頁登入 HYJ 帳號", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                sheet.dismiss();
+                CloudSyncManager.manualRestoreFromCloud(activity, dark, () -> {
+                    if (activity instanceof MainActivity) {
+                        ((MainActivity) activity).onCloudStateRestored();
+                    }
+                });
+            });
+            cloudBtnRow.addView(cloudRestoreBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            cloudCard.addView(cloudBtnRow);
+
+            LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ccLp.bottomMargin = dp(activity, 12);
+            root.addView(cloudCard, ccLp);
 
             // Live Current Data Summary Card
             EEPetManager.PetState pet = EEPetManager.getState(activity);

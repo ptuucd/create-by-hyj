@@ -236,7 +236,7 @@ public final class BroadcastNoticeManager {
         ed.apply();
     }
 
-    private static String getSyncApiUrl(Context context) {
+    static String getSyncApiUrl(Context context) {
         try {
             String saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .getString(KEY_API_URL, "");
@@ -248,7 +248,7 @@ public final class BroadcastNoticeManager {
         return DEFAULT_SYNC_API_URL;
     }
 
-    private static String getUserToken(Context context) {
+    static String getUserToken(Context context) {
         try {
             return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .getString(KEY_USER_TOKEN, "");
@@ -613,7 +613,7 @@ public final class BroadcastNoticeManager {
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.8.9");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.9.0");
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(bytes);
@@ -634,7 +634,7 @@ public final class BroadcastNoticeManager {
     /**
      * Posts JSON to Google Apps Script Web App and safely follows GAS's 302/303 redirect to GET echo response.
      */
-    private static String postJsonToGas(String startUrl, String jsonBody, int connectTimeoutMs, int readTimeoutMs) {
+    static String postJsonToGas(String startUrl, String jsonBody, int connectTimeoutMs, int readTimeoutMs) {
         HttpURLConnection conn = null;
         try {
             String currentUrl = startUrl;

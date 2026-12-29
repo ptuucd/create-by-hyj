@@ -2301,6 +2301,7 @@ public class MainActivity extends Activity {
                     }
                 }
                 HYJHomeWidgetProvider.requestUpdate(MainActivity.this);
+                CloudSyncManager.scheduleAutoUpload(MainActivity.this);
             });
         }
 
@@ -2317,6 +2318,7 @@ public class MainActivity extends Activity {
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 BroadcastNoticeManager.saveSyncCredentials(MainActivity.this, apiUrl, token);
+                CloudSyncManager.triggerAutoReconcile(MainActivity.this);
             });
         }
 
@@ -2325,6 +2327,7 @@ public class MainActivity extends Activity {
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
                 BackupRestoreManager.setActiveAccountIdentity(MainActivity.this, accountId, accountLabel);
+                CloudSyncManager.triggerAutoReconcile(MainActivity.this);
             });
         }
 
@@ -4503,6 +4506,22 @@ public class MainActivity extends Activity {
         }
     }
 
+    void onCloudStateRestored() {
+        try {
+            updateReminderBadge();
+            if (webView != null) {
+                String currentUrl = webView.getUrl();
+                if (currentUrl != null) {
+                    injectHomeCountdownWidget(webView, currentUrl);
+                    updateFloatingPetVisibility(currentUrl);
+                }
+            }
+            HYJHomeWidgetProvider.requestUpdate(this);
+            HYJTimetableWidgetProvider.requestUpdate(this);
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -4514,6 +4533,7 @@ public class MainActivity extends Activity {
         if (splashDismissed) {
             NotificationRestrictionGate.enforceIfNeeded(this);
         }
+        CloudSyncManager.triggerAutoReconcile(this);
         if (StudyStatsManager.onSessionResume(this)) {
             firstCheckInTodayPending = true;
         }
@@ -4554,6 +4574,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         UpdateChecker.stopForegroundMonitor(this);
+        CloudSyncManager.scheduleAutoUpload(this);
         BroadcastNoticeManager.setForegroundNewNoticeListener(null);
         StudyStatsManager.onSessionPause(this);
         HYJHomeWidgetProvider.requestUpdate(this);

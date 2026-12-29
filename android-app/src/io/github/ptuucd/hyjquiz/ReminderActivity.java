@@ -133,6 +133,7 @@ public class ReminderActivity extends Activity {
     @Override
     protected void onPause() {
         UpdateChecker.stopForegroundMonitor(this);
+        CloudSyncManager.scheduleAutoUpload(this);
         unregisterChangeReceiver();
         super.onPause();
     }
