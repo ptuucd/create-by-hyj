@@ -115,7 +115,12 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.8.7";
+        return "1.8.8";
+    }
+
+    public static boolean isForceUpdateShowing() {
+        Dialog d = activeForceDialogRef.get();
+        return d != null && d.isShowing();
     }
 
     public interface UpdateStatusCallback {

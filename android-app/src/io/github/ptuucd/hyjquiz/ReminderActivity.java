@@ -118,6 +118,7 @@ public class ReminderActivity extends Activity {
     protected void onResume() {
         super.onResume();
         UpdateChecker.enforceCachedUpdateIfNeeded(this);
+        NotificationRestrictionGate.enforceIfNeeded(this);
         registerChangeReceiver();
         boolean exactNow = ReminderManager.canScheduleExactAlarms(this);
         if (!lastExactAlarmAllowed && exactNow) {

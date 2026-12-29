@@ -815,10 +815,10 @@ public class MainActivity extends Activity {
                             mainHandler.postDelayed(() -> {
                                 if (!isFinishing() && !isDestroyed()) {
                                     flushPendingBroadcastSheet();
-                                    if (pendingWidgetFortuneWheel || pendingWidgetBlindBox || pendingWidgetHubTab >= 0) {
-                                        flushPendingWidgetDeepLink();
-                                    } else {
-                                        maybePromptNotificationPermission();
+                                    if (!NotificationRestrictionGate.enforceIfNeeded(MainActivity.this)) {
+                                        if (pendingWidgetFortuneWheel || pendingWidgetBlindBox || pendingWidgetHubTab >= 0) {
+                                            flushPendingWidgetDeepLink();
+                                        }
                                     }
                                 }
                             }, 350L));
@@ -4343,6 +4343,16 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == NotificationRestrictionGate.REQ_CODE_POST_NOTIFICATIONS) {
+            boolean granted = (grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+                    || BroadcastNoticeManager.hasNotificationPermission(this);
+            if (granted) {
+                onNotificationPermissionGranted();
+            }
+            NotificationRestrictionGate.enforceIfNeeded(this);
+            return;
+        }
         if (requestCode == NOTIFICATION_PERM_REQUEST_CODE) {
             awaitingSettingsReturnForNotif = false;
             boolean granted = (grantResults != null && grantResults.length > 0
@@ -4501,6 +4511,9 @@ public class MainActivity extends Activity {
                 nativeNavBar.setUpdateAvailableDot(hasUpdate);
             }
         });
+        if (splashDismissed) {
+            NotificationRestrictionGate.enforceIfNeeded(this);
+        }
         if (StudyStatsManager.onSessionResume(this)) {
             firstCheckInTodayPending = true;
         }
