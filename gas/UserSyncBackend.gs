@@ -3337,23 +3337,47 @@ function formatTaiwanTime_(ms) {
   }
 }
 
-function readAppCloudSheetOverride_(ss, uid) {
+function readAppCloudSheetOverride_(ss, uid, lastSyncedSummary) {
   try {
     const sheet = getAppCloudSheet_(ss, false);
     if (!sheet) return null;
     const row = findRowByColumn_(sheet, 1, uid);
     if (!row || !row.values) return null;
     const v = row.values;
-    if (!parseSheetBool_(v[14])) return null;
 
+    const explicitFlag = parseSheetBool_(v[14]);
     const petName = String(v[3] || '').trim().slice(0, 24);
     const petLevel = Math.max(1, Math.min(15, Math.round(Number(v[4]) || 1)));
     const petExp = Math.max(0, Math.round(Number(v[5]) || 0));
     const coins = Math.max(0, Math.min(999999, Math.round(Number(v[6]) || 0)));
     const freeCandyCount = Math.max(0, Math.min(9999, Math.round(Number(v[7]) || 0)));
     const bossTotalKills = Math.max(0, Math.min(99999, Math.round(Number(v[8]) || 0)));
-    const overrideId = [uid, petName, petLevel, petExp, coins, freeCandyCount, bossTotalKills].join('|');
 
+    let diffDetected = false;
+    let petLevelChanged = false;
+    let petExpChanged = false;
+    const base = lastSyncedSummary && typeof lastSyncedSummary === 'object' ? lastSyncedSummary : null;
+    if (base && base.petExp !== undefined && base.coins !== undefined) {
+      const baseName = String(base.petName || 'EE 電寶').trim();
+      const baseLevel = Math.max(1, Math.min(15, Math.round(Number(base.petLevel) || 1)));
+      const baseExp = Math.max(0, Math.round(Number(base.petExp) || 0));
+      const baseCoins = Math.max(0, Math.round(Number(base.coins) || 0));
+      const baseCandy = Math.max(0, Math.round(Number(base.freeCandyCount) || 0));
+      const baseKills = Math.max(0, Math.round(Number(base.bossTotalKills) || 0));
+
+      petLevelChanged = (petLevel !== baseLevel);
+      petExpChanged = (petExp !== baseExp);
+      diffDetected = (petName !== baseName)
+        || petLevelChanged
+        || petExpChanged
+        || (coins !== baseCoins)
+        || (freeCandyCount !== baseCandy)
+        || (bossTotalKills !== baseKills);
+    }
+
+    if (!explicitFlag && !diffDetected) return null;
+
+    const overrideId = [uid, petName, petLevel, petExp, coins, freeCandyCount, bossTotalKills].join('|');
     return {
       rowIndex: row.rowIndex,
       overrideId,
@@ -3362,7 +3386,9 @@ function readAppCloudSheetOverride_(ss, uid) {
       petExp,
       coins,
       freeCandyCount,
-      bossTotalKills
+      bossTotalKills,
+      petLevelChanged,
+      petExpChanged
     };
   } catch (e) {
     return null;
@@ -3410,10 +3436,10 @@ function handleAppCloudLoad_(body) {
     try {
       ss = SpreadsheetApp.getActiveSpreadsheet();
     } catch (ignoredSs) {}
-    const pendingOverride = readAppCloudSheetOverride_(ss, session.uid);
 
     const userFolder = getOrCreateAppCloudUserFolder_(session.uid, false);
     if (!userFolder) {
+      const pendingOverride = readAppCloudSheetOverride_(ss, session.uid, null);
       return {
         ok: true,
         accountId: session.uid,
@@ -3434,6 +3460,7 @@ function handleAppCloudLoad_(body) {
 
     const stateObj = readAppCloudStateObj_(userFolder);
     const serverRev = stateObj && stateObj.encryptedState ? Math.max(1, Number(stateObj.revision) || 1) : 0;
+    const pendingOverride = readAppCloudSheetOverride_(ss, session.uid, stateObj ? stateObj.summary : null);
 
     // 若使用者先前版本已上傳過 state.json 但 AppCloudData 尚未有該列，自動補齊顯示於試算表
     if (stateObj && stateObj.encryptedState && ss) {
@@ -3462,7 +3489,7 @@ function handleAppCloudLoad_(body) {
       } catch (ignoredBackfillErr) {}
     }
 
-    // 輕量前景輪詢：若版本未變且試算表沒有待套用修改，直接回傳精簡回應（省流量、免讀圖片清單）
+    // 輕量前景輪詢：若版本未變且試算表沒有任何修改，直接回傳精簡回應（省流量、免讀圖片清單）
     if (lightweight && !pendingOverride && serverRev > 0 && isFinite(knownRevision) && knownRevision >= serverRev) {
       return {
         ok: true,
@@ -3545,8 +3572,14 @@ function handleAppCloudSave_(body) {
         ss = SpreadsheetApp.getActiveSpreadsheet();
       } catch (ignoredSs) {}
 
-      // 若管理員剛在試算表勾選 applyOverride=TRUE，拒絕手機端舊資料覆蓋，改回傳 serverOverrides 要求手機先套用！
-      const pendingOverride = readAppCloudSheetOverride_(ss, session.uid);
+      const userFolder = getOrCreateAppCloudUserFolder_(session.uid, true);
+      const notesFolder = getOrCreateAppCloudNotesFolder_(userFolder, false);
+      const noteStats = listUserNoteImagesStats_(notesFolder);
+      const existingObj = readAppCloudStateObj_(userFolder);
+      const currentRevision = existingObj ? Math.max(0, Number(existingObj.revision) || 0) : 0;
+
+      // 若管理員剛在試算表改動任何數值（或勾選 applyOverride=TRUE），拒絕手機端舊資料覆蓋，改回傳 serverOverrides！
+      const pendingOverride = readAppCloudSheetOverride_(ss, session.uid, existingObj ? existingObj.summary : null);
       if (pendingOverride && appliedOverrideId !== pendingOverride.overrideId) {
         return {
           ok: false,
@@ -3556,12 +3589,6 @@ function handleAppCloudSave_(body) {
           error: '後台試算表已有待套用的修改數據，請先同步套用'
         };
       }
-
-      const userFolder = getOrCreateAppCloudUserFolder_(session.uid, true);
-      const notesFolder = getOrCreateAppCloudNotesFolder_(userFolder, false);
-      const noteStats = listUserNoteImagesStats_(notesFolder);
-      const existingObj = readAppCloudStateObj_(userFolder);
-      const currentRevision = existingObj ? Math.max(0, Number(existingObj.revision) || 0) : 0;
 
       if (!forceOverwrite && isFinite(baseRevision) && baseRevision >= 0 && currentRevision > baseRevision) {
         return {
