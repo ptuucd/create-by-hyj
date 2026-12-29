@@ -80,7 +80,11 @@ function getSchemaMap_() {
     [SHEET_NAMES.APP_CLOUD_DATA]: [
       'userId', 'accountLabel', 'revision', 'petName', 'petLevel', 'petExp',
       'coins', 'freeCandyCount', 'bossTotalKills', 'unlockedLootCount',
-      'unlockedBadgeCount', 'noteCount', 'noteUsedMB', 'updatedAt', 'applyOverride'
+      'unlockedBadgeCount', 'noteCount', 'noteUsedMB', 'updatedAt', 'applyOverride',
+      'gachaTickets', 'unlockedBadgesJson', 'unlockedLootJson', 'unlockedWidgetSkinsJson',
+      'ownedDecorMask', 'petAppearanceJson',
+      'countdownsJson', 'checklistJson', 'examScheduleJson',
+      'weeklyTimetableJson', 'stickyNotesJson', 'remindersJson'
     ]
   };
 }
@@ -3321,11 +3325,42 @@ function parseSheetBool_(val) {
 
 function getAppCloudSheet_(ss, createIfMissing) {
   if (!ss) return null;
-  const existing = ss.getSheetByName(SHEET_NAMES.APP_CLOUD_DATA);
-  if (existing) return existing;
-  if (!createIfMissing) return null;
   const schemas = getSchemaMap_();
-  return ensureSheetSchema_(ss, SHEET_NAMES.APP_CLOUD_DATA, schemas[SHEET_NAMES.APP_CLOUD_DATA]);
+  const cols = schemas[SHEET_NAMES.APP_CLOUD_DATA];
+  const existing = ss.getSheetByName(SHEET_NAMES.APP_CLOUD_DATA);
+  if (existing) {
+    if (createIfMissing && existing.getLastColumn() < cols.length) {
+      return ensureSheetSchema_(ss, SHEET_NAMES.APP_CLOUD_DATA, cols);
+    }
+    return existing;
+  }
+  if (!createIfMissing) return null;
+  return ensureSheetSchema_(ss, SHEET_NAMES.APP_CLOUD_DATA, cols);
+}
+
+function safeSheetJsonCell_(raw) {
+  const s = String(raw === undefined || raw === null ? '' : raw);
+  if (s.length <= 48000) return s;
+  return s.slice(0, 47960) + '...[超出試算表單格上限，完整內容存於 Drive state.json]';
+}
+
+function normalizeSheetFieldStr_(raw) {
+  const s = String(raw === undefined || raw === null ? '' : raw).trim();
+  if (!s) return '';
+  if (s.toUpperCase() === 'ALL') return 'ALL';
+  try {
+    const parsed = JSON.parse(s);
+    if (Array.isArray(parsed)) {
+      const sorted = parsed.map(x => String(x)).sort();
+      return JSON.stringify(sorted);
+    }
+    if (parsed && typeof parsed === 'object') {
+      const out = {};
+      Object.keys(parsed).sort().forEach(k => { out[k] = parsed[k]; });
+      return JSON.stringify(out);
+    }
+  } catch (ignored) {}
+  return s;
 }
 
 function formatTaiwanTime_(ms) {
@@ -3353,6 +3388,19 @@ function readAppCloudSheetOverride_(ss, uid, lastSyncedSummary) {
     const freeCandyCount = Math.max(0, Math.min(9999, Math.round(Number(v[7]) || 0)));
     const bossTotalKills = Math.max(0, Math.min(99999, Math.round(Number(v[8]) || 0)));
 
+    // Extended editable columns (cols 16..21 -> indices 15..20)
+    const hasExtendedCols = v.length >= 21;
+    const rawTickets = hasExtendedCols ? v[15] : '';
+    const hasTicketsCell = rawTickets !== '' && rawTickets !== null && rawTickets !== undefined;
+    const gachaTickets = hasTicketsCell ? Math.max(0, Math.min(9999, Math.round(Number(rawTickets) || 0))) : -1;
+    const unlockedBadgesRaw = hasExtendedCols ? String(v[16] || '').trim() : '';
+    const unlockedLootRaw = hasExtendedCols ? String(v[17] || '').trim() : '';
+    const unlockedSkinsRaw = hasExtendedCols ? String(v[18] || '').trim() : '';
+    const rawDecor = hasExtendedCols ? v[19] : '';
+    const hasDecorCell = rawDecor !== '' && rawDecor !== null && rawDecor !== undefined;
+    const ownedDecorMask = hasDecorCell ? Math.max(0, Math.min(63, Math.round(Number(rawDecor) || 0))) : -1;
+    const petAppearanceRaw = hasExtendedCols ? String(v[20] || '').trim() : '';
+
     let diffDetected = false;
     let petLevelChanged = false;
     let petExpChanged = false;
@@ -3373,11 +3421,37 @@ function readAppCloudSheetOverride_(ss, uid, lastSyncedSummary) {
         || (coins !== baseCoins)
         || (freeCandyCount !== baseCandy)
         || (bossTotalKills !== baseKills);
+
+      // Only diff extended cols when the row was previously written with v2 schema (prevents blank cells from wiping)
+      if (base.sheetSchemaV2 && hasExtendedCols) {
+        if (hasTicketsCell && gachaTickets !== Math.max(0, Math.round(Number(base.gachaTickets) || 0))) {
+          diffDetected = true;
+        }
+        if (unlockedBadgesRaw && normalizeSheetFieldStr_(unlockedBadgesRaw) !== normalizeSheetFieldStr_(base.unlockedBadgesJson || '[]')) {
+          diffDetected = true;
+        }
+        if (unlockedLootRaw && normalizeSheetFieldStr_(unlockedLootRaw) !== normalizeSheetFieldStr_(base.unlockedLootJson || '[]')) {
+          diffDetected = true;
+        }
+        if (unlockedSkinsRaw && normalizeSheetFieldStr_(unlockedSkinsRaw) !== normalizeSheetFieldStr_(base.unlockedWidgetSkinsJson || '[0]')) {
+          diffDetected = true;
+        }
+        if (hasDecorCell && ownedDecorMask !== Math.max(0, Math.round(Number(base.ownedDecorMask) || 0))) {
+          diffDetected = true;
+        }
+        if (petAppearanceRaw && normalizeSheetFieldStr_(petAppearanceRaw) !== normalizeSheetFieldStr_(base.petAppearanceJson || '{}')) {
+          diffDetected = true;
+        }
+      }
     }
 
     if (!explicitFlag && !diffDetected) return null;
 
-    const overrideId = [uid, petName, petLevel, petExp, coins, freeCandyCount, bossTotalKills].join('|');
+    const overrideId = [
+      uid, petName, petLevel, petExp, coins, freeCandyCount, bossTotalKills,
+      gachaTickets, unlockedBadgesRaw, unlockedLootRaw, unlockedSkinsRaw, ownedDecorMask, petAppearanceRaw
+    ].join('|');
+
     return {
       rowIndex: row.rowIndex,
       overrideId,
@@ -3388,7 +3462,13 @@ function readAppCloudSheetOverride_(ss, uid, lastSyncedSummary) {
       freeCandyCount,
       bossTotalKills,
       petLevelChanged,
-      petExpChanged
+      petExpChanged,
+      gachaTickets,
+      unlockedBadgesJson: unlockedBadgesRaw,
+      unlockedLootJson: unlockedLootRaw,
+      unlockedWidgetSkinsJson: unlockedSkinsRaw,
+      ownedDecorMask,
+      petAppearanceJson: petAppearanceRaw
     };
   } catch (e) {
     return null;
@@ -3416,7 +3496,19 @@ function upsertAppCloudSheetRow_(ss, uid, accountLabel, revision, summary, noteU
       Math.max(0, Number(s.noteCount) || 0),
       usedMb,
       formatTaiwanTime_(updatedAtMs),
-      false
+      false,
+      Math.max(0, Number(s.gachaTickets) || 0),
+      safeSheetJsonCell_(s.unlockedBadgesJson || '[]'),
+      safeSheetJsonCell_(s.unlockedLootJson || '[]'),
+      safeSheetJsonCell_(s.unlockedWidgetSkinsJson || '[0]'),
+      Math.max(0, Number(s.ownedDecorMask) || 0),
+      safeSheetJsonCell_(s.petAppearanceJson || '{}'),
+      safeSheetJsonCell_(s.countdownsJson || '[]'),
+      safeSheetJsonCell_(s.checklistJson || '[]'),
+      safeSheetJsonCell_(s.examScheduleJson || '[]'),
+      safeSheetJsonCell_(s.weeklyTimetableJson || '[]'),
+      safeSheetJsonCell_(s.stickyNotesJson || '[]'),
+      safeSheetJsonCell_(s.remindersJson || '[]')
     ];
     const existing = findRowByColumn_(sheet, 1, uid);
     if (existing) {
@@ -3454,13 +3546,15 @@ function handleAppCloudLoad_(body) {
         noteImages: [],
         noteUsedBytes: 0,
         noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES,
-        serverOverrides: pendingOverride
+        serverOverrides: pendingOverride,
+        needsSheetSchemaUpgrade: false
       };
     }
 
     const stateObj = readAppCloudStateObj_(userFolder);
     const serverRev = stateObj && stateObj.encryptedState ? Math.max(1, Number(stateObj.revision) || 1) : 0;
     const pendingOverride = readAppCloudSheetOverride_(ss, session.uid, stateObj ? stateObj.summary : null);
+    const needsSheetSchemaUpgrade = Boolean(stateObj && stateObj.encryptedState && (!stateObj.summary || !stateObj.summary.sheetSchemaV2));
 
     // 若使用者先前版本已上傳過 state.json 但 AppCloudData 尚未有該列，自動補齊顯示於試算表
     if (stateObj && stateObj.encryptedState && ss) {
@@ -3489,8 +3583,8 @@ function handleAppCloudLoad_(body) {
       } catch (ignoredBackfillErr) {}
     }
 
-    // 輕量前景輪詢：若版本未變且試算表沒有任何修改，直接回傳精簡回應（省流量、免讀圖片清單）
-    if (lightweight && !pendingOverride && serverRev > 0 && isFinite(knownRevision) && knownRevision >= serverRev) {
+    // 輕量前景輪詢：若版本未變、試算表沒有任何修改、且已升級至完整 27 欄，直接回傳精簡回應
+    if (lightweight && !pendingOverride && !needsSheetSchemaUpgrade && serverRev > 0 && isFinite(knownRevision) && knownRevision >= serverRev) {
       return {
         ok: true,
         accountId: session.uid,
@@ -3498,7 +3592,8 @@ function handleAppCloudLoad_(body) {
         unchanged: true,
         revision: serverRev,
         updatedAt: Math.max(0, Number(stateObj.updatedAt) || 0),
-        serverOverrides: null
+        serverOverrides: null,
+        needsSheetSchemaUpgrade: false
       };
     }
 
@@ -3521,7 +3616,8 @@ function handleAppCloudLoad_(body) {
         noteImages: noteStats.items,
         noteUsedBytes: noteStats.totalBytes + noteTextBytes,
         noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES,
-        serverOverrides: pendingOverride
+        serverOverrides: pendingOverride,
+        needsSheetSchemaUpgrade: false
       };
     }
 
@@ -3539,7 +3635,8 @@ function handleAppCloudLoad_(body) {
       noteImages: noteStats.items,
       noteUsedBytes: noteStats.totalBytes + noteTextBytes,
       noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES,
-      serverOverrides: pendingOverride
+      serverOverrides: pendingOverride,
+      needsSheetSchemaUpgrade
     };
   } catch (e) {
     throw wrapDriveError_(e);
