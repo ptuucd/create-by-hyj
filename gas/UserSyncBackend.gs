@@ -158,7 +158,9 @@ function doGet(e) {
       googleLoginReady: hasClientId,
       emailOtpReady,
       ownerGithubBound: Boolean(getPropCached_('COADMIN_GITHUB_TOKEN')),
-      ownerSpaceSupported: true
+      ownerSpaceSupported: true,
+      appCloudSyncSupported: true,
+      appCloudNoteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
     });
   }
   return jsonOut_({ ok: false, error: 'Unsupported GET action' });
@@ -247,6 +249,16 @@ function doPost(e) {
         return jsonOut_(handleOwnerSpaceFinalizeUpload_(body));
       case 'ownerSpaceTrashFiles':
         return jsonOut_(handleOwnerSpaceTrashFiles_(body));
+      case 'appCloudLoad':
+        return jsonOut_(handleAppCloudLoad_(body));
+      case 'appCloudSave':
+        return jsonOut_(handleAppCloudSave_(body));
+      case 'appCloudUploadNoteImage':
+        return jsonOut_(handleAppCloudUploadNoteImage_(body));
+      case 'appCloudDownloadNoteImage':
+        return jsonOut_(handleAppCloudDownloadNoteImage_(body));
+      case 'appCloudDeleteNoteImages':
+        return jsonOut_(handleAppCloudDeleteNoteImages_(body));
       default:
         return jsonOut_({ ok: false, error: '未知的操作類型：' + action });
     }
@@ -3119,3 +3131,484 @@ function handleOwnerSpaceTrashFiles_(body) {
     throw wrapDriveError_(e);
   }
 }
+
+// ================= 9. Android App 雲端自動存檔（Google Drive）＋便利貼每人 1 GB 上限 =================
+
+const APP_CLOUD_ROOT_FOLDER_NAME = 'HYJ_App_雲端存檔';
+const APP_CLOUD_STATE_FILENAME = 'state.json';
+const APP_CLOUD_PREV_FILENAME = 'state.prev.json';
+const APP_CLOUD_NOTES_DIRNAME = 'notes';
+const APP_CLOUD_MAX_STATE_CHARS = 3 * 1024 * 1024;          // 3 MB 加密狀態上限（純文字與設定）
+const APP_CLOUD_MAX_IMAGE_BYTES = 8 * 1024 * 1024;          // 單張便利貼附圖上限 8 MB
+const APP_CLOUD_NOTE_QUOTA_BYTES = 1024 * 1024 * 1024;      // 便利貼雲端空間每人上限 1 GB
+const APP_CLOUD_NOTE_IMG_RE = /^note_[0-9_]{1,55}\.jpg$/;
+
+/**
+ * 【選用初始化】預先在 Google 雲端硬碟建立「HYJ_App_雲端存檔」資料夾並驗證 Drive 權限
+ */
+function setupAppCloudStorage() {
+  const folder = withLock_(() => getOrCreateAppCloudRootFolderLocked_(true));
+  return {
+    ok: true,
+    folderId: folder.getId(),
+    folderName: folder.getName(),
+    noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+  };
+}
+
+function sanitizeAppCloudUid_(uid) {
+  const clean = String(uid || '').trim().replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
+  if (!clean) throw new Error('無效的使用者識別碼');
+  return 'user_' + clean;
+}
+
+function findExistingAppCloudRootFolder_() {
+  const cachedId = getPropCached_('APP_CLOUD_FOLDER_ID') || '';
+  if (cachedId && isValidDriveFileId_(cachedId)) {
+    try {
+      const f = DriveApp.getFolderById(cachedId);
+      if (f && !f.isTrashed()) return f;
+    } catch (e) {
+      if (/permission|auth|scope/i.test(String((e && e.message) || e))) {
+        throw wrapDriveError_(e);
+      }
+    }
+  }
+  try {
+    const iter = DriveApp.getFoldersByName(APP_CLOUD_ROOT_FOLDER_NAME);
+    while (iter.hasNext()) {
+      const candidate = iter.next();
+      if (candidate && !candidate.isTrashed()) {
+        const cid = candidate.getId();
+        PropertiesService.getScriptProperties().setProperty('APP_CLOUD_FOLDER_ID', cid);
+        MEMO_PROPS_.APP_CLOUD_FOLDER_ID = cid;
+        return candidate;
+      }
+    }
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+  return null;
+}
+
+/** 必須在呼叫端已持有 withLock_() 時呼叫（createIfMissing=true） */
+function getOrCreateAppCloudRootFolderLocked_(createIfMissing) {
+  const existing = findExistingAppCloudRootFolder_();
+  if (existing || !createIfMissing) return existing;
+  try {
+    const created = DriveApp.createFolder(APP_CLOUD_ROOT_FOLDER_NAME);
+    const fid = created.getId();
+    PropertiesService.getScriptProperties().setProperty('APP_CLOUD_FOLDER_ID', fid);
+    MEMO_PROPS_.APP_CLOUD_FOLDER_ID = fid;
+    return created;
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
+function findChildFolderByName_(parentFolder, name) {
+  if (!parentFolder) return null;
+  const iter = parentFolder.getFoldersByName(name);
+  while (iter.hasNext()) {
+    const f = iter.next();
+    if (f && !f.isTrashed()) return f;
+  }
+  return null;
+}
+
+/** createIfMissing=true 時必須由呼叫端持有 withLock_() */
+function getOrCreateAppCloudUserFolder_(uid, createIfMissing) {
+  const root = createIfMissing
+    ? getOrCreateAppCloudRootFolderLocked_(true)
+    : findExistingAppCloudRootFolder_();
+  if (!root) return null;
+  const folderName = sanitizeAppCloudUid_(uid);
+  const existing = findChildFolderByName_(root, folderName);
+  if (existing || !createIfMissing) return existing;
+  return root.createFolder(folderName);
+}
+
+/** createIfMissing=true 時必須由呼叫端持有 withLock_() */
+function getOrCreateAppCloudNotesFolder_(userFolder, createIfMissing) {
+  if (!userFolder) return null;
+  const existing = findChildFolderByName_(userFolder, APP_CLOUD_NOTES_DIRNAME);
+  if (existing || !createIfMissing) return existing;
+  return userFolder.createFolder(APP_CLOUD_NOTES_DIRNAME);
+}
+
+function findNewestFileByName_(folder, fileName) {
+  if (!folder) return null;
+  const iter = folder.getFilesByName(fileName);
+  let best = null;
+  let bestTime = -1;
+  while (iter.hasNext()) {
+    const f = iter.next();
+    if (!f || f.isTrashed()) continue;
+    const t = f.getLastUpdated() ? f.getLastUpdated().getTime() : 0;
+    if (!best || t >= bestTime) {
+      best = f;
+      bestTime = t;
+    }
+  }
+  return best;
+}
+
+function writeTextFileInFolder_(folder, fileName, text) {
+  const existing = findNewestFileByName_(folder, fileName);
+  if (existing) {
+    existing.setContent(text);
+    return existing;
+  }
+  return folder.createFile(fileName, text, MimeType.PLAIN_TEXT);
+}
+
+function listUserNoteImagesStats_(notesFolder) {
+  const items = [];
+  let totalBytes = 0;
+  if (!notesFolder) {
+    return { items, totalBytes: 0 };
+  }
+  const seen = {};
+  const iter = notesFolder.getFiles();
+  while (iter.hasNext()) {
+    const f = iter.next();
+    if (!f || f.isTrashed()) continue;
+    const name = String(f.getName() || '').trim();
+    if (!APP_CLOUD_NOTE_IMG_RE.test(name)) continue;
+    const size = Math.max(0, Number(f.getSize()) || 0);
+    const updatedAt = f.getLastUpdated() ? f.getLastUpdated().getTime() : 0;
+    if (seen[name]) {
+      if (updatedAt > seen[name].updatedAt) {
+        totalBytes -= seen[name].size;
+        seen[name] = { name, size, updatedAt };
+        totalBytes += size;
+      }
+      continue;
+    }
+    seen[name] = { name, size, updatedAt };
+    totalBytes += size;
+  }
+  Object.keys(seen).sort().forEach(k => items.push(seen[k]));
+  return { items, totalBytes };
+}
+
+function readAppCloudStateObj_(userFolder) {
+  const file = findNewestFileByName_(userFolder, APP_CLOUD_STATE_FILENAME);
+  if (!file) return null;
+  try {
+    const raw = file.getBlob().getDataAsString('UTF-8');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function handleAppCloudLoad_(body) {
+  const session = verifyToken_(body.token);
+  try {
+    const userFolder = getOrCreateAppCloudUserFolder_(session.uid, false);
+    if (!userFolder) {
+      return {
+        ok: true,
+        accountId: session.uid,
+        exists: false,
+        revision: 0,
+        updatedAt: 0,
+        appVersion: '',
+        summary: {},
+        encryptedState: '',
+        stateHash: '',
+        noteImages: [],
+        noteUsedBytes: 0,
+        noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+      };
+    }
+
+    const stateObj = readAppCloudStateObj_(userFolder);
+    const notesFolder = getOrCreateAppCloudNotesFolder_(userFolder, false);
+    const noteStats = listUserNoteImagesStats_(notesFolder);
+    const noteTextBytes = stateObj ? Math.max(0, Number(stateObj.noteTextBytes) || 0) : 0;
+
+    if (!stateObj || !stateObj.encryptedState) {
+      return {
+        ok: true,
+        accountId: session.uid,
+        exists: false,
+        revision: 0,
+        updatedAt: 0,
+        appVersion: '',
+        summary: {},
+        encryptedState: '',
+        stateHash: '',
+        noteImages: noteStats.items,
+        noteUsedBytes: noteStats.totalBytes + noteTextBytes,
+        noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+      };
+    }
+
+    return {
+      ok: true,
+      accountId: session.uid,
+      exists: true,
+      revision: Math.max(1, Number(stateObj.revision) || 1),
+      updatedAt: Math.max(0, Number(stateObj.updatedAt) || 0),
+      appVersion: String(stateObj.appVersion || ''),
+      summary: stateObj.summary && typeof stateObj.summary === 'object' ? stateObj.summary : {},
+      encryptedState: String(stateObj.encryptedState || ''),
+      stateHash: String(stateObj.stateHash || ''),
+      noteImages: noteStats.items,
+      noteUsedBytes: noteStats.totalBytes + noteTextBytes,
+      noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+    };
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
+function handleAppCloudSave_(body) {
+  const session = verifyToken_(body.token);
+  const encryptedState = String(body.encryptedState || '').trim();
+  if (!encryptedState) {
+    throw new Error('缺少欲上傳的雲端存檔資料');
+  }
+  if (encryptedState.length > APP_CLOUD_MAX_STATE_CHARS) {
+    throw new Error('雲端存檔內容超出安全大小上限');
+  }
+
+  const baseRevision = Number(body.baseRevision);
+  const forceOverwrite = Boolean(body.forceOverwrite);
+  const stateHash = String(body.stateHash || '').trim().slice(0, 128);
+  const appVersion = String(body.appVersion || '').trim().slice(0, 32);
+  const accountLabel = String(body.accountLabel || '').trim().slice(0, 100);
+  const noteTextBytes = Math.max(0, Math.min(APP_CLOUD_MAX_STATE_CHARS, Number(body.noteTextBytes) || 0));
+  const summary = body.summary && typeof body.summary === 'object' ? body.summary : {};
+
+  try {
+    return withLock_(() => {
+      const userFolder = getOrCreateAppCloudUserFolder_(session.uid, true);
+      const notesFolder = getOrCreateAppCloudNotesFolder_(userFolder, false);
+      const noteStats = listUserNoteImagesStats_(notesFolder);
+      const existingObj = readAppCloudStateObj_(userFolder);
+      const currentRevision = existingObj ? Math.max(0, Number(existingObj.revision) || 0) : 0;
+
+      if (!forceOverwrite && isFinite(baseRevision) && baseRevision >= 0 && currentRevision > baseRevision) {
+        return {
+          ok: false,
+          conflict: true,
+          accountId: session.uid,
+          revision: currentRevision,
+          updatedAt: Math.max(0, Number(existingObj.updatedAt) || 0),
+          appVersion: String(existingObj.appVersion || ''),
+          summary: existingObj.summary && typeof existingObj.summary === 'object' ? existingObj.summary : {},
+          encryptedState: String(existingObj.encryptedState || ''),
+          stateHash: String(existingObj.stateHash || ''),
+          noteUsedBytes: noteStats.totalBytes + Math.max(0, Number(existingObj.noteTextBytes) || 0),
+          noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES,
+          error: '雲端已有較新的存檔版本'
+        };
+      }
+
+      // 覆蓋前先保留一份 rolling previous snapshot，避免意外資料損毀
+      if (existingObj && existingObj.encryptedState) {
+        try {
+          writeTextFileInFolder_(userFolder, APP_CLOUD_PREV_FILENAME, JSON.stringify(existingObj));
+        } catch (ignoredPrevErr) {}
+      }
+
+      const now = Date.now();
+      const nextRevision = currentRevision + 1;
+      const nextObj = {
+        format: 'hyj_app_cloud_state_v1',
+        accountId: session.uid,
+        accountLabel,
+        revision: nextRevision,
+        updatedAt: now,
+        appVersion,
+        stateHash,
+        noteTextBytes,
+        summary,
+        encryptedState
+      };
+
+      writeTextFileInFolder_(userFolder, APP_CLOUD_STATE_FILENAME, JSON.stringify(nextObj));
+
+      return {
+        ok: true,
+        accountId: session.uid,
+        revision: nextRevision,
+        updatedAt: now,
+        noteUsedBytes: noteStats.totalBytes + noteTextBytes,
+        noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+      };
+    });
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
+function handleAppCloudUploadNoteImage_(body) {
+  const session = verifyToken_(body.token);
+  const fileName = String(body.fileName || '').trim();
+  if (!APP_CLOUD_NOTE_IMG_RE.test(fileName)) {
+    throw new Error('無效的便利貼附圖檔名');
+  }
+  const cleanB64 = String(body.base64Data || '').replace(/\s+/g, '');
+  if (!cleanB64) {
+    throw new Error('缺少圖片資料');
+  }
+  let bytes;
+  try {
+    bytes = Utilities.base64Decode(cleanB64);
+  } catch (e) {
+    throw new Error('圖片 Base64 格式錯誤');
+  }
+  if (!bytes || bytes.length === 0) {
+    throw new Error('圖片資料是空的');
+  }
+  if (bytes.length > APP_CLOUD_MAX_IMAGE_BYTES) {
+    throw new Error('單張便利貼附圖超過 8 MB 安全上限');
+  }
+  const noteTextBytes = Math.max(0, Math.min(APP_CLOUD_MAX_STATE_CHARS, Number(body.noteTextBytes) || 0));
+
+  try {
+    return withLock_(() => {
+      const userFolder = getOrCreateAppCloudUserFolder_(session.uid, true);
+      const notesFolder = getOrCreateAppCloudNotesFolder_(userFolder, true);
+      const stats = listUserNoteImagesStats_(notesFolder);
+
+      let existingSameSize = 0;
+      for (let i = 0; i < stats.items.length; i++) {
+        if (stats.items[i].name === fileName) {
+          existingSameSize = stats.items[i].size;
+          break;
+        }
+      }
+      const usedWithoutSelf = Math.max(0, stats.totalBytes - existingSameSize) + noteTextBytes;
+
+      if (usedWithoutSelf + bytes.length > APP_CLOUD_NOTE_QUOTA_BYTES) {
+        return {
+          ok: false,
+          code: 'NOTE_QUOTA_EXCEEDED',
+          accountId: session.uid,
+          usedBytes: usedWithoutSelf,
+          quotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES,
+          error: '便利貼雲端空間已達每人 1 GB 上限，超出的圖片將僅儲存在本機'
+        };
+      }
+
+      // 若同名檔案已存在且大小一致則直接沿用（避免重複寫入）
+      const existingFile = findNewestFileByName_(notesFolder, fileName);
+      if (existingFile && Number(existingFile.getSize()) === bytes.length) {
+        return {
+          ok: true,
+          accountId: session.uid,
+          fileName,
+          size: bytes.length,
+          deduped: true,
+          noteUsedBytes: usedWithoutSelf + bytes.length,
+          noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+        };
+      }
+
+      // DriveApp 沒有二進位覆寫 API：移除舊同名檔後建立新檔
+      const oldIter = notesFolder.getFilesByName(fileName);
+      while (oldIter.hasNext()) {
+        const oldF = oldIter.next();
+        if (oldF && !oldF.isTrashed()) {
+          oldF.setTrashed(true);
+        }
+      }
+
+      const blob = Utilities.newBlob(bytes, 'image/jpeg', fileName);
+      notesFolder.createFile(blob);
+
+      return {
+        ok: true,
+        accountId: session.uid,
+        fileName,
+        size: bytes.length,
+        deduped: false,
+        noteUsedBytes: usedWithoutSelf + bytes.length,
+        noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+      };
+    });
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
+function handleAppCloudDownloadNoteImage_(body) {
+  const session = verifyToken_(body.token);
+  const fileName = String(body.fileName || '').trim();
+  if (!APP_CLOUD_NOTE_IMG_RE.test(fileName)) {
+    throw new Error('無效的便利貼附圖檔名');
+  }
+  try {
+    const userFolder = getOrCreateAppCloudUserFolder_(session.uid, false);
+    const notesFolder = getOrCreateAppCloudNotesFolder_(userFolder, false);
+    const file = findNewestFileByName_(notesFolder, fileName);
+    if (!file) {
+      return { ok: false, code: 'NOT_FOUND', error: '雲端找不到此便利貼附圖' };
+    }
+    const bytes = file.getBlob().getBytes();
+    return {
+      ok: true,
+      accountId: session.uid,
+      fileName,
+      size: bytes.length,
+      base64Data: Utilities.base64Encode(bytes)
+    };
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
+function handleAppCloudDeleteNoteImages_(body) {
+  const session = verifyToken_(body.token);
+  const rawNames = Array.isArray(body.fileNames) ? body.fileNames.slice(0, 60) : [];
+  const validNames = [];
+  rawNames.forEach(n => {
+    const clean = String(n || '').trim();
+    if (APP_CLOUD_NOTE_IMG_RE.test(clean) && validNames.indexOf(clean) === -1) {
+      validNames.push(clean);
+    }
+  });
+  if (validNames.length === 0) {
+    return { ok: true, deletedCount: 0, noteUsedBytes: 0, noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES };
+  }
+
+  try {
+    return withLock_(() => {
+      const userFolder = getOrCreateAppCloudUserFolder_(session.uid, false);
+      const notesFolder = getOrCreateAppCloudNotesFolder_(userFolder, false);
+      let deletedCount = 0;
+      if (notesFolder) {
+        validNames.forEach(fn => {
+          const iter = notesFolder.getFilesByName(fn);
+          while (iter.hasNext()) {
+            const f = iter.next();
+            if (f && !f.isTrashed()) {
+              f.setTrashed(true);
+              deletedCount++;
+            }
+          }
+        });
+      }
+      const stats = listUserNoteImagesStats_(notesFolder);
+      const stateObj = readAppCloudStateObj_(userFolder);
+      const noteTextBytes = stateObj ? Math.max(0, Number(stateObj.noteTextBytes) || 0) : 0;
+      return {
+        ok: true,
+        accountId: session.uid,
+        deletedCount,
+        noteUsedBytes: stats.totalBytes + noteTextBytes,
+        noteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+      };
+    });
+  } catch (e) {
+    throw wrapDriveError_(e);
+  }
+}
+
