@@ -1079,6 +1079,78 @@ public final class GamificationManager {
         }
     }
 
+    static String getUnlockedBadgesSummaryJson(Context ctx) {
+        if (ctx == null) return "[]";
+        List<String> sorted = new ArrayList<>(getUnlockedBadgeIds(ctx));
+        Collections.sort(sorted);
+        JSONArray arr = new JSONArray();
+        for (String id : sorted) arr.put(id);
+        return arr.toString();
+    }
+
+    static String getUnlockedLootSummaryJson(Context ctx) {
+        if (ctx == null) return "[]";
+        List<String> sorted = new ArrayList<>(getUnlockedLootIds(ctx));
+        Collections.sort(sorted);
+        JSONArray arr = new JSONArray();
+        for (String id : sorted) arr.put(id);
+        return arr.toString();
+    }
+
+    /**
+     * Applies achievements, accessories/loot, and gacha ticket overrides edited in Google Sheets AppCloudData.
+     * Supports "ALL" to unlock all badges/loot items at once, or a JSON array of valid IDs (e.g. ["first_spark"]).
+     */
+    static void applySheetOverride(Context ctx, int gachaTickets, String unlockedBadgesJson, String unlockedLootJson) {
+        if (ctx == null) return;
+        synchronized (EEPetManager.STATE_LOCK) {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences.Editor ed = prefs.edit();
+            if (gachaTickets >= 0) {
+                ed.putInt(KEY_GACHA_TICKETS, Math.max(0, Math.min(9999, gachaTickets)));
+            }
+            if (unlockedBadgesJson != null && !unlockedBadgesJson.trim().isEmpty()) {
+                String trimmed = unlockedBadgesJson.trim();
+                Set<String> validBadgeIds = new HashSet<>();
+                for (BadgeDef b : BADGES) validBadgeIds.add(b.id);
+                if ("ALL".equalsIgnoreCase(trimmed)) {
+                    ed.putString(KEY_UNLOCKED_BADGES_JSON, toJsonArrayString(validBadgeIds));
+                } else {
+                    try {
+                        JSONArray arr = new JSONArray(trimmed);
+                        Set<String> next = new HashSet<>();
+                        for (int i = 0; i < arr.length(); i++) {
+                            String id = arr.optString(i, "").trim();
+                            if (validBadgeIds.contains(id)) next.add(id);
+                        }
+                        ed.putString(KEY_UNLOCKED_BADGES_JSON, toJsonArrayString(next));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (unlockedLootJson != null && !unlockedLootJson.trim().isEmpty()) {
+                String trimmed = unlockedLootJson.trim();
+                Set<String> validLootIds = new HashSet<>();
+                for (LootItem item : BLIND_BOX_POOL) validLootIds.add(item.id);
+                if ("ALL".equalsIgnoreCase(trimmed)) {
+                    ed.putString(KEY_UNLOCKED_LOOT_JSON, toJsonArrayString(validLootIds));
+                } else {
+                    try {
+                        JSONArray arr = new JSONArray(trimmed);
+                        Set<String> next = new HashSet<>();
+                        for (int i = 0; i < arr.length(); i++) {
+                            String id = arr.optString(i, "").trim();
+                            if (validLootIds.contains(id)) next.add(id);
+                        }
+                        ed.putString(KEY_UNLOCKED_LOOT_JSON, toJsonArrayString(next));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            ed.commit();
+        }
+    }
+
     // ==================== Internal Helpers ====================
 
     private static Set<String> loadStringSet(SharedPreferences prefs, String key) {

@@ -427,6 +427,7 @@ public final class BackupRestoreManager {
                 int countdownCount = StudyHubStore.loadCountdowns(ctx).size();
                 int noteCount = StudyHubStore.loadNotes(ctx).size();
 
+                summary.put("sheetSchemaV2", true);
                 summary.put("petName", pet.name);
                 summary.put("petLevel", pet.level);
                 summary.put("petExp", pet.totalExp);
@@ -438,6 +439,19 @@ public final class BackupRestoreManager {
                 summary.put("bestStreak", stats.bestStreak);
                 summary.put("countdownCount", countdownCount);
                 summary.put("noteCount", noteCount);
+                summary.put("gachaTickets", GamificationManager.getGachaTickets(ctx));
+                summary.put("unlockedBadgesJson", GamificationManager.getUnlockedBadgesSummaryJson(ctx));
+                summary.put("unlockedLootJson", GamificationManager.getUnlockedLootSummaryJson(ctx));
+                summary.put("unlockedWidgetSkinsJson", FunArcadeManager.getUnlockedWidgetSkinsSummaryJson(ctx));
+                summary.put("ownedDecorMask", FunArcadeManager.getOwnedDecorMask(ctx));
+                summary.put("petAppearanceJson", EEPetManager.getAppearanceSummaryJson(ctx));
+
+                SharedPreferences hubSp = ctx.getSharedPreferences("hyj_study_hub_prefs", Context.MODE_PRIVATE);
+                summary.put("countdownsJson", hubSp.getString("countdowns_json", "[]"));
+                summary.put("checklistJson", hubSp.getString("checklist_json", "[]"));
+                summary.put("examScheduleJson", hubSp.getString("exam_schedule_json", "[]"));
+                summary.put("weeklyTimetableJson", hubSp.getString("weekly_timetable_json", "[]"));
+                summary.put("stickyNotesJson", hubSp.getString("sticky_notes_json", "[]"));
 
                 if (pet.totalExp > 0 || pet.level > 1 || stats.totalCheckInDays > 0 || stats.bestStreak > 0
                         || lootCount > 0 || badgeCount > 0 || countdownCount > 0 || noteCount > 0) {
@@ -447,6 +461,8 @@ public final class BackupRestoreManager {
         }
         int reminderCount = ReminderManager.loadReminders(ctx).size();
         summary.put("reminderCount", reminderCount);
+        summary.put("remindersJson", ctx.getSharedPreferences("hyj_reminders_prefs", Context.MODE_PRIVATE)
+                .getString("reminder_items_json", "[]"));
         summary.put("noteImageCount", 0);
         if (reminderCount > 0) meaningful = true;
 
@@ -612,7 +628,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.9.3");
+        root.put("appVersion", appVersion != null ? appVersion : "1.9.4");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);

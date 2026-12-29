@@ -1105,13 +1105,26 @@ public final class EEPetManager {
         return safeExp;
     }
 
+    static String getAppearanceSummaryJson(Context ctx) {
+        if (ctx == null) return "{}";
+        synchronized (STATE_LOCK) {
+            SharedPreferences p = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            return "{\"color\":" + p.getInt(KEY_COLOR_THEME, 0)
+                    + ",\"bg\":" + p.getInt(KEY_BACKGROUND_STYLE, 0)
+                    + ",\"head\":" + p.getInt(KEY_HEAD_STYLE, 0)
+                    + ",\"back\":" + p.getInt(KEY_BACK_STYLE, 0)
+                    + ",\"form\":" + p.getInt(KEY_EQUIPPED_FORM_LV, 0) + "}";
+        }
+    }
+
     /**
      * Applies values edited by the owner in the Google Sheets AppCloudData worksheet.
      * Flushes any active foreground study session first so StudyStatsManager does not add
      * +3 EXP right after applying the exact target EXP.
      */
     static void applySheetOverride(Context ctx, String petName, int targetLevel, int targetExp,
-                                   boolean hasDiffFlags, boolean levelChanged, boolean expChanged) {
+                                   boolean hasDiffFlags, boolean levelChanged, boolean expChanged,
+                                   String petAppearanceJson) {
         if (ctx == null) return;
         StudyStatsManager.flushActiveSession(ctx);
         synchronized (STATE_LOCK) {
@@ -1129,6 +1142,17 @@ public final class EEPetManager {
                 String cleanName = petName.trim();
                 if (cleanName.length() > 24) cleanName = cleanName.substring(0, 24);
                 ed.putString(KEY_NAME, cleanName);
+            }
+            if (petAppearanceJson != null && !petAppearanceJson.trim().isEmpty()) {
+                try {
+                    org.json.JSONObject app = new org.json.JSONObject(petAppearanceJson.trim());
+                    if (app.has("color")) ed.putInt(KEY_COLOR_THEME, clamp(app.optInt("color", 0), 0, 12));
+                    if (app.has("bg")) ed.putInt(KEY_BACKGROUND_STYLE, clamp(app.optInt("bg", 0), 0, MAX_BACKDROP_ID));
+                    if (app.has("head")) ed.putInt(KEY_HEAD_STYLE, clamp(app.optInt("head", 0), 0, 20));
+                    if (app.has("back")) ed.putInt(KEY_BACK_STYLE, clamp(app.optInt("back", 0), 0, 20));
+                    if (app.has("form")) ed.putInt(KEY_EQUIPPED_FORM_LV, clamp(app.optInt("form", 0), 0, MAX_LEVEL));
+                } catch (Throwable ignored) {
+                }
             }
             ed.commit();
         }

@@ -235,7 +235,7 @@ public class BroadcastPushService extends Service {
                 conn.setReadTimeout(95000);
                 conn.setRequestProperty("Accept", "text/event-stream");
                 conn.setRequestProperty("Cache-Control", "no-cache");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.9.3");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.9.4");
 
                 int code = conn.getResponseCode();
                 if (code == 200) {

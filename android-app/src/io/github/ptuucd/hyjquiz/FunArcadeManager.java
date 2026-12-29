@@ -527,10 +527,25 @@ public final class FunArcadeManager {
         }
     }
 
+    static String getUnlockedWidgetSkinsSummaryJson(Context ctx) {
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (ctx == null) return "[0]";
+            Set<Integer> ids = getUnlockedWidgetSkinIdsInternal(
+                    ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
+            List<Integer> sorted = new ArrayList<>(ids);
+            Collections.sort(sorted);
+            JSONArray arr = new JSONArray();
+            for (Integer id : sorted) arr.put(id);
+            return arr.toString();
+        }
+    }
+
     /**
      * Applies values edited by the owner in the Google Sheets AppCloudData worksheet.
+     * Supports unlockedWidgetSkinsJson = "ALL" to unlock all widget skins, and ownedDecorMask = 63 for all decor.
      */
-    static void applySheetOverride(Context ctx, int coins, int freeCandyCount, int bossTotalKills) {
+    static void applySheetOverride(Context ctx, int coins, int freeCandyCount, int bossTotalKills,
+                                   String unlockedWidgetSkinsJson, int ownedDecorMask) {
         if (ctx == null) return;
         synchronized (EEPetManager.STATE_LOCK) {
             ensureInitialized(ctx);
@@ -538,11 +553,37 @@ public final class FunArcadeManager {
             int safeCoins = Math.max(0, Math.min(MAX_COINS, coins));
             int safeCandy = Math.max(0, Math.min(9999, freeCandyCount));
             int safeKills = Math.max(0, Math.min(99999, bossTotalKills));
-            prefs.edit()
+            SharedPreferences.Editor ed = prefs.edit()
                     .putInt(KEY_COINS, safeCoins)
                     .putInt(KEY_FREE_CANDY_COUNT, safeCandy)
-                    .putInt(KEY_BOSS_TOTAL_KILLS, safeKills)
-                    .commit();
+                    .putInt(KEY_BOSS_TOTAL_KILLS, safeKills);
+
+            if (ownedDecorMask >= 0) {
+                int cleanMask = ownedDecorMask & 63;
+                int curEq = prefs.getInt(KEY_EQUIPPED_DECOR_MASK, 0) & cleanMask;
+                ed.putInt(KEY_OWNED_DECOR_MASK, cleanMask)
+                  .putInt(KEY_EQUIPPED_DECOR_MASK, curEq);
+            }
+            if (unlockedWidgetSkinsJson != null && !unlockedWidgetSkinsJson.trim().isEmpty()) {
+                String trimmed = unlockedWidgetSkinsJson.trim();
+                Set<Integer> nextSkins = new HashSet<>();
+                nextSkins.add(WIDGET_SKIN_CYBER);
+                if ("ALL".equalsIgnoreCase(trimmed)) {
+                    for (int i = 0; i < WIDGET_SKINS.length; i++) nextSkins.add(i);
+                    ed.putString(KEY_UNLOCKED_WIDGET_SKINS, serializeSkinIds(nextSkins));
+                } else {
+                    try {
+                        JSONArray arr = new JSONArray(trimmed);
+                        for (int i = 0; i < arr.length(); i++) {
+                            int id = arr.optInt(i, -1);
+                            if (id >= 0 && id < WIDGET_SKINS.length) nextSkins.add(id);
+                        }
+                        ed.putString(KEY_UNLOCKED_WIDGET_SKINS, serializeSkinIds(nextSkins));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            ed.commit();
         }
     }
 

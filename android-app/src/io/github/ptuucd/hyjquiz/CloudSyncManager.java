@@ -579,6 +579,14 @@ public final class CloudSyncManager {
                         wasSyncedSameAcct, localDirty, serverRev, localRev);
 
                 if (decision == ReconcileDecision.NO_OP) {
+                    if (cloudExists && resp.optBoolean("needsSheetSchemaUpgrade", false)) {
+                        boolean upOk = uploadLocalStateBlocking(
+                                appCtx, apiUrl, token.trim(), accountId, localExport,
+                                serverRev, false, "", cloudImgNames, manual, actRef);
+                        if (upOk) pulledInProcessAccount = accountId;
+                        finishCallback(callback, upOk, upOk ? "已補齊試算表完整欄位" : "同步失敗");
+                        return;
+                    }
                     updateSyncMetadata(appCtx, accountId, serverRev, localExport.stateHash,
                             cloudExists ? ("已與雲端同步（v" + serverRev + "）") : "已連線雲端（尚無資料）",
                             usedBytes, quotaBytes, cloudImgNames);
@@ -661,12 +669,20 @@ public final class CloudSyncManager {
         boolean hasDiffFlags = ov.has("petLevelChanged") && ov.has("petExpChanged");
         boolean levelChanged = ov.optBoolean("petLevelChanged", false);
         boolean expChanged = ov.optBoolean("petExpChanged", false);
+        int gachaTickets = ov.optInt("gachaTickets", -1);
+        String unlockedBadgesJson = ov.optString("unlockedBadgesJson", "");
+        String unlockedLootJson = ov.optString("unlockedLootJson", "");
+        String unlockedWidgetSkinsJson = ov.optString("unlockedWidgetSkinsJson", "");
+        int ownedDecorMask = ov.optInt("ownedDecorMask", -1);
+        String petAppearanceJson = ov.optString("petAppearanceJson", "");
 
         SUPPRESS_AUTO_UPLOAD.set(true);
         try {
             EEPetManager.applySheetOverride(appCtx, petName, petLevel, petExp,
-                    hasDiffFlags, levelChanged, expChanged);
-            FunArcadeManager.applySheetOverride(appCtx, coins, freeCandy, bossKills);
+                    hasDiffFlags, levelChanged, expChanged, petAppearanceJson);
+            FunArcadeManager.applySheetOverride(appCtx, coins, freeCandy, bossKills,
+                    unlockedWidgetSkinsJson, ownedDecorMask);
+            GamificationManager.applySheetOverride(appCtx, gachaTickets, unlockedBadgesJson, unlockedLootJson);
         } finally {
             SUPPRESS_AUTO_UPLOAD.set(false);
         }
