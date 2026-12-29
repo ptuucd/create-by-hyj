@@ -219,6 +219,7 @@ public class StudyHubActivity extends Activity {
     protected void onResume() {
         super.onResume();
         isActivityResumed = true;
+        UpdateChecker.enforceCachedUpdateIfNeeded(this);
         updateMiniPetBadge();
         if (activeTab == TAB_PET && petViewRef != null) {
             refreshPetLiveViews(false);

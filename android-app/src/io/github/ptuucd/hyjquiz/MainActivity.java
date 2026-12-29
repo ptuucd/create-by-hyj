@@ -219,15 +219,14 @@ public class MainActivity extends Activity {
                 webView.loadUrl(initialUrl);
             }
 
-            mainHandler.postDelayed(() -> UpdateChecker.checkForUpdate(
+            mainHandler.postDelayed(() -> UpdateChecker.checkOnLaunch(
                     MainActivity.this,
-                    false,
                     hasUpdate -> {
                         if (nativeNavBar != null) {
                             nativeNavBar.setUpdateAvailableDot(hasUpdate);
                         }
                     }
-            ), 2600L);
+            ), 400L);
         } catch (Throwable t) {
             showFatalFallbackUi(t);
         }
@@ -4497,6 +4496,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        UpdateChecker.checkForUpdate(this, false, hasUpdate -> {
+            if (nativeNavBar != null) {
+                nativeNavBar.setUpdateAvailableDot(hasUpdate);
+            }
+        });
         if (StudyStatsManager.onSessionResume(this)) {
             firstCheckInTodayPending = true;
         }

@@ -47,14 +47,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Checks GitHub Releases (ptuucd/create-by-hyj) for newer APK versions, presents a sleek
- * theme-aware bottom sheet with parsed highlight cards, and supports 1-tap in-app APK
- * download with live progress bar + automatic Android PackageInstaller handoff.
+ * Checks GitHub Releases (ptuucd/create-by-hyj) on every launch for newer APK versions,
+ * persists required updates so offline toggles cannot bypass them, presents a mandatory
+ * non-dismissible update sheet, and supports 1-tap in-app APK download + PackageInstaller handoff.
  */
 public final class UpdateChecker {
 
@@ -66,11 +65,16 @@ public final class UpdateChecker {
     private static final String PREFS_UI = "hyj_app_ui_prefs";
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
     private static final String KEY_LAST_CHECK_MS = "last_check_ms";
-    private static final String KEY_SKIPPED_TAG = "skipped_tag";
-    private static final long AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L; // 6 hours
+    private static final String KEY_REQ_TAG = "required_update_tag";
+    private static final String KEY_REQ_SUBTITLE = "required_update_subtitle";
+    private static final String KEY_REQ_BODY = "required_update_body";
+    private static final String KEY_REQ_URL = "required_update_url";
+    private static final long RESUME_CHECK_COOLDOWN_MS = 45_000L; // 45s cooldown for onResume re-checks
     private static final int MAX_REDIRECTS = 5;
     private static final long MAX_APK_BYTES = 50L * 1024L * 1024L; // 50 MB safety cap
     private static final AtomicBoolean CHECK_IN_FLIGHT = new AtomicBoolean(false);
+    private static WeakReference<Dialog> activeForceDialogRef = new WeakReference<>(null);
+    private static WeakReference<Activity> activeForceActivityRef = new WeakReference<>(null);
 
     private static final Pattern APK_URL_PATTERN =
             Pattern.compile("https://[^\\s\"'()<>]+\\.apk");
@@ -111,11 +115,72 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.8.6";
+        return "1.8.7";
     }
 
     public interface UpdateStatusCallback {
         void onUpdateAvailability(boolean hasUpdate);
+    }
+
+    /**
+     * Immediately blocks the activity if a newer mandatory version was already detected
+     * (prevents bypassing by toggling Airplane Mode or opening via widget/shortcut).
+     * Automatically clears cached requirement once the app has been upgraded.
+     */
+    public static boolean enforceCachedUpdateIfNeeded(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
+        try {
+            Context appCtx = activity.getApplicationContext();
+            SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String reqTag = prefs.getString(KEY_REQ_TAG, "").trim();
+            if (reqTag.isEmpty()) return false;
+
+            String currentVersion = getCurrentVersionName(appCtx);
+            if (compareVersions(reqTag, currentVersion) <= 0) {
+                clearCachedRequiredUpdate(prefs);
+                return false;
+            }
+            String reqSub = prefs.getString(KEY_REQ_SUBTITLE, "必須更新至最新版本才能繼續使用");
+            String reqBody = prefs.getString(KEY_REQ_BODY, "");
+            String reqUrl = prefs.getString(KEY_REQ_URL, RELEASES_PAGE_URL);
+            List<ReleaseHighlight> highlights = parseReleaseHighlights(reqBody);
+            showUpdateSheet(activity, currentVersion, reqTag, reqSub, highlights, reqUrl, null);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void saveCachedRequiredUpdate(SharedPreferences prefs, String tagName,
+                                                 String subtitle, String body, String downloadUrl) {
+        prefs.edit()
+                .putString(KEY_REQ_TAG, tagName != null ? tagName : "")
+                .putString(KEY_REQ_SUBTITLE, subtitle != null ? subtitle : "")
+                .putString(KEY_REQ_BODY, body != null ? body : "")
+                .putString(KEY_REQ_URL, downloadUrl != null ? downloadUrl : RELEASES_PAGE_URL)
+                .apply();
+    }
+
+    private static void clearCachedRequiredUpdate(SharedPreferences prefs) {
+        prefs.edit()
+                .remove(KEY_REQ_TAG)
+                .remove(KEY_REQ_SUBTITLE)
+                .remove(KEY_REQ_BODY)
+                .remove(KEY_REQ_URL)
+                .apply();
+    }
+
+    /**
+     * Runs on every app cold launch: immediately enforces any cached required update,
+     * then checks GitHub Releases right away without cooldown.
+     */
+    public static void checkOnLaunch(Activity activity, UpdateStatusCallback statusCallback) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        boolean alreadyBlocked = enforceCachedUpdateIfNeeded(activity);
+        if (alreadyBlocked && statusCallback != null) {
+            statusCallback.onUpdateAvailability(true);
+        }
+        checkForUpdateInternal(activity, false, true, statusCallback, null);
     }
 
     public static void checkForUpdate(Activity activity, boolean manual) {
@@ -129,9 +194,18 @@ public final class UpdateChecker {
     public static void checkForUpdate(Activity activity, boolean manual,
                                       UpdateStatusCallback statusCallback,
                                       Runnable onFinished) {
+        checkForUpdateInternal(activity, manual, manual, statusCallback, onFinished);
+    }
+
+    private static void checkForUpdateInternal(Activity activity, boolean manual, boolean forceNetwork,
+                                               UpdateStatusCallback statusCallback,
+                                               Runnable onFinished) {
         if (activity == null || activity.isFinishing()) {
             if (onFinished != null) onFinished.run();
             return;
+        }
+        if (enforceCachedUpdateIfNeeded(activity)) {
+            if (statusCallback != null) statusCallback.onUpdateAvailability(true);
         }
         if (!CHECK_IN_FLIGHT.compareAndSet(false, true)) {
             if (manual) {
@@ -152,13 +226,13 @@ public final class UpdateChecker {
             }
         };
 
-        if (!manual) {
+        if (!forceNetwork) {
             long lastCheck = prefs.getLong(KEY_LAST_CHECK_MS, 0L);
-            if (System.currentTimeMillis() - lastCheck < AUTO_CHECK_INTERVAL_MS) {
+            if (System.currentTimeMillis() - lastCheck < RESUME_CHECK_COOLDOWN_MS) {
                 notifyDone.run();
                 return;
             }
-        } else {
+        } else if (manual) {
             Toast.makeText(activity, "正在檢查最新版本...", Toast.LENGTH_SHORT).show();
         }
 
@@ -202,6 +276,7 @@ public final class UpdateChecker {
                 String htmlUrl = json.optString("html_url", RELEASES_PAGE_URL).trim();
 
                 if (tagName.isEmpty()) {
+                    clearCachedRequiredUpdate(prefs);
                     if (manual) {
                         mainHandler.post(() -> showToastSafe(activityRef.get(), "目前已是最新版本（v" + currentVersion + "）"));
                     }
@@ -209,6 +284,7 @@ public final class UpdateChecker {
                 }
 
                 if (compareVersions(tagName, currentVersion) <= 0) {
+                    clearCachedRequiredUpdate(prefs);
                     if (statusCallback != null) {
                         mainHandler.post(() -> statusCallback.onUpdateAvailability(false));
                     }
@@ -222,24 +298,18 @@ public final class UpdateChecker {
                     mainHandler.post(() -> statusCallback.onUpdateAvailability(true));
                 }
 
-                if (!manual) {
-                    String skippedTag = prefs.getString(KEY_SKIPPED_TAG, "");
-                    if (tagName.equalsIgnoreCase(skippedTag)) {
-                        return;
-                    }
-                }
-
                 String downloadUrl = resolveApkDownloadUrl(json, tagName, body, htmlUrl);
                 List<ReleaseHighlight> highlights = parseReleaseHighlights(body);
                 String conciseSubtitle = extractReleaseSubtitle(releaseTitle);
+                saveCachedRequiredUpdate(prefs, tagName, conciseSubtitle, body, downloadUrl);
 
                 handedToSheet = true;
                 mainHandler.post(() -> {
                     Activity act = activityRef.get();
                     if (act != null && !act.isFinishing() && !act.isDestroyed()) {
                         CHECK_IN_FLIGHT.set(false);
-                        showUpdateSheet(act, prefs, currentVersion, tagName,
-                                conciseSubtitle, highlights, downloadUrl, manual, onFinished);
+                        showUpdateSheet(act, currentVersion, tagName,
+                                conciseSubtitle, highlights, downloadUrl, onFinished);
                     } else {
                         CHECK_IN_FLIGHT.set(false);
                         if (onFinished != null) onFinished.run();
@@ -478,23 +548,37 @@ public final class UpdateChecker {
     }
 
     private static void showUpdateSheet(Activity activity,
-                                        SharedPreferences prefs,
                                         String currentVersion,
                                         String tagName,
                                         String conciseSubtitle,
                                         List<ReleaseHighlight> highlights,
                                         String downloadUrl,
-                                        boolean manual,
                                         Runnable onFinished) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
             if (onFinished != null) onFinished.run();
             return;
         }
         try {
+            Dialog existing = activeForceDialogRef.get();
+            Activity existingAct = activeForceActivityRef.get();
+            if (existing != null && existing.isShowing() && existingAct == activity) {
+                if (onFinished != null) onFinished.run();
+                return;
+            }
+            if (existing != null && existing.isShowing()) {
+                try {
+                    existing.dismiss();
+                } catch (Throwable ignored) {
+                }
+            }
+
             final boolean dark = isDarkModeEnabled(activity);
             final Dialog sheet = new Dialog(activity,
                     dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
             sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            sheet.setCancelable(false);
+            sheet.setCanceledOnTouchOutside(false);
+            sheet.setOnKeyListener((d, keyCode, event) -> keyCode == android.view.KeyEvent.KEYCODE_BACK);
 
             final String displayTag = tagName.startsWith("v") || tagName.startsWith("V") ? tagName : ("v" + tagName);
             final boolean directApk = isDirectApkUrl(downloadUrl);
@@ -514,7 +598,7 @@ public final class UpdateChecker {
             }
             root.setBackground(rootBg);
 
-            // Top Branded Hero Banner
+            // Top Branded Hero Banner (Mandatory Update)
             LinearLayout hero = new LinearLayout(activity);
             hero.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable heroBg = new GradientDrawable(
@@ -525,17 +609,7 @@ public final class UpdateChecker {
             );
             heroBg.setCornerRadii(new float[]{corner, corner, corner, corner, 0, 0, 0, 0});
             hero.setBackground(heroBg);
-            hero.setPadding(dp(activity, 20), dp(activity, 12), dp(activity, 20), dp(activity, 18));
-
-            View handle = new View(activity);
-            GradientDrawable hBg = new GradientDrawable();
-            hBg.setColor(Color.argb(90, 255, 255, 255));
-            hBg.setCornerRadius(dp(activity, 99));
-            handle.setBackground(hBg);
-            LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(activity, 40), dp(activity, 4));
-            hLp.gravity = Gravity.CENTER_HORIZONTAL;
-            hLp.bottomMargin = dp(activity, 14);
-            hero.addView(handle, hLp);
+            hero.setPadding(dp(activity, 20), dp(activity, 18), dp(activity, 20), dp(activity, 18));
 
             LinearLayout heroRow = new LinearLayout(activity);
             heroRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -554,7 +628,7 @@ public final class UpdateChecker {
             titleCol.setOrientation(LinearLayout.VERTICAL);
 
             TextView mainTitle = new TextView(activity);
-            mainTitle.setText("發現新版本");
+            mainTitle.setText("⚠️ 請先更新至最新版本");
             mainTitle.setTextColor(Color.WHITE);
             mainTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
             mainTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -587,15 +661,15 @@ public final class UpdateChecker {
             verRow.addView(arrow);
 
             TextView newPill = new TextView(activity);
-            newPill.setText("⚡ " + displayTag + " 最新");
+            newPill.setText("⚡ " + displayTag + " 必須更新");
             newPill.setTextColor(Color.parseColor("#FEF08A"));
             newPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             newPill.setTypeface(Typeface.DEFAULT_BOLD);
             newPill.setPadding(dp(activity, 9), dp(activity, 3), dp(activity, 9), dp(activity, 3));
             GradientDrawable npBg = new GradientDrawable();
-            npBg.setColor(Color.argb(46, 250, 204, 21));
+            npBg.setColor(Color.argb(56, 245, 158, 11));
             npBg.setCornerRadius(dp(activity, 999));
-            npBg.setStroke(dp(activity, 1), Color.argb(120, 250, 204, 21));
+            npBg.setStroke(dp(activity, 1), Color.argb(150, 250, 204, 21));
             newPill.setBackground(npBg);
             verRow.addView(newPill);
 
@@ -622,6 +696,24 @@ public final class UpdateChecker {
             body.setOrientation(LinearLayout.VERTICAL);
             body.setPadding(dp(activity, 18), dp(activity, 16), dp(activity, 18), dp(activity, 12));
 
+            // Mandatory update notice banner
+            TextView reqNotice = new TextView(activity);
+            reqNotice.setText("🔒 偵測到新版本，必須完成更新後才能繼續使用 HYJ 刷題 App。登入狀態、刷題紀錄與提醒設定都會完整保留。");
+            reqNotice.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#92400E"));
+            reqNotice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+            reqNotice.setTypeface(Typeface.DEFAULT_BOLD);
+            reqNotice.setLineSpacing(dp(activity, 2), 1.0f);
+            reqNotice.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+            GradientDrawable rnBg = new GradientDrawable();
+            rnBg.setColor(dark ? Color.argb(44, 245, 158, 11) : Color.parseColor("#FFFBEB"));
+            rnBg.setCornerRadius(dp(activity, 12));
+            rnBg.setStroke(dp(activity, 1), dark ? Color.argb(110, 251, 191, 36) : Color.parseColor("#FCD34D"));
+            reqNotice.setBackground(rnBg);
+            LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rnLp.bottomMargin = dp(activity, 12);
+            body.addView(reqNotice, rnLp);
+
             TextView sectionHeader = new TextView(activity);
             sectionHeader.setText("✨ 本次更新亮點");
             sectionHeader.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
@@ -637,17 +729,6 @@ public final class UpdateChecker {
                 body.addView(createHighlightCard(activity, item, idx, dark));
                 idx++;
             }
-
-            TextView note = new TextView(activity);
-            note.setText("💡 支援 App 內直接下載並喚起安裝，登入狀態、刷題紀錄與提醒設定都會完整保留。");
-            note.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
-            note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            note.setLineSpacing(dp(activity, 2), 1.0f);
-            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            nLp.topMargin = dp(activity, 4);
-            nLp.bottomMargin = dp(activity, 4);
-            body.addView(note, nLp);
 
             scroll.addView(body);
             root.addView(scroll, new LinearLayout.LayoutParams(
@@ -704,43 +785,13 @@ public final class UpdateChecker {
             ppLp.bottomMargin = dp(activity, 10);
             footer.addView(progressPanel, ppLp);
 
-            LinearLayout btnRow = new LinearLayout(activity);
-            btnRow.setOrientation(LinearLayout.HORIZONTAL);
-            btnRow.setGravity(Gravity.CENTER_VERTICAL);
-
-            final Button laterBtn = new Button(activity);
-            laterBtn.setText("稍後再說");
-            laterBtn.setAllCaps(false);
-            laterBtn.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#475569"));
-            laterBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            laterBtn.setTypeface(Typeface.DEFAULT_BOLD);
-            laterBtn.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 12));
-            laterBtn.setMinHeight(0);
-            laterBtn.setMinimumHeight(0);
-            laterBtn.setStateListAnimator(null);
-            GradientDrawable lBg = new GradientDrawable();
-            lBg.setColor(dark ? Color.parseColor("#1E293B") : Color.parseColor("#F1F5F9"));
-            lBg.setCornerRadius(dp(activity, 999));
-            if (dark) {
-                lBg.setStroke(dp(activity, 1), Color.argb(30, 255, 255, 255));
-            }
-            laterBtn.setBackground(lBg);
-            laterBtn.setOnClickListener(v -> {
-                cancelled.set(true);
-                sheet.dismiss();
-            });
-            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lLp.rightMargin = dp(activity, 10);
-            btnRow.addView(laterBtn, lLp);
-
             final Button actionBtn = new Button(activity);
-            actionBtn.setText(directApk ? "⬇ 立即下載並安裝" : "⬇ 前往下載更新");
+            actionBtn.setText(directApk ? "⬇ 立即下載並安裝更新" : "⬇ 前往下載更新");
             actionBtn.setAllCaps(false);
             actionBtn.setTextColor(Color.WHITE);
-            actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
             actionBtn.setTypeface(Typeface.DEFAULT_BOLD);
-            actionBtn.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 12));
+            actionBtn.setPadding(dp(activity, 18), dp(activity, 13), dp(activity, 18), dp(activity, 13));
             actionBtn.setMinHeight(0);
             actionBtn.setMinimumHeight(0);
             actionBtn.setStateListAnimator(null);
@@ -751,19 +802,6 @@ public final class UpdateChecker {
             dBg.setCornerRadius(dp(activity, 999));
             actionBtn.setBackground(dBg);
 
-            final TextView fallbackLink = new TextView(activity);
-            fallbackLink.setText("若無法安裝，改用瀏覽器下載");
-            fallbackLink.setTextColor(Color.parseColor(dark ? "#64748B" : "#94A3B8"));
-            fallbackLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            fallbackLink.setGravity(Gravity.CENTER);
-            fallbackLink.setPadding(dp(activity, 8), dp(activity, 8), dp(activity, 8), dp(activity, 2));
-            fallbackLink.setVisibility(View.GONE);
-            fallbackLink.setOnClickListener(v -> {
-                cancelled.set(true);
-                sheet.dismiss();
-                openInBrowserFallback(activity, downloadUrl);
-            });
-
             final Runnable launchInstaller = () -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 if (Build.VERSION.SDK_INT >= 26 && !Api26InstallHelper.canRequestPackageInstalls(activity)) {
@@ -771,7 +809,6 @@ public final class UpdateChecker {
                     actionBtn.setEnabled(true);
                     actionBtn.setAlpha(1f);
                     actionBtn.setText("⚙️ 開啟安裝權限");
-                    fallbackLink.setVisibility(View.VISIBLE);
                     Api26InstallHelper.openUnknownSourcesSettings(activity);
                     return;
                 }
@@ -781,20 +818,18 @@ public final class UpdateChecker {
                     actionBtn.setEnabled(true);
                     actionBtn.setAlpha(1f);
                     actionBtn.setText("📦 重新開啟安裝畫面");
-                    fallbackLink.setVisibility(View.VISIBLE);
                 } else {
-                    progressStatusTv.setText("無法直接喚起安裝程式，請改用瀏覽器下載");
+                    progressStatusTv.setText("無法直接喚起安裝程式，請改用下方瀏覽器下載");
                     actionBtn.setEnabled(true);
                     actionBtn.setAlpha(1f);
                     actionBtn.setText("🌐 改用瀏覽器下載");
-                    fallbackLink.setVisibility(View.GONE);
                     readyToInstall.set(false);
                 }
             };
 
             actionBtn.setOnClickListener(v -> {
                 if (!directApk || "🌐 改用瀏覽器下載".contentEquals(actionBtn.getText())) {
-                    sheet.dismiss();
+                    // Keep mandatory lock dialog open so returning without installing still requires update
                     openInBrowserFallback(activity, downloadUrl);
                     return;
                 }
@@ -811,10 +846,9 @@ public final class UpdateChecker {
                 progressPctTv.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#2563EB"));
                 progressPctTv.setText("0%");
                 dlBar.setIndeterminate(true);
-                laterBtn.setText("取消");
                 actionBtn.setEnabled(false);
                 actionBtn.setAlpha(0.65f);
-                actionBtn.setText("正在下載中...");
+                actionBtn.setText("正在下載更新檔...");
 
                 final WeakReference<Activity> actRef = new WeakReference<>(activity);
                 Thread dlThread = new Thread(() -> downloadApkInApp(
@@ -843,7 +877,6 @@ public final class UpdateChecker {
                             if (cancelled.get()) return;
                             Activity act = actRef.get();
                             if (act == null || act.isFinishing() || act.isDestroyed()) return;
-                            laterBtn.setText("關閉");
                             if (success) {
                                 readyToInstall.set(true);
                                 dlBar.setIndeterminate(false);
@@ -861,7 +894,6 @@ public final class UpdateChecker {
                                 actionBtn.setEnabled(true);
                                 actionBtn.setAlpha(1f);
                                 actionBtn.setText("🔄 重新下載");
-                                fallbackLink.setVisibility(View.VISIBLE);
                             }
                         }
                 ), "hyj-apk-downloader");
@@ -869,46 +901,68 @@ public final class UpdateChecker {
                 dlThread.start();
             });
 
-            btnRow.addView(actionBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            footer.addView(btnRow, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            footer.addView(fallbackLink, new LinearLayout.LayoutParams(
+            footer.addView(actionBtn, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            if (!manual) {
-                TextView skipLink = new TextView(activity);
-                skipLink.setText("略過 " + displayTag + " 更新通知");
-                skipLink.setTextColor(Color.parseColor(dark ? "#64748B" : "#94A3B8"));
-                skipLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                skipLink.setGravity(Gravity.CENTER);
-                skipLink.setPadding(dp(activity, 8), dp(activity, 10), dp(activity, 8), dp(activity, 2));
-                skipLink.setOnClickListener(v -> {
-                    cancelled.set(true);
-                    prefs.edit().putString(KEY_SKIPPED_TAG, tagName).apply();
-                    sheet.dismiss();
-                });
-                footer.addView(skipLink, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            }
+            // Secondary utility row: Browser Fallback + Exit App (never dismisses lock to use app!)
+            LinearLayout subActions = new LinearLayout(activity);
+            subActions.setOrientation(LinearLayout.HORIZONTAL);
+            subActions.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams saLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            saLp.topMargin = dp(activity, 10);
+
+            TextView browserLink = new TextView(activity);
+            browserLink.setText("🌐 改用瀏覽器下載");
+            browserLink.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#2563EB"));
+            browserLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            browserLink.setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 2));
+            browserLink.setOnClickListener(v -> openInBrowserFallback(activity, downloadUrl));
+            subActions.addView(browserLink);
+
+            TextView sep = new TextView(activity);
+            sep.setText("｜");
+            sep.setTextColor(Color.parseColor(dark ? "#475569" : "#CBD5E1"));
+            sep.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            subActions.addView(sep);
+
+            TextView exitLink = new TextView(activity);
+            exitLink.setText("退出應用程式");
+            exitLink.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
+            exitLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            exitLink.setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 2));
+            exitLink.setOnClickListener(v -> {
+                cancelled.set(true);
+                activity.finishAffinity();
+            });
+            subActions.addView(exitLink);
+            footer.addView(subActions, saLp);
 
             root.addView(footer, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             sheet.setOnDismissListener(d -> {
                 cancelled.set(true);
+                if (activeForceDialogRef.get() == sheet) {
+                    activeForceDialogRef = new WeakReference<>(null);
+                    activeForceActivityRef = new WeakReference<>(null);
+                }
                 if (onFinished != null) {
                     onFinished.run();
                 }
             });
-            sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, true));
+            // Non-draggable root so user cannot swipe down to bypass mandatory update
+            sheet.setContentView(root);
             Window w = sheet.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 w.setGravity(Gravity.BOTTOM);
-                int maxHeight = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.80f);
+                int maxHeight = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.84f);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxHeight);
             }
             BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
+            activeForceDialogRef = new WeakReference<>(sheet);
+            activeForceActivityRef = new WeakReference<>(activity);
             sheet.show();
         } catch (Throwable ignored) {
             if (onFinished != null) {

@@ -1072,8 +1072,8 @@ public final class FunArcadeManager {
             afterMaxHp = computeBossMaxHp(boss, afterTier);
             afterHp = afterMaxHp;
             afterKills = afterKills + 1;
-            rewardCoins = 100 + Math.min(80, (tier - 1) * 20);
-            rewardExp = 55 + Math.min(45, (tier - 1) * 15);
+            rewardCoins = 100 + RANDOM.nextInt(81); // 隨機 100~180 電能幣
+            rewardExp = 55 + RANDOM.nextInt(46);    // 隨機 55~100 EXP
             rewardTickets = 1;
             int nextCoins = clampAdd(prefs.getInt(KEY_COINS, 0), rewardCoins, MAX_COINS);
 
