@@ -62,15 +62,20 @@ public final class NotificationRestrictionGate {
         public final boolean broadcastChannelBlocked;
         public final boolean backgroundRestricted;
         public final boolean ignoringBatteryOptimizations;
+        public final BackgroundHealthMonitor.HealthState bgHealth;
 
         public GateStatus(boolean notificationsEnabled,
                           boolean broadcastChannelBlocked,
                           boolean backgroundRestricted,
-                          boolean ignoringBatteryOptimizations) {
+                          boolean ignoringBatteryOptimizations,
+                          BackgroundHealthMonitor.HealthState bgHealth) {
             this.notificationsEnabled = notificationsEnabled;
             this.broadcastChannelBlocked = broadcastChannelBlocked;
             this.backgroundRestricted = backgroundRestricted;
             this.ignoringBatteryOptimizations = ignoringBatteryOptimizations;
+            this.bgHealth = bgHealth != null
+                    ? bgHealth
+                    : new BackgroundHealthMonitor.HealthState(false, false, false, BackgroundHealthMonitor.CODE_NONE, "", false);
         }
 
         public boolean isNotificationReady() {
@@ -81,14 +86,18 @@ public final class NotificationRestrictionGate {
             return !backgroundRestricted && ignoringBatteryOptimizations;
         }
 
+        public boolean isBackgroundChannelHealthy() {
+            return bgHealth == null || bgHealth.isBackgroundChannelHealthy();
+        }
+
         public boolean isAllReady() {
-            return isNotificationReady() && isBackgroundReady();
+            return isNotificationReady() && isBackgroundReady() && isBackgroundChannelHealthy();
         }
     }
 
     public static GateStatus checkStatus(Context ctx) {
         if (ctx == null) {
-            return new GateStatus(true, false, false, true);
+            return new GateStatus(true, false, false, true, null);
         }
         Context appCtx = ctx.getApplicationContext();
         boolean notifOk = BroadcastNoticeManager.hasNotificationPermission(appCtx);
@@ -98,7 +107,8 @@ public final class NotificationRestrictionGate {
         }
         boolean bgRestricted = (Build.VERSION.SDK_INT >= 28) && Api28BgHelper.isBackgroundRestricted(appCtx);
         boolean ignoringOpt = isIgnoringBatteryOptimizations(appCtx);
-        return new GateStatus(notifOk, channelBlocked, bgRestricted, ignoringOpt);
+        BackgroundHealthMonitor.HealthState health = BackgroundHealthMonitor.checkHealth(appCtx);
+        return new GateStatus(notifOk, channelBlocked, bgRestricted, ignoringOpt, health);
     }
 
     public static boolean isIgnoringBatteryOptimizations(Context ctx) {
@@ -113,14 +123,15 @@ public final class NotificationRestrictionGate {
     }
 
     /**
-     * Checks live notification + background/battery restriction status.
+     * Checks live notification + background/battery restriction + empirical background connectivity status.
      * - If Force Update is active, yields to Force Update.
-     * - If all permissions are ready, automatically dismisses any active gate dialog and restarts push/reminders.
+     * - If all permissions and background channel health are ready, automatically dismisses any active gate dialog and restarts push/reminders.
      * - Otherwise displays (or refreshes) the non-dismissible permission gate dialog.
      * Returns true if the gate is currently blocking the activity.
      */
     public static boolean enforceIfNeeded(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
+        BackgroundHealthMonitor.init(activity);
         if (UpdateChecker.isForceUpdateShowing()) {
             dismissActiveDialogQuietly();
             return false;
@@ -135,7 +146,7 @@ public final class NotificationRestrictionGate {
                 BroadcastPushService.startIfAllowed(appCtx);
                 ReminderManager.rescheduleAll(appCtx);
                 CountdownAlertManager.rescheduleAll(appCtx);
-                Toast.makeText(activity, "✅ 通知與背景權限皆已就緒，可正常接收所有廣播與提醒！", Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, "✅ 通知與背景連線皆已就緒，可正常接收所有廣播與提醒！", Toast.LENGTH_SHORT).show();
             }
             return false;
         }
@@ -216,8 +227,11 @@ public final class NotificationRestrictionGate {
             hero.addView(badge, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+            final boolean bgChannelHealthy = status.isBackgroundChannelHealthy();
+            final boolean onlyBgChannelIssue = status.isNotificationReady() && status.isBackgroundReady() && !bgChannelHealthy;
+
             TextView title = new TextView(activity);
-            title.setText("請先開啟通知與解除背景限制");
+            title.setText(onlyBgChannelIssue ? "偵測到手機底層封鎖背景連線" : "請先開啟通知與解除背景限制");
             title.setTextColor(Color.WHITE);
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
             title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -227,7 +241,9 @@ public final class NotificationRestrictionGate {
             hero.addView(title, tLp);
 
             TextView sub = new TextView(activity);
-            sub.setText("為了確保你能準時收到即時廣播、段考倒數與刷題提醒，需完成以下兩項系統設定後才能繼續使用。");
+            sub.setText(onlyBgChannelIssue
+                    ? "雖然一般設定已開啟，但實測發現背景執行或背景網路不通；請依下方指引解除手機底層限制後點擊實測。"
+                    : "為了確保你能準時收到即時廣播、段考倒數與刷題提醒，需完成以下系統設定後才能繼續使用。");
             sub.setTextColor(Color.parseColor("#CBD5E1"));
             sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             sub.setLineSpacing(dp(activity, 2), 1.0f);
@@ -288,6 +304,71 @@ public final class NotificationRestrictionGate {
             }
             body.addView(bgCard);
 
+            // Card 3: Empirical Background Connectivity & OEM Bottom-Layer Lock Detection
+            if (!bgChannelHealthy) {
+                final BackgroundHealthMonitor.HealthState bh = status.bgHealth;
+                final BackgroundHealthMonitor.OemProfile oem = BackgroundHealthMonitor.getCurrentDeviceOemProfile();
+                String channelDesc = (bh.blockDetail != null && !bh.blockDetail.isEmpty())
+                        ? bh.blockDetail
+                        : "實測背景推播或背景連網不通，部分手機會從底層鎖住背景執行或背景網路。";
+                String oemActionLabel = bh.dataSaverBlocked
+                        ? "📶 開啟不受數據用量限制設定"
+                        : "🛠️ 開啟底層背景／自啟動設定";
+                LinearLayout probeCard = buildCheckCard(
+                        activity, dark,
+                        "📡 3. 背景實測連通與底層防封鎖",
+                        channelDesc,
+                        false,
+                        oemActionLabel,
+                        v -> BackgroundHealthMonitor.openOemBackgroundSettings(activity, bh.dataSaverBlocked)
+                );
+
+                // Brand-specific guide box
+                LinearLayout guideBox = new LinearLayout(activity);
+                guideBox.setOrientation(LinearLayout.VERTICAL);
+                guideBox.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+                GradientDrawable gBg = new GradientDrawable();
+                gBg.setColor(dark ? Color.argb(90, 15, 23, 42) : Color.parseColor("#FFFFFF"));
+                gBg.setStroke(dp(activity, 1), dark ? Color.argb(70, 148, 163, 184) : Color.parseColor("#E2E8F0"));
+                gBg.setCornerRadius(dp(activity, 12));
+                guideBox.setBackground(gBg);
+
+                TextView brandHeader = new TextView(activity);
+                brandHeader.setText("📱 裝置建議設定：" + oem.displayName);
+                brandHeader.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#92400E"));
+                brandHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                brandHeader.setTypeface(Typeface.DEFAULT_BOLD);
+                guideBox.addView(brandHeader);
+
+                TextView stepsTv = new TextView(activity);
+                stepsTv.setText(oem.guideSteps);
+                stepsTv.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#334155"));
+                stepsTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                stepsTv.setLineSpacing(dp(activity, 2), 1.0f);
+                LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                stLp.topMargin = dp(activity, 4);
+                guideBox.addView(stepsTv, stLp);
+
+                LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                gLp.topMargin = dp(activity, 10);
+                probeCard.addView(guideBox, gLp);
+
+                TextView manualAppInfoLink = new TextView(activity);
+                manualAppInfoLink.setText("若按鈕跳轉頁面不符，點此開啟「App 資訊」檢查電池與背景數據");
+                manualAppInfoLink.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#2563EB"));
+                manualAppInfoLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                manualAppInfoLink.setPadding(0, dp(activity, 8), 0, dp(activity, 2));
+                manualAppInfoLink.setOnClickListener(v -> {
+                    BackgroundHealthMonitor.markOemSettingsOpened(activity);
+                    openAppDetailsSettings(activity);
+                });
+                probeCard.addView(manualAppInfoLink);
+
+                body.addView(probeCard);
+            }
+
             scroll.addView(body);
             root.addView(scroll, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -299,8 +380,11 @@ public final class NotificationRestrictionGate {
             footer.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 16));
             footer.setElevation(dp(activity, 8));
 
+            final String defaultFooterLabel = onlyBgChannelIssue
+                    ? "🧪 立即實測背景連線並驗證"
+                    : "🔄 我已設定完成，重新檢查";
             Button recheckBtn = new Button(activity);
-            recheckBtn.setText("🔄 我已設定完成，重新檢查");
+            recheckBtn.setText(defaultFooterLabel);
             recheckBtn.setAllCaps(false);
             recheckBtn.setTextColor(Color.WHITE);
             recheckBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
@@ -316,9 +400,29 @@ public final class NotificationRestrictionGate {
             rBg.setCornerRadius(dp(activity, 999));
             recheckBtn.setBackground(rBg);
             recheckBtn.setOnClickListener(v -> {
-                boolean stillBlocked = enforceIfNeeded(activity);
-                if (stillBlocked) {
-                    Toast.makeText(activity, "尚有項目未完成設定，請依上方提示開啟後再試", Toast.LENGTH_SHORT).show();
+                if (onlyBgChannelIssue) {
+                    recheckBtn.setEnabled(false);
+                    recheckBtn.setText("⏳ 正在實測背景推播與網路連線…");
+                    BackgroundHealthMonitor.runLiveProbeAsync(activity, result -> {
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                        recheckBtn.setEnabled(true);
+                        recheckBtn.setText(defaultFooterLabel);
+                        if (result.passed) {
+                            boolean stillBlocked = enforceIfNeeded(activity);
+                            if (!stillBlocked) {
+                                Toast.makeText(activity, result.message + "\n系統將持續在背景自動監測", Toast.LENGTH_LONG).show();
+                            } else {
+                                Toast.makeText(activity, "尚有系統權限未開啟，請依上方卡片完成設定", Toast.LENGTH_SHORT).show();
+                            }
+                        } else {
+                            Toast.makeText(activity, result.message, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                } else {
+                    boolean stillBlocked = enforceIfNeeded(activity);
+                    if (stillBlocked) {
+                        Toast.makeText(activity, "尚有項目未完成設定，請依上方提示開啟後再試", Toast.LENGTH_SHORT).show();
+                    }
                 }
             });
             footer.addView(recheckBtn, new LinearLayout.LayoutParams(

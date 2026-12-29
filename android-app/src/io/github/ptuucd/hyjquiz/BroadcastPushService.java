@@ -60,6 +60,10 @@ public class BroadcastPushService extends Service {
         return serviceRunning && sseConnected;
     }
 
+    public static boolean isServiceRunning() {
+        return serviceRunning;
+    }
+
     public static void startIfAllowed(Context context) {
         if (context == null) return;
         if (!BroadcastNoticeManager.hasNotificationPermission(context)) return;
@@ -73,8 +77,11 @@ public class BroadcastPushService extends Service {
             } else {
                 context.getApplicationContext().startService(intent);
             }
-        } catch (Throwable ignored) {
-            // Android 12+ may restrict background FGS start on boot; AlarmManager fallback remains active.
+        } catch (Throwable e) {
+            // Android 12+ may restrict background FGS start on boot; only flag failure if blocked while foreground/ready.
+            if (BackgroundHealthMonitor.isAppInForeground()) {
+                BackgroundHealthMonitor.recordServiceStartFailure(context, e.getClass().getSimpleName());
+            }
         }
     }
 
@@ -121,6 +128,7 @@ public class BroadcastPushService extends Service {
         if (!enterForeground()) {
             serviceRunning = false;
             sseConnected = false;
+            BackgroundHealthMonitor.recordServiceStartFailure(this, "enterForeground_denied");
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -235,7 +243,7 @@ public class BroadcastPushService extends Service {
                 conn.setReadTimeout(95000);
                 conn.setRequestProperty("Accept", "text/event-stream");
                 conn.setRequestProperty("Cache-Control", "no-cache");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.9.4");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/1.9.5");
 
                 int code = conn.getResponseCode();
                 if (code == 200) {
@@ -247,18 +255,24 @@ public class BroadcastPushService extends Service {
                             String evt = parseSseEventType(line);
                             if ("open".equals(evt)) {
                                 sseConnected = true;
+                                BackgroundHealthMonitor.recordSseAlive(appCtx);
                                 triggerVerifiedPoll(appCtx, false);
                             } else if ("message".equals(evt)) {
                                 sseConnected = true;
+                                BackgroundHealthMonitor.recordSseAlive(appCtx);
                                 triggerVerifiedPoll(appCtx, true);
                             } else if ("keepalive".equals(evt)) {
                                 sseConnected = true;
+                                BackgroundHealthMonitor.recordSseAlive(appCtx);
                             }
                         }
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable err) {
                 // Network switch / idle socket close / Doze sleep -> back off and reconnect cleanly.
+                if (running) {
+                    BackgroundHealthMonitor.recordBackgroundSseFailure(appCtx, err.getClass().getSimpleName());
+                }
             } finally {
                 sseConnected = false;
                 activeConn = null;

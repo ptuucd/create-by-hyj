@@ -200,6 +200,7 @@ public class MainActivity extends Activity {
             CountdownAlertManager.rescheduleAll(this);
             BroadcastNoticeManager.ensureNotificationChannel(this);
             BroadcastNoticeManager.schedulePeriodicPoll(this);
+            BackgroundHealthMonitor.init(this);
             BroadcastPushService.startIfAllowed(this);
             GamificationManager.ensureInitialized(this);
             updateReminderBadge();

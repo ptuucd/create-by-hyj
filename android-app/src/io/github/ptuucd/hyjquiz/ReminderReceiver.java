@@ -57,6 +57,16 @@ public class ReminderReceiver extends BroadcastReceiver {
         if (context == null || intent == null) return;
         String action = intent.getAction();
 
+        if (BackgroundHealthMonitor.ACTION_BG_HEALTH_PROBE.equals(action)) {
+            final Context appCtx = context.getApplicationContext();
+            if (!BroadcastNoticeManager.hasNotificationPermission(appCtx)) {
+                return;
+            }
+            runAsyncWithAnrGuard(goAsync(), "hyj-bg-health-probe",
+                    () -> BackgroundHealthMonitor.runBackgroundProbeSync(appCtx));
+            return;
+        }
+
         if (BroadcastNoticeManager.ACTION_POLL_BROADCASTS.equals(action)) {
             final Context appCtx = context.getApplicationContext();
             if (!BroadcastNoticeManager.hasNotificationPermission(appCtx)) {
@@ -64,6 +74,9 @@ public class ReminderReceiver extends BroadcastReceiver {
                 return;
             }
             boolean alreadyLive = BroadcastPushService.isConnected();
+            if (alreadyLive) {
+                BackgroundHealthMonitor.recordSseAlive(appCtx);
+            }
             BroadcastPushService.startIfAllowed(appCtx);
             BroadcastNoticeManager.schedulePeriodicPoll(appCtx);
             if (alreadyLive) {
