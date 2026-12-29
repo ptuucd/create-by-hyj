@@ -54,8 +54,9 @@ public final class CloudSyncManager {
 
     public static final long NOTE_CLOUD_QUOTA_BYTES = 1024L * 1024L * 1024L; // 1 GB per user
     private static final long MAX_SINGLE_NOTE_IMAGE_BYTES = 7L * 1024L * 1024L; // 7 MB safety cap
-    private static final long UPLOAD_DEBOUNCE_MS = 4_000L;
-    private static final long AUTO_PULL_COOLDOWN_MS = 60_000L;
+    private static final long UPLOAD_DEBOUNCE_MS = 3_000L;
+    private static final long AUTO_PULL_COOLDOWN_MS = 10_000L;
+    private static final long FOREGROUND_SYNC_POLL_MS = 30_000L;
 
     private static final String PREFS_CLOUD = "hyj_cloud_sync_prefs"; // Intentionally excluded from BACKUP_PREF_FILES
     private static final String KEY_SYNCED_ACCOUNT = "synced_account_id";
@@ -72,6 +73,11 @@ public final class CloudSyncManager {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final AtomicBoolean SYNC_IN_FLIGHT = new AtomicBoolean(false);
+    private static final AtomicBoolean SUPPRESS_AUTO_UPLOAD = new AtomicBoolean(false);
+    private static final AtomicBoolean AUTO_SAVE_REGISTERED = new AtomicBoolean(false);
+    private static final List<SharedPreferences> REGISTERED_PREFS = new ArrayList<>();
+    private static SharedPreferences.OnSharedPreferenceChangeListener autoSaveListener = null;
+
     private static volatile String pulledInProcessAccount = "";
     private static volatile long lastPullAttemptMs = 0L;
     private static volatile boolean quotaToastShownInSession = false;
@@ -79,6 +85,8 @@ public final class CloudSyncManager {
 
     private static Handler mainHandler = null;
     private static Runnable pendingUploadRunnable = null;
+    private static WeakReference<Activity> monitoredActivityRef = new WeakReference<>(null);
+    private static Runnable foregroundSyncRunnable = null;
     private static WeakReference<Dialog> conflictDialogRef = new WeakReference<>(null);
 
     public enum ReconcileDecision {
@@ -214,12 +222,91 @@ public final class CloudSyncManager {
     }
 
     /**
+     * Registers strong-referenced listeners on all synced SharedPreferences files so ANY local edit
+     * (pet, coins, arcade, timetable, exams, notes, countdowns, checklists, reminders) automatically
+     * schedules a 3-second debounced cloud upload without needing manual sync taps.
+     */
+    private static void ensureAutoSaveListenersRegistered(Context ctx) {
+        if (ctx == null || !AUTO_SAVE_REGISTERED.compareAndSet(false, true)) return;
+        final Context appCtx = ctx.getApplicationContext();
+        autoSaveListener = (sharedPreferences, key) -> {
+            if (SUPPRESS_AUTO_UPLOAD.get()) return;
+            if (key == null) return;
+            if ("pet_admin_session_active".equals(key) || "pet_admin_session_label".equals(key)
+                    || "photo_vault_json".equals(key)) {
+                return;
+            }
+            scheduleAutoUpload(appCtx);
+        };
+        for (String prefName : BackupRestoreManager.BACKUP_PREF_FILES) {
+            try {
+                SharedPreferences sp = appCtx.getSharedPreferences(prefName, Context.MODE_PRIVATE);
+                sp.registerOnSharedPreferenceChangeListener(autoSaveListener);
+                REGISTERED_PREFS.add(sp);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * Starts automatic foreground bidirectional sync for the resumed Activity:
+     * 1) Registers global SharedPreferences listeners for automatic 3s debounced cloud saves.
+     * 2) Immediately checks cloud on resume (10s cooldown).
+     * 3) Polls cloud every 30s with lightweight knownRevision check while screen stays open so
+     *    Google Sheet edits or multi-device updates pull down and refresh the UI automatically.
+     */
+    public static void startForegroundSyncMonitor(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        ensureAutoSaveListenersRegistered(activity);
+        triggerAutoReconcile(activity);
+
+        Handler h = getMainHandler();
+        if (foregroundSyncRunnable != null) {
+            h.removeCallbacks(foregroundSyncRunnable);
+            foregroundSyncRunnable = null;
+        }
+        monitoredActivityRef = new WeakReference<>(activity);
+        final Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (foregroundSyncRunnable != this) return;
+                Activity act = monitoredActivityRef.get();
+                if (act == null || act.isFinishing() || act.isDestroyed()) {
+                    stopForegroundSyncMonitor(act);
+                    return;
+                }
+                if (!SYNC_IN_FLIGHT.get() && !backendNotDeployedYet) {
+                    runReconcileAsync(act, false, true, null);
+                }
+                if (foregroundSyncRunnable == this) {
+                    getMainHandler().postDelayed(this, FOREGROUND_SYNC_POLL_MS);
+                }
+            }
+        };
+        foregroundSyncRunnable = tick;
+        h.postDelayed(tick, FOREGROUND_SYNC_POLL_MS);
+    }
+
+    public static void stopForegroundSyncMonitor(Activity activity) {
+        Activity current = monitoredActivityRef.get();
+        if (activity != null && current != null && current != activity) {
+            return;
+        }
+        if (mainHandler != null && foregroundSyncRunnable != null) {
+            mainHandler.removeCallbacks(foregroundSyncRunnable);
+        }
+        foregroundSyncRunnable = null;
+        monitoredActivityRef = new WeakReference<>(null);
+    }
+
+    /**
      * Triggered when WebView reports account identity / sync credentials or on Activity onResume.
      * Always pulls & reconciles before allowing any background upload for the account.
      */
     public static void triggerAutoReconcile(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         Context appCtx = activity.getApplicationContext();
+        ensureAutoSaveListenersRegistered(appCtx);
         String accountId = BackupRestoreManager.getActiveAccountId(appCtx);
         String token = BroadcastNoticeManager.getUserToken(appCtx);
         if (accountId.isEmpty() || token == null || token.trim().isEmpty()) return;
@@ -233,7 +320,7 @@ public final class CloudSyncManager {
             return;
         }
         lastPullAttemptMs = now;
-        runReconcileAsync(activity, false, null);
+        runReconcileAsync(activity, false, false, null);
     }
 
     /**
@@ -241,7 +328,7 @@ public final class CloudSyncManager {
      * Strictly gated on initial pull completion so a fresh install can never overwrite a cloud save.
      */
     public static void scheduleAutoUpload(Context ctx) {
-        if (ctx == null) return;
+        if (ctx == null || SUPPRESS_AUTO_UPLOAD.get()) return;
         final Context appCtx = ctx.getApplicationContext();
         String accountId = BackupRestoreManager.getActiveAccountId(appCtx);
         String token = BroadcastNoticeManager.getUserToken(appCtx);
@@ -274,7 +361,7 @@ public final class CloudSyncManager {
                     .edit().remove(KEY_LOCAL_ONLY_IMAGES).apply();
         } catch (Throwable ignored) {
         }
-        runReconcileAsync(activity, true, callback);
+        runReconcileAsync(activity, true, false, callback);
     }
 
     /**
@@ -350,7 +437,8 @@ public final class CloudSyncManager {
         worker.start();
     }
 
-    private static void runReconcileAsync(Activity activity, boolean manual, SyncResultCallback callback) {
+    private static void runReconcileAsync(Activity activity, boolean manual, boolean lightweightPoll,
+                                          SyncResultCallback callback) {
         final Context appCtx = activity.getApplicationContext();
         final String accountId = BackupRestoreManager.getActiveAccountId(appCtx);
         final String token = BroadcastNoticeManager.getUserToken(appCtx);
@@ -374,9 +462,17 @@ public final class CloudSyncManager {
         final WeakReference<Activity> actRef = new WeakReference<>(activity);
         Thread worker = new Thread(() -> {
             try {
+                SharedPreferences spPre = appCtx.getSharedPreferences(PREFS_CLOUD, Context.MODE_PRIVATE);
+                boolean syncedBefore = accountId.equals(spPre.getString(KEY_SYNCED_ACCOUNT, ""));
+                long knownRev = syncedBefore ? spPre.getLong(KEY_CLOUD_REVISION, 0L) : 0L;
+
                 JSONObject req = new JSONObject();
                 req.put("action", "appCloudLoad");
                 req.put("token", token.trim());
+                if (lightweightPoll && syncedBefore && knownRev > 0L) {
+                    req.put("lightweight", true);
+                    req.put("knownRevision", knownRev);
+                }
                 String respText = BroadcastNoticeManager.postJsonToGas(apiUrl, req.toString(), 12000, 25000);
                 if (respText == null || respText.trim().isEmpty()) {
                     if (manual) postToast(actRef, "⚠️ 無法連線至雲端，資料仍安全保留於本機");
@@ -400,6 +496,15 @@ public final class CloudSyncManager {
                 }
 
                 backendNotDeployedYet = false;
+                if (resp.optBoolean("unchanged", false) && resp.optJSONObject("serverOverrides") == null) {
+                    // Cloud unchanged and no pending Sheet override -> push any local unsynced edits if dirty
+                    pulledInProcessAccount = accountId;
+                    lastPullAttemptMs = System.currentTimeMillis();
+                    finishCallback(callback, true, "雲端無變動");
+                    getMainHandler().post(() -> scheduleAutoUpload(appCtx));
+                    return;
+                }
+
                 boolean cloudExists = resp.optBoolean("exists", false);
                 long serverRev = Math.max(0L, resp.optLong("revision", 0L));
                 long serverUpdatedAt = Math.max(0L, resp.optLong("updatedAt", 0L));
@@ -484,7 +589,7 @@ public final class CloudSyncManager {
                         BackupRestoreManager.parseAndDecryptBackup(encryptedState, canonicalAcct);
 
                 if (decision == ReconcileDecision.AUTO_RESTORE_CLOUD) {
-                    BackupRestoreManager.applyBackup(appCtx, cloudBackup);
+                    applyBackupSuppressed(appCtx, cloudBackup);
                     BackupRestoreManager.CloudStateExport afterRestore =
                             BackupRestoreManager.exportLocalStateForCloud(appCtx, canonicalAcct);
                     updateSyncMetadata(appCtx, accountId, serverRev, afterRestore.stateHash,
@@ -516,6 +621,15 @@ public final class CloudSyncManager {
         worker.start();
     }
 
+    private static void applyBackupSuppressed(Context appCtx, BackupRestoreManager.ParsedBackup backup) {
+        SUPPRESS_AUTO_UPLOAD.set(true);
+        try {
+            BackupRestoreManager.applyBackup(appCtx, backup);
+        } finally {
+            SUPPRESS_AUTO_UPLOAD.set(false);
+        }
+    }
+
     private static void applyServerOverridesLocally(Context appCtx, JSONObject ov) {
         if (appCtx == null || ov == null) return;
         String petName = ov.optString("petName", "");
@@ -525,8 +639,13 @@ public final class CloudSyncManager {
         int freeCandy = ov.optInt("freeCandyCount", 0);
         int bossKills = ov.optInt("bossTotalKills", 0);
 
-        EEPetManager.applySheetOverride(appCtx, petName, petLevel, petExp);
-        FunArcadeManager.applySheetOverride(appCtx, coins, freeCandy, bossKills);
+        SUPPRESS_AUTO_UPLOAD.set(true);
+        try {
+            EEPetManager.applySheetOverride(appCtx, petName, petLevel, petExp);
+            FunArcadeManager.applySheetOverride(appCtx, coins, freeCandy, bossKills);
+        } finally {
+            SUPPRESS_AUTO_UPLOAD.set(false);
+        }
         HYJHomeWidgetProvider.requestUpdate(appCtx);
     }
 
@@ -991,6 +1110,10 @@ public final class CloudSyncManager {
                 Toast.makeText(act, toastMsg, Toast.LENGTH_LONG).show();
                 if (act instanceof MainActivity) {
                     ((MainActivity) act).onCloudStateRestored();
+                } else if (act instanceof StudyHubActivity) {
+                    ((StudyHubActivity) act).onCloudStateRestored();
+                } else if (act instanceof ReminderActivity) {
+                    ((ReminderActivity) act).onCloudStateRestored();
                 }
             }
         });

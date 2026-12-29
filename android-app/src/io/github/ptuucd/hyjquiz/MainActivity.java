@@ -4533,7 +4533,7 @@ public class MainActivity extends Activity {
         if (splashDismissed) {
             NotificationRestrictionGate.enforceIfNeeded(this);
         }
-        CloudSyncManager.triggerAutoReconcile(this);
+        CloudSyncManager.startForegroundSyncMonitor(this);
         if (StudyStatsManager.onSessionResume(this)) {
             firstCheckInTodayPending = true;
         }
@@ -4574,6 +4574,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         UpdateChecker.stopForegroundMonitor(this);
+        CloudSyncManager.stopForegroundSyncMonitor(this);
         CloudSyncManager.scheduleAutoUpload(this);
         BroadcastNoticeManager.setForegroundNewNoticeListener(null);
         StudyStatsManager.onSessionPause(this);

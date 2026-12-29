@@ -215,12 +215,27 @@ public class StudyHubActivity extends Activity {
         }
     }
 
+    void onCloudStateRestored() {
+        try {
+            updateMiniPetBadge();
+            if (activeTab == TAB_PET && petViewRef != null) {
+                refreshPetLiveViews(false);
+            } else {
+                switchTab(activeTab);
+            }
+            HYJHomeWidgetProvider.requestUpdate(this);
+            HYJTimetableWidgetProvider.requestUpdate(this);
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         isActivityResumed = true;
         UpdateChecker.startForegroundMonitor(this, null);
         NotificationRestrictionGate.enforceIfNeeded(this);
+        CloudSyncManager.startForegroundSyncMonitor(this);
         updateMiniPetBadge();
         if (activeTab == TAB_PET && petViewRef != null) {
             refreshPetLiveViews(false);
@@ -231,6 +246,7 @@ public class StudyHubActivity extends Activity {
     @Override
     protected void onPause() {
         UpdateChecker.stopForegroundMonitor(this);
+        CloudSyncManager.stopForegroundSyncMonitor(this);
         CloudSyncManager.scheduleAutoUpload(this);
         isActivityResumed = false;
         if (petShakeDetector != null) {

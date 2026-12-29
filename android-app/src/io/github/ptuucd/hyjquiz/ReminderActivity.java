@@ -114,11 +114,19 @@ public class ReminderActivity extends Activity {
         }
     }
 
+    void onCloudStateRestored() {
+        try {
+            refreshUi();
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         UpdateChecker.startForegroundMonitor(this, null);
         NotificationRestrictionGate.enforceIfNeeded(this);
+        CloudSyncManager.startForegroundSyncMonitor(this);
         registerChangeReceiver();
         boolean exactNow = ReminderManager.canScheduleExactAlarms(this);
         if (!lastExactAlarmAllowed && exactNow) {
@@ -133,6 +141,7 @@ public class ReminderActivity extends Activity {
     @Override
     protected void onPause() {
         UpdateChecker.stopForegroundMonitor(this);
+        CloudSyncManager.stopForegroundSyncMonitor(this);
         CloudSyncManager.scheduleAutoUpload(this);
         unregisterChangeReceiver();
         super.onPause();
