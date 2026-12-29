@@ -3403,6 +3403,8 @@ function upsertAppCloudSheetRow_(ss, uid, accountLabel, revision, summary, noteU
 
 function handleAppCloudLoad_(body) {
   const session = verifyToken_(body.token);
+  const lightweight = Boolean(body.lightweight);
+  const knownRevision = Number(body.knownRevision);
   try {
     let ss = null;
     try {
@@ -3416,6 +3418,7 @@ function handleAppCloudLoad_(body) {
         ok: true,
         accountId: session.uid,
         exists: false,
+        unchanged: false,
         revision: 0,
         updatedAt: 0,
         appVersion: '',
@@ -3430,6 +3433,48 @@ function handleAppCloudLoad_(body) {
     }
 
     const stateObj = readAppCloudStateObj_(userFolder);
+    const serverRev = stateObj && stateObj.encryptedState ? Math.max(1, Number(stateObj.revision) || 1) : 0;
+
+    // 若使用者先前版本已上傳過 state.json 但 AppCloudData 尚未有該列，自動補齊顯示於試算表
+    if (stateObj && stateObj.encryptedState && ss) {
+      try {
+        const sheet = getAppCloudSheet_(ss, false);
+        const hasRow = sheet ? Boolean(findRowByColumn_(sheet, 1, session.uid)) : false;
+        if (!hasRow) {
+          const notesFolderForBackfill = getOrCreateAppCloudNotesFolder_(userFolder, false);
+          const statsForBackfill = listUserNoteImagesStats_(notesFolderForBackfill);
+          const noteTextBytesForBackfill = Math.max(0, Number(stateObj.noteTextBytes) || 0);
+          withLock_(() => {
+            const latestSheet = getAppCloudSheet_(ss, true);
+            if (latestSheet && !findRowByColumn_(latestSheet, 1, session.uid)) {
+              upsertAppCloudSheetRow_(
+                ss,
+                session.uid,
+                stateObj.accountLabel || '',
+                serverRev,
+                stateObj.summary || {},
+                statsForBackfill.totalBytes + noteTextBytesForBackfill,
+                stateObj.updatedAt || Date.now()
+              );
+            }
+          });
+        }
+      } catch (ignoredBackfillErr) {}
+    }
+
+    // 輕量前景輪詢：若版本未變且試算表沒有待套用修改，直接回傳精簡回應（省流量、免讀圖片清單）
+    if (lightweight && !pendingOverride && serverRev > 0 && isFinite(knownRevision) && knownRevision >= serverRev) {
+      return {
+        ok: true,
+        accountId: session.uid,
+        exists: true,
+        unchanged: true,
+        revision: serverRev,
+        updatedAt: Math.max(0, Number(stateObj.updatedAt) || 0),
+        serverOverrides: null
+      };
+    }
+
     const notesFolder = getOrCreateAppCloudNotesFolder_(userFolder, false);
     const noteStats = listUserNoteImagesStats_(notesFolder);
     const noteTextBytes = stateObj ? Math.max(0, Number(stateObj.noteTextBytes) || 0) : 0;
@@ -3439,6 +3484,7 @@ function handleAppCloudLoad_(body) {
         ok: true,
         accountId: session.uid,
         exists: false,
+        unchanged: false,
         revision: 0,
         updatedAt: 0,
         appVersion: '',
@@ -3456,7 +3502,8 @@ function handleAppCloudLoad_(body) {
       ok: true,
       accountId: session.uid,
       exists: true,
-      revision: Math.max(1, Number(stateObj.revision) || 1),
+      unchanged: false,
+      revision: serverRev,
       updatedAt: Math.max(0, Number(stateObj.updatedAt) || 0),
       appVersion: String(stateObj.appVersion || ''),
       summary: stateObj.summary && typeof stateObj.summary === 'object' ? stateObj.summary : {},
