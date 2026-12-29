@@ -4506,7 +4506,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        UpdateChecker.checkForUpdate(this, false, hasUpdate -> {
+        UpdateChecker.startForegroundMonitor(this, hasUpdate -> {
             if (nativeNavBar != null) {
                 nativeNavBar.setUpdateAvailableDot(hasUpdate);
             }
@@ -4553,6 +4553,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        UpdateChecker.stopForegroundMonitor(this);
         BroadcastNoticeManager.setForegroundNewNoticeListener(null);
         StudyStatsManager.onSessionPause(this);
         HYJHomeWidgetProvider.requestUpdate(this);

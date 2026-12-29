@@ -219,7 +219,7 @@ public class StudyHubActivity extends Activity {
     protected void onResume() {
         super.onResume();
         isActivityResumed = true;
-        UpdateChecker.enforceCachedUpdateIfNeeded(this);
+        UpdateChecker.startForegroundMonitor(this, null);
         NotificationRestrictionGate.enforceIfNeeded(this);
         updateMiniPetBadge();
         if (activeTab == TAB_PET && petViewRef != null) {
@@ -230,6 +230,7 @@ public class StudyHubActivity extends Activity {
 
     @Override
     protected void onPause() {
+        UpdateChecker.stopForegroundMonitor(this);
         isActivityResumed = false;
         if (petShakeDetector != null) {
             petShakeDetector.stop();

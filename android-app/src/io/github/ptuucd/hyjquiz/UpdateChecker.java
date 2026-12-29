@@ -65,16 +65,23 @@ public final class UpdateChecker {
     private static final String PREFS_UI = "hyj_app_ui_prefs";
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
     private static final String KEY_LAST_CHECK_MS = "last_check_ms";
+    private static final String KEY_LAST_ETAG = "last_release_etag";
+    private static final String KEY_LAST_SEEN_TAG = "last_seen_release_tag";
     private static final String KEY_REQ_TAG = "required_update_tag";
     private static final String KEY_REQ_SUBTITLE = "required_update_subtitle";
     private static final String KEY_REQ_BODY = "required_update_body";
     private static final String KEY_REQ_URL = "required_update_url";
     private static final long RESUME_CHECK_COOLDOWN_MS = 45_000L; // 45s cooldown for onResume re-checks
+    private static final long FOREGROUND_POLL_INTERVAL_MS = 3L * 60L * 1000L; // 3-minute foreground periodic check
     private static final int MAX_REDIRECTS = 5;
     private static final long MAX_APK_BYTES = 50L * 1024L * 1024L; // 50 MB safety cap
     private static final AtomicBoolean CHECK_IN_FLIGHT = new AtomicBoolean(false);
     private static WeakReference<Dialog> activeForceDialogRef = new WeakReference<>(null);
     private static WeakReference<Activity> activeForceActivityRef = new WeakReference<>(null);
+    private static Handler monitorHandler = null;
+    private static WeakReference<Activity> monitoredActivityRef = new WeakReference<>(null);
+    private static UpdateStatusCallback monitoredCallback = null;
+    private static Runnable monitoredTickRunnable = null;
 
     private static final Pattern APK_URL_PATTERN =
             Pattern.compile("https://[^\\s\"'()<>]+\\.apk");
@@ -115,7 +122,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.8.8";
+        return "1.8.9";
     }
 
     public static boolean isForceUpdateShowing() {
@@ -125,6 +132,81 @@ public final class UpdateChecker {
 
     public interface UpdateStatusCallback {
         void onUpdateAvailability(boolean hasUpdate);
+    }
+
+    private static Handler getMonitorHandler() {
+        if (monitorHandler == null) {
+            monitorHandler = new Handler(Looper.getMainLooper());
+        }
+        return monitorHandler;
+    }
+
+    /**
+     * Starts an active foreground update monitor for the resumed activity:
+     * 1) Immediately enforces any cached mandatory update and performs an onResume check (45s cooldown).
+     * 2) Schedules lightweight ETag-conditional checks every 3 minutes while the screen stays in foreground.
+     * Pair with {@link #stopForegroundMonitor(Activity)} in onPause() to avoid background work or leaks.
+     */
+    public static void startForegroundMonitor(Activity activity, UpdateStatusCallback statusCallback) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        checkForUpdate(activity, false, statusCallback);
+
+        Handler handler = getMonitorHandler();
+        if (monitoredTickRunnable != null) {
+            handler.removeCallbacks(monitoredTickRunnable);
+            monitoredTickRunnable = null;
+        }
+        monitoredActivityRef = new WeakReference<>(activity);
+        monitoredCallback = statusCallback;
+        final Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (monitoredTickRunnable != this) return;
+                Activity act = monitoredActivityRef.get();
+                if (act == null || act.isFinishing() || act.isDestroyed()) {
+                    stopForegroundMonitor(act);
+                    return;
+                }
+                if (!isForceUpdateShowing()) {
+                    checkForUpdate(act, false, monitoredCallback);
+                }
+                if (monitoredTickRunnable == this) {
+                    getMonitorHandler().postDelayed(this, FOREGROUND_POLL_INTERVAL_MS);
+                }
+            }
+        };
+        monitoredTickRunnable = tick;
+        handler.postDelayed(tick, FOREGROUND_POLL_INTERVAL_MS);
+    }
+
+    /**
+     * Stops the foreground periodic update monitor if it belongs to the pausing activity.
+     */
+    public static void stopForegroundMonitor(Activity activity) {
+        Activity current = monitoredActivityRef.get();
+        if (activity != null && current != null && current != activity) {
+            return;
+        }
+        if (monitorHandler != null && monitoredTickRunnable != null) {
+            monitorHandler.removeCallbacks(monitoredTickRunnable);
+        }
+        monitoredTickRunnable = null;
+        monitoredActivityRef = new WeakReference<>(null);
+        monitoredCallback = null;
+    }
+
+    static boolean shouldSendConditionalEtag(boolean manual, String cachedEtag,
+                                             String cachedSeenTag, String cachedReqTag,
+                                             String currentVersion) {
+        if (manual) return false;
+        if (cachedEtag == null || cachedEtag.trim().isEmpty()) return false;
+        if (cachedSeenTag == null || cachedSeenTag.trim().isEmpty()) return false;
+        boolean seenIsNewer = compareVersions(cachedSeenTag, currentVersion) > 0;
+        if (seenIsNewer && (cachedReqTag == null || cachedReqTag.trim().isEmpty())) {
+            // Required update cache was cleared/missing while a newer tag was seen -> force fresh 200 fetch
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -242,6 +324,11 @@ public final class UpdateChecker {
         }
 
         final String currentVersion = getCurrentVersionName(appContext);
+        final String cachedEtag = prefs.getString(KEY_LAST_ETAG, "").trim();
+        final String cachedSeenTag = prefs.getString(KEY_LAST_SEEN_TAG, "").trim();
+        final String cachedReqTag = prefs.getString(KEY_REQ_TAG, "").trim();
+        final boolean useConditionalEtag = shouldSendConditionalEtag(
+                manual, cachedEtag, cachedSeenTag, cachedReqTag, currentVersion);
 
         Thread worker = new Thread(() -> {
             HttpURLConnection conn = null;
@@ -254,8 +341,23 @@ public final class UpdateChecker {
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
                 conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android/" + currentVersion);
+                if (useConditionalEtag) {
+                    conn.setRequestProperty("If-None-Match", cachedEtag);
+                }
 
                 int code = conn.getResponseCode();
+                if (code == 304) {
+                    prefs.edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply();
+                    boolean hasCachedNewer = !cachedReqTag.isEmpty()
+                            && compareVersions(cachedReqTag, currentVersion) > 0;
+                    if (statusCallback != null) {
+                        mainHandler.post(() -> statusCallback.onUpdateAvailability(hasCachedNewer));
+                    }
+                    if (hasCachedNewer) {
+                        mainHandler.post(() -> enforceCachedUpdateIfNeeded(activityRef.get()));
+                    }
+                    return;
+                }
                 if (code != 200) {
                     if (manual) {
                         mainHandler.post(() -> showToastSafe(activityRef.get(), "檢查更新失敗（HTTP " + code + "）"));
@@ -263,6 +365,7 @@ public final class UpdateChecker {
                     return;
                 }
 
+                String respEtag = conn.getHeaderField("ETag");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader br = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
@@ -272,13 +375,21 @@ public final class UpdateChecker {
                     }
                 }
 
-                prefs.edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply();
-
                 JSONObject json = new JSONObject(sb.toString());
                 String tagName = json.optString("tag_name", "").trim();
                 String releaseTitle = json.optString("name", tagName).trim();
                 String body = json.optString("body", "").trim();
                 String htmlUrl = json.optString("html_url", RELEASES_PAGE_URL).trim();
+
+                SharedPreferences.Editor metaEditor = prefs.edit()
+                        .putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis());
+                if (!tagName.isEmpty()) {
+                    metaEditor.putString(KEY_LAST_SEEN_TAG, tagName);
+                }
+                if (respEtag != null && !respEtag.trim().isEmpty()) {
+                    metaEditor.putString(KEY_LAST_ETAG, respEtag.trim());
+                }
+                metaEditor.apply();
 
                 if (tagName.isEmpty()) {
                     clearCachedRequiredUpdate(prefs);
@@ -576,6 +687,7 @@ public final class UpdateChecker {
                 } catch (Throwable ignored) {
                 }
             }
+            NotificationRestrictionGate.dismissActiveDialogQuietly();
 
             final boolean dark = isDarkModeEnabled(activity);
             final Dialog sheet = new Dialog(activity,

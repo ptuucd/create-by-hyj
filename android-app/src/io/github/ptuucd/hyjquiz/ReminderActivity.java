@@ -117,7 +117,7 @@ public class ReminderActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        UpdateChecker.enforceCachedUpdateIfNeeded(this);
+        UpdateChecker.startForegroundMonitor(this, null);
         NotificationRestrictionGate.enforceIfNeeded(this);
         registerChangeReceiver();
         boolean exactNow = ReminderManager.canScheduleExactAlarms(this);
@@ -132,6 +132,7 @@ public class ReminderActivity extends Activity {
 
     @Override
     protected void onPause() {
+        UpdateChecker.stopForegroundMonitor(this);
         unregisterChangeReceiver();
         super.onPause();
     }

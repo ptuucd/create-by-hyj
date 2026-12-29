@@ -145,7 +145,7 @@ public final class NotificationRestrictionGate {
         return true;
     }
 
-    private static void dismissActiveDialogQuietly() {
+    static void dismissActiveDialogQuietly() {
         Dialog d = activeDialogRef.get();
         activeDialogRef = new WeakReference<>(null);
         activeActivityRef = new WeakReference<>(null);
