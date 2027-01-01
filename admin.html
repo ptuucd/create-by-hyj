@@ -1035,7 +1035,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=12"></script>
+  <script src="./hyj-sync.js?v=13"></script>
   <script>
     const CONFIG = {
       owner: 'ptuucd',
@@ -2267,15 +2267,18 @@
         enterBtn.disabled = true;
         return;
       }
-      const isAdm = user.role === 'admin';
+      const isPrimary = Boolean(user.isPrimaryOwner || user.role === 'owner');
+      const isAdm = isPrimary || user.role === 'admin';
       const perms = isAdm && user.permissions
         ? Object.keys(PERM_LABELS).filter(k => user.permissions[k])
         : [];
       box.innerHTML = `
         <div><strong>目前登入帳號：</strong>${escapeHtml(user.nickname || '')} <span style="color:#64748b;">(${escapeHtml(user.email || '')})</span></div>
-        <div style="margin-top:4px;"><strong>帳號身分：</strong>${isAdm
-          ? '<span class="role-badge role-admin">🛡️ 已授權管理員</span>'
-          : '<span class="role-badge role-user">一般學生用戶</span>（可點「進入管理後台」向雲端重新驗證最新權限）'
+        <div style="margin-top:4px;"><strong>帳號身分：</strong>${isPrimary
+          ? '<span class="role-badge role-owner">👑 主總管（全部權限）</span>'
+          : (isAdm
+            ? '<span class="role-badge role-admin">🛡️ 已授權管理員</span>'
+            : '<span class="role-badge role-user">一般學生用戶</span>（可點「進入管理後台」向雲端重新驗證最新權限）')
         }</div>
         ${perms.length ? `<div style="margin-top:6px;">${perms.map(k => `<span class="perm-badge">${escapeHtml(k)}</span>`).join('')}</div>` : ''}
       `;
@@ -2351,14 +2354,14 @@
 
       const cachedUser = window.HYJ_SYNC && window.HYJ_SYNC.getUser();
       const loggedOutFlag = sessionStorage.getItem('hyj_admin_logged_out') === '1';
-      if (!loggedOutFlag && cachedUser && cachedUser.role === 'admin' && getUserSyncApiUrl()) {
+      if (!loggedOutFlag && cachedUser && (cachedUser.role === 'admin' || cachedUser.role === 'owner' || cachedUser.isPrimaryOwner) && getUserSyncApiUrl()) {
         const entered = await loginAsCoAdmin(true);
         if (entered) return;
       }
 
       if (isValidBase64(currentEncryptedToken)) {
         showView('login-view');
-        if (cachedUser && cachedUser.role === 'admin') {
+        if (cachedUser && (cachedUser.role === 'admin' || cachedUser.role === 'owner' || cachedUser.isPrimaryOwner)) {
           switchLoginTab('coadmin');
         } else {
           refreshCoAdminLoginPane();
@@ -2387,22 +2390,26 @@
       try {
         const stateRes = await userSyncCall('getPlatformState', { hitPageId: '' }, token);
         const freshUser = stateRes.user;
-        if (!freshUser || freshUser.role !== 'admin') {
+        const isPrimary = Boolean(freshUser && (freshUser.isPrimaryOwner || freshUser.role === 'owner'));
+        if (!freshUser || (!isPrimary && freshUser.role !== 'admin')) {
           throw new Error('目前此帳號尚未被總管理員設定為管理員身分');
         }
         const perms = freshUser.permissions || {};
-        const enabledPerms = Object.keys(PERM_LABELS).filter(k => perms[k]);
-        if (enabledPerms.length === 0) {
-          throw new Error('此帳號雖列為管理員，但總管理員尚未勾選任何後台功能權限');
+        if (!isPrimary) {
+          const enabledPerms = Object.keys(PERM_LABELS).filter(k => perms[k]);
+          if (enabledPerms.length === 0) {
+            throw new Error('此帳號雖列為管理員，但總管理員尚未勾選任何後台功能權限');
+          }
         }
         sessionStorage.removeItem('hyj_admin_logged_out');
         activeToken = '';
         adminSession = {
-          mode: 'coadmin',
-          isOwner: false,
-          ownerJwt: '',
-          permissions: perms,
-          nickname: freshUser.nickname || freshUser.email || '協管員',
+          mode: isPrimary ? 'owner' : 'coadmin',
+          isOwner: isPrimary,
+          isPrimaryOwnerAccount: isPrimary,
+          ownerJwt: isPrimary ? token : '',
+          permissions: isPrimary ? Object.keys(PERM_LABELS).reduce((o, k) => { o[k] = true; return o; }, {}) : perms,
+          nickname: freshUser.nickname || freshUser.email || (isPrimary ? '主總管' : '協管員'),
           activeTab: 'all'
         };
         if (statusEl) statusEl.textContent = '';
@@ -2443,8 +2450,8 @@
       try {
         const repoRes = await fetch(API_BASE, { headers: { 'Authorization': `Bearer ${token}` } });
         const repoData = await repoRes.json();
-        if (!repoRes.ok || !(repoData.permissions && repoData.permissions.push)) {
-          throw new Error('Token 無效或沒有讀寫權限');
+        if (!repoRes.ok || !(repoData.permissions && repoData.permissions.admin)) {
+          throw new Error('Token 無效或沒有倉庫管理員（admin）權限');
         }
 
         const encryptedStr = await encryptToken(token, pwd);
@@ -2586,8 +2593,12 @@
 
     async function toggleCoAdminGithubBridge(enable) {
       if (!adminSession.isOwner) return;
+      if (enable && !activeToken) {
+        alert('啟用／更新協管員雲端橋接 Token 時，請先使用「🔑 總管密碼登入」（GitHub PAT）進入後台。');
+        return;
+      }
       try {
-        if (!adminSession.ownerJwt) await ensureOwnerExchangeJwt();
+        if (!adminSession.ownerJwt && activeToken) await ensureOwnerExchangeJwt();
         const res = await userSyncCall('adminSetGithubBridge', {
           enable: Boolean(enable),
           githubToken: enable ? activeToken : ''
@@ -2658,7 +2669,7 @@
         suggestionReadKey = await computeSuggestionKey(activeToken);
         document.getElementById('admin-sug-key').textContent = suggestionReadKey;
       } else {
-        adminSession.isOwner = false;
+        if (!adminSession.isPrimaryOwnerAccount) adminSession.isOwner = false;
         suggestionReadKey = '';
       }
 
@@ -2730,7 +2741,7 @@
       updateStorageBadge();
       if (hasAdminPerm('manageSite')) renderAdminCategories();
       if (hasAdminPerm('managePosts')) renderAdminPosts();
-      if (adminSession.isOwner) loadSuggestions();
+      if (adminSession.isOwner && suggestionReadKey) loadSuggestions();
     }
 
     function inferCommitScope(commitMsg) {
@@ -2899,7 +2910,7 @@
       const el = document.getElementById('users-summary-grid');
       if (!el) return;
       const totalUsers = adminUsersCache.length;
-      const adminsCount = adminUsersCache.filter(u => u.role === 'admin').length;
+      const adminsCount = adminUsersCache.filter(u => u.role === 'admin' || u.role === 'owner' || u.isPrimaryOwner).length;
       const totalAns = adminUsersCache.reduce((s, u) => s + ((u.stats && u.stats.totalAnswered) || 0), 0);
       const totalSec = adminUsersCache.reduce((s, u) => s + ((u.stats && u.stats.activeSeconds) || 0), 0);
       el.innerHTML = `
@@ -2916,8 +2927,9 @@
       const kw = (document.getElementById('admin-user-search').value || '').trim().toLowerCase();
       const filter = document.getElementById('admin-user-filter').value;
       const rows = adminUsersCache.filter(u => {
-        if (filter === 'admin' && u.role !== 'admin') return false;
-        if (filter === 'user' && u.role === 'admin') return false;
+        const isStaff = u.role === 'admin' || u.role === 'owner' || u.isPrimaryOwner;
+        if (filter === 'admin' && !isStaff) return false;
+        if (filter === 'user' && isStaff) return false;
         if (filter === 'unverified' && u.siteEmailVerified) return false;
         if (!kw) return true;
         return String(u.nickname || '').toLowerCase().includes(kw) ||
@@ -2930,8 +2942,9 @@
       }
       tbody.innerHTML = rows.map(u => {
         const st = u.stats || {};
-        const isAdm = u.role === 'admin';
-        const permList = isAdm && u.permissions ? Object.keys(PERM_LABELS).filter(k => u.permissions[k]) : [];
+        const isPri = Boolean(u.isPrimaryOwner || u.role === 'owner');
+        const isAdm = isPri || u.role === 'admin';
+        const permList = !isPri && isAdm && u.permissions ? Object.keys(PERM_LABELS).filter(k => u.permissions[k]) : [];
         const verifyHtml = u.siteEmailVerified
           ? '<span style="color:#16a34a;font-weight:700;">✅ 已驗證</span>'
           : '<span style="color:#d97706;font-weight:700;">⚠️ 未站內驗證</span>';
@@ -2940,7 +2953,7 @@
             <td>
               <div class="admin-user-name">${escapeHtml(u.nickname || '未設定')}</div>
               <div style="margin-top:3px;">
-                ${isAdm ? '<span class="role-badge role-admin">🛡️ 管理員</span>' : '<span class="role-badge role-user">學生</span>'}
+                ${isPri ? '<span class="role-badge role-owner">👑 主總管</span>' : (isAdm ? '<span class="role-badge role-admin">🛡️ 管理員</span>' : '<span class="role-badge role-user">學生</span>')}
                 ${permList.map(k => `<span class="perm-badge">${escapeHtml(k)}</span>`).join('')}
               </div>
             </td>
@@ -3028,9 +3041,10 @@
       document.getElementById('ue-nickname-section').style.display = canEditNick ? 'block' : 'none';
       document.getElementById('ue-nickname-input').value = u.nickname || '';
 
+      const targetIsPri = Boolean(u.isPrimaryOwner || u.role === 'owner');
       const roleSec = document.getElementById('ue-role-section');
-      roleSec.style.display = adminSession.isOwner ? 'block' : 'none';
-      if (adminSession.isOwner) {
+      roleSec.style.display = (adminSession.isOwner && !targetIsPri) ? 'block' : 'none';
+      if (adminSession.isOwner && !targetIsPri) {
         document.getElementById('ue-role-select').value = u.role === 'admin' ? 'admin' : 'user';
         const permsBox = document.getElementById('ue-perm-checkboxes');
         const curPerms = u.permissions || {};
@@ -3079,7 +3093,8 @@
           payload.nickname = nickInput;
         }
       }
-      if (adminSession.isOwner) {
+      const origIsPri = Boolean(orig.isPrimaryOwner || orig.role === 'owner');
+      if (adminSession.isOwner && !origIsPri) {
         const nextRole = document.getElementById('ue-role-select').value;
         payload.role = nextRole;
         const perms = {};
@@ -3719,7 +3734,7 @@
 
       const filtered = users.filter(u => {
         if (!kw) return true;
-        return `${u.nickname || ''} ${u.email || ''} ${u.userId || ''}`.toLowerCase().includes(kw);
+        return `${u.nickname || ''} ${u.email || u.emailMasked || ''} ${u.userId || ''}`.toLowerCase().includes(kw);
       });
 
       const allowEl = document.getElementById('admin-space-allowed-picker');
@@ -3731,9 +3746,9 @@
             <span style="display:inline-flex;align-items:center;gap:6px;">
               <input type="checkbox" ${adminSpaceAllowedDraft.has(u.userId) || isOwnerAcct ? 'checked' : ''} ${isOwnerAcct ? 'disabled' : ''} data-adm-sp-allow="${escapeHtml(u.userId)}" />
               <strong>${escapeHtml(u.nickname || '')}</strong>
-              <span style="color:#64748b;font-size:12px;">${escapeHtml(u.email || '')}</span>
+              <span style="color:#64748b;font-size:12px;">${escapeHtml(u.email || u.emailMasked || '')}</span>
             </span>
-            <span style="font-size:11px;color:#475569;">${isOwnerAcct ? '版主本人' : (u.role === 'admin' ? '協管員' : '會員')}</span>
+            <span style="font-size:11px;color:#475569;">${(u.isPrimaryOwner || u.role === 'owner') ? '主總管' : (isOwnerAcct ? '版主本人' : (u.role === 'admin' ? '協管員' : '會員'))}</span>
           </label>`;
         }).join('') : '<div style="padding:8px;color:#64748b;font-size:12.5px;">找不到符合的註冊會員</div>';
         allowEl.querySelectorAll('input[data-adm-sp-allow]').forEach(chk => {
@@ -3750,9 +3765,9 @@
             <span style="display:inline-flex;align-items:center;gap:6px;">
               <input type="checkbox" ${adminSpaceOwnerDraft.has(u.userId) ? 'checked' : ''} data-adm-sp-owner="${escapeHtml(u.userId)}" />
               <strong>${escapeHtml(u.nickname || '')}</strong>
-              <span style="color:#64748b;font-size:12px;">${escapeHtml(u.email || '')}</span>
+              <span style="color:#64748b;font-size:12px;">${escapeHtml(u.email || u.emailMasked || '')}</span>
             </span>
-            <span style="font-size:11px;color:#6d28d9;">${adminSpaceOwnerDraft.has(u.userId) ? '已綁定版主' : '設為版主'}</span>
+            <span style="font-size:11px;color:#6d28d9;">${(u.isPrimaryOwner || u.role === 'owner') ? '主總管' : (adminSpaceOwnerDraft.has(u.userId) ? '已綁定版主' : '設為版主')}</span>
           </label>
         `).join('') : '<div style="padding:8px;color:#64748b;font-size:12.5px;">找不到符合的註冊會員</div>';
         ownerEl.querySelectorAll('input[data-adm-sp-owner]').forEach(chk => {

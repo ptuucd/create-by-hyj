@@ -24,6 +24,12 @@ const OTP_COOLDOWN_MS = 60 * 1000;            // 60 秒冷卻
 const OTP_DAILY_MAX_PER_EMAIL = 5;            // 同一信箱每日最多寄 5 封
 const OTP_MAX_ATTEMPTS = 5;                   // 單組驗證碼最多試錯 5 次
 
+const LOGIN_MAX_FAILS = 5;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+const LOGIN_LOCKOUT_TTL_SEC = 15 * 60;
+const DEFAULT_PRIMARY_OWNER_EMAIL = '666danny888@gmail.com';
+const GOOGLE_REAUTH_MAX_AGE_SEC = 5 * 60;
+
 const DEFAULT_PERMISSIONS = {
   viewUsers: false,
   editUsers: false,
@@ -41,7 +47,7 @@ function getSchemaMap_() {
     [SHEET_NAMES.USERS]: [
       'userId', 'email', 'nickname', 'authProvider', 'googleSub',
       'salt', 'passwordHash', 'verified', 'bookmarksJson', 'createdAt', 'lastLoginAt',
-      'siteEmailVerified', 'role', 'permissionsJson'
+      'siteEmailVerified', 'role', 'permissionsJson', 'tokenVersion'
     ],
     [SHEET_NAMES.OTPS]: [
       'email', 'purpose', 'codeHash', 'expiresAt', 'attempts',
@@ -136,7 +142,7 @@ function ensureSheetSchema_(ss, name, cols) {
 function getSheetSafe_(ss, name) {
   const existing = ss.getSheetByName(name);
   if (existing) {
-    if (name === SHEET_NAMES.USERS && existing.getLastColumn() < 14) {
+    if (name === SHEET_NAMES.USERS && existing.getLastColumn() < 15) {
       return ensureSheetSchema_(ss, name, getSchemaMap_()[name]);
     }
     return existing;
@@ -293,8 +299,8 @@ function handleSendOtp_(body) {
   let authUserId = '';
   if (purpose === 'verifyEmail') {
     const sess = verifyToken_(body.token);
-    if (sess.role === 'owner') {
-      throw new Error('總管理員帳號不支援站內信箱綁定驗證');
+    if (isSyntheticOwnerSession_(sess)) {
+      throw new Error('系統總管理員虛擬帳號不支援站內信箱綁定驗證');
     }
     authUserId = sess.uid;
   }
@@ -425,15 +431,18 @@ function handleRegister_(body) {
     const salt = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
     const pwdHash = hashPasswordFast_(password, salt);
 
-    userSheet.appendRow([
+    const initRow = [
       userId, safeCellStr_(email), safeCellStr_(nickname), 'email', '', salt, pwdHash, 'TRUE', '[]', now, now,
-      'TRUE', 'user', JSON.stringify(DEFAULT_PERMISSIONS)
-    ]);
+      'TRUE', 'user', JSON.stringify(DEFAULT_PERMISSIONS), 0
+    ];
+    userSheet.appendRow(initRow);
+    const createdRow = findRowByColumn_(userSheet, 1, userId);
+    let finalVals = createdRow ? createdRow.values : initRow;
+    if (createdRow && isPrimaryOwnerUserRow_(createdRow.values)) {
+      finalVals = syncPrimaryOwnerBindingRow_(ss, userSheet, createdRow);
+    }
 
-    const userObj = {
-      userId, email, nickname, authProvider: 'email',
-      siteEmailVerified: true, role: 'user', permissions: Object.assign({}, DEFAULT_PERMISSIONS)
-    };
+    const userObj = rowToUserObj_(finalVals);
     const token = issueToken_(userObj);
     return { ok: true, token, user: userObj, progress: {}, bookmarks: [] };
   });
@@ -463,6 +472,8 @@ function handleResetPassword_(body) {
     if (String(userRow.values[3]) === 'google') {
       userSheet.getRange(userRow.rowIndex, 4).setValue('both');
     }
+    bumpUserTokenVersion_(userSheet, userRow);
+    clearLoginFailures_(email);
 
     return { ok: true };
   });
@@ -473,23 +484,40 @@ function handleLogin_(body) {
   const password = String(body.password || '');
   if (!isValidEmail_(email) || !password) throw new Error('請輸入 Email 與密碼');
 
+  assertLoginNotLocked_(email);
+
   return withLock_(() => {
+    assertLoginNotLocked_(email);
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
     const userRow = findRowByColumn_(userSheet, 2, email);
-    if (!userRow) throw new Error('帳號或密碼錯誤');
+    if (!userRow) {
+      const failState = recordLoginFailure_(email);
+      if (failState.lockedUntil > Date.now()) {
+        const waitMin = Math.max(1, Math.ceil((failState.lockedUntil - Date.now()) / 60000));
+        throw new Error(`密碼連續錯誤已達 ${LOGIN_MAX_FAILS} 次，帳號已暫時鎖定 ${waitMin} 分鐘`);
+      }
+      throw new Error('帳號或密碼錯誤');
+    }
 
     const salt = String(userRow.values[5] || '');
     const storedHash = String(userRow.values[6] || '');
 
     if (!storedHash || !salt) {
+      recordLoginFailure_(email);
       throw new Error('此帳號先前使用 Google 登入，請點擊「使用 Google 帳號登入」或先點忘記密碼設定密碼');
     }
 
     if (!verifyPasswordSmart_(password, salt, storedHash)) {
+      const failState = recordLoginFailure_(email);
+      if (failState.lockedUntil > Date.now()) {
+        const waitMin = Math.max(1, Math.ceil((failState.lockedUntil - Date.now()) / 60000));
+        throw new Error(`密碼連續錯誤已達 ${LOGIN_MAX_FAILS} 次，帳號已暫時鎖定 ${waitMin} 分鐘`);
+      }
       throw new Error('帳號或密碼錯誤');
     }
 
+    clearLoginFailures_(email);
     const now = Date.now();
     // 若為舊版 400 次雜湊，登入成功後無感升級成高速 v2 雜湊
     if (!storedHash.startsWith('v2$')) {
@@ -498,7 +526,11 @@ function handleLogin_(body) {
     }
     userSheet.getRange(userRow.rowIndex, 11).setValue(now);
 
-    const userObj = rowToUserObj_(userRow.values);
+    let vals = userRow.values.slice();
+    if (isPrimaryOwnerUserRow_(vals)) {
+      vals = syncPrimaryOwnerBindingRow_(ss, userSheet, { rowIndex: userRow.rowIndex, values: vals });
+    }
+    const userObj = rowToUserObj_(vals);
     const bookmarks = safeParseJson_(userRow.values[8], []);
     const progress = loadUserProgressMap_(getSheetSafe_(ss, SHEET_NAMES.PROGRESS), userObj.userId);
     const statsRow = getUserStatsEntry_(ss, userObj.userId);
@@ -509,16 +541,16 @@ function handleLogin_(body) {
   });
 }
 
-function handleGoogleLogin_(body) {
-  const credential = String(body.credential || '').trim();
-  if (!credential) throw new Error('缺少 Google 登入憑證');
+function verifyGoogleIdToken_(credential) {
+  const tok = String(credential || '').trim();
+  if (!tok) throw new Error('缺少 Google 登入憑證');
 
   const expectedClientId = getGoogleClientId_();
   if (!expectedClientId) {
     throw new Error('後端尚未設定 GOOGLE_CLIENT_ID，請管理員在 Apps Script 指令碼屬性中完成設定');
   }
 
-  const verifyUrl = 'https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential);
+  const verifyUrl = 'https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(tok);
   const res = UrlFetchApp.fetch(verifyUrl, { method: 'get', muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) {
     throw new Error('Google 憑證驗證失敗或已過期，請重新登入');
@@ -535,7 +567,11 @@ function handleGoogleLogin_(body) {
   if (!verified || !info.email || !info.sub) {
     throw new Error('此 Google 帳號信箱未完成驗證');
   }
+  return info;
+}
 
+function handleGoogleLogin_(body) {
+  const info = verifyGoogleIdToken_(body.credential);
   const email = normalizeEmail_(info.email);
   const googleSub = String(info.sub);
   const googleName = String(info.name || email.split('@')[0]).slice(0, 30);
@@ -558,15 +594,27 @@ function handleGoogleLogin_(body) {
       if (existingSub && existingSub !== googleSub) {
         throw new Error('此 Email 已綁定另一個 Google 帳號，請使用原本的登入方式');
       }
+      const wasUnverified = !isRowEmailVerified_(userRow.values);
+      const isOwnerEmail = email === getPrimaryOwnerEmail_();
       const existingProvider = String(userRow.values[3] || 'email');
-      const nextProvider = existingProvider === 'email' ? 'both' : existingProvider;
+      const updatedVals = userRow.values.slice();
+      let nextProvider = existingProvider === 'email' ? 'both' : existingProvider;
+      // 若曾有未驗證的冒充同名紀錄，以 Google 真實身分接管並清除未信任密碼，防止冒充帳號登入
+      if (wasUnverified && isOwnerEmail && !existingSub) {
+        nextProvider = 'google';
+        updatedVals[5] = '';
+        updatedVals[6] = '';
+        userSheet.getRange(userRow.rowIndex, 6, 1, 2).setValues([['', '']]);
+        bumpUserTokenVersion_(userSheet, { rowIndex: userRow.rowIndex, values: updatedVals });
+        updatedVals[14] = parseTokenVersion_(updatedVals[14]) + 1;
+      }
       userSheet.getRange(userRow.rowIndex, 4, 1, 2).setValues([[nextProvider, googleSub]]);
       userSheet.getRange(userRow.rowIndex, 8).setValue('TRUE');
       userSheet.getRange(userRow.rowIndex, 11).setValue(now);
 
-      const updatedVals = userRow.values.slice();
       updatedVals[3] = nextProvider;
       updatedVals[4] = googleSub;
+      updatedVals[7] = 'TRUE';
       if (!String(updatedVals[2] || '').trim()) {
         updatedVals[2] = googleName;
         userSheet.getRange(userRow.rowIndex, 3).setValue(safeCellStr_(googleName));
@@ -578,24 +626,27 @@ function handleGoogleLogin_(body) {
         userSheet.getRange(userRow.rowIndex, 12).setValue(initSiteVer);
       }
 
-      userObj = rowToUserObj_(updatedVals);
+      if (isPrimaryOwnerUserRow_(updatedVals)) {
+        const synced = syncPrimaryOwnerBindingRow_(ss, userSheet, { rowIndex: userRow.rowIndex, values: updatedVals });
+        userObj = rowToUserObj_(synced);
+      } else {
+        userObj = rowToUserObj_(updatedVals);
+      }
       bookmarks = safeParseJson_(updatedVals[8], []);
     } else {
       const userId = 'g_' + googleSub.slice(0, 20);
       // 依規則 4.1=B：Google 帳號初次登入，站內驗證狀態預設 FALSE，可到個人主頁驗證信箱
-      userSheet.appendRow([
+      const initRow = [
         userId, safeCellStr_(email), safeCellStr_(googleName), 'google', googleSub, '', '', 'TRUE', '[]', now, now,
-        'FALSE', 'user', JSON.stringify(DEFAULT_PERMISSIONS)
-      ]);
-      userObj = {
-        userId,
-        email,
-        nickname: googleName,
-        authProvider: 'google',
-        siteEmailVerified: false,
-        role: 'user',
-        permissions: Object.assign({}, DEFAULT_PERMISSIONS)
-      };
+        'FALSE', 'user', JSON.stringify(DEFAULT_PERMISSIONS), 0
+      ];
+      userSheet.appendRow(initRow);
+      const createdRow = findRowByColumn_(userSheet, 1, userId);
+      let finalVals = createdRow ? createdRow.values : initRow;
+      if (createdRow && isPrimaryOwnerUserRow_(createdRow.values)) {
+        finalVals = syncPrimaryOwnerBindingRow_(ss, userSheet, createdRow);
+      }
+      userObj = rowToUserObj_(finalVals);
     }
 
     const progress = loadUserProgressMap_(getSheetSafe_(ss, SHEET_NAMES.PROGRESS), userObj.userId);
@@ -611,7 +662,7 @@ function handleGoogleLogin_(body) {
 
 function handleUpdateProfile_(body) {
   const session = verifyToken_(body.token);
-  if (session.role === 'owner') throw new Error('請使用會員帳號修改個人暱稱');
+  if (isSyntheticOwnerSession_(session)) throw new Error('請使用會員帳號修改個人暱稱');
   const nickname = sanitizeNickname_(body.nickname, session.email);
 
   return withLock_(() => {
@@ -633,17 +684,55 @@ function handleUpdateProfile_(body) {
 
 function handleVerifyProfileEmail_(body) {
   const session = verifyToken_(body.token);
-  if (session.role === 'owner') throw new Error('請先登入會員帳號');
+  if (isSyntheticOwnerSession_(session)) throw new Error('請先登入會員帳號');
   const email = normalizeEmail_(body.email || session.email);
   const otp = String(body.otp || '').trim();
   if (!isValidEmail_(email)) throw new Error('請輸入有效的 Email');
   if (!/^\d{6}$/.test(otp)) throw new Error('請輸入 6 位數字驗證碼');
+
+  // 若為純 Google 帳號，先在 Lock 外驗證 Google ID Token（同 sub 且 auth_time／iat 於 5 分鐘內）
+  let verifiedGoogleReauth = null;
+  if (body.googleCredential) {
+    verifiedGoogleReauth = verifyGoogleIdToken_(body.googleCredential);
+  }
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
     const userRow = findRowByColumn_(userSheet, 1, session.uid);
     if (!userRow) throw new Error('帳號不存在');
+
+    const salt = String(userRow.values[5] || '');
+    const storedHash = String(userRow.values[6] || '');
+    const hasLocalPassword = Boolean(salt && storedHash);
+
+    if (hasLocalPassword) {
+      const currentPassword = String(body.currentPassword || '');
+      if (!currentPassword) {
+        throw new Error('變更或驗證信箱請先輸入目前密碼');
+      }
+      if (!verifyPasswordSmart_(currentPassword, salt, storedHash)) {
+        throw new Error('目前密碼錯誤，無法變更或驗證信箱');
+      }
+    } else {
+      if (!verifiedGoogleReauth) {
+        throw new Error('純 Google 帳號變更或驗證信箱前，請先重新進行 Google 身分驗證');
+      }
+      const existingSub = String(userRow.values[4] || '').trim();
+      if (!existingSub || String(verifiedGoogleReauth.sub) !== existingSub) {
+        throw new Error('重新驗證的 Google 帳號與目前登入帳號不符');
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      const hasAuthTime = verifiedGoogleReauth.auth_time !== undefined && verifiedGoogleReauth.auth_time !== null && verifiedGoogleReauth.auth_time !== '';
+      const hasIat = verifiedGoogleReauth.iat !== undefined && verifiedGoogleReauth.iat !== null && verifiedGoogleReauth.iat !== '';
+      if (!hasAuthTime && !hasIat) {
+        throw new Error('Google 憑證缺少時間驗證欄位，請重新驗證後再試');
+      }
+      const refSec = Number(hasAuthTime ? verifiedGoogleReauth.auth_time : verifiedGoogleReauth.iat);
+      if (!Number.isFinite(refSec) || (nowSec - refSec) > GOOGLE_REAUTH_MAX_AGE_SEC || (refSec - nowSec) > 60) {
+        throw new Error('Google 重新驗證已超過 5 分鐘，請重新點選驗證後再送出');
+      }
+    }
 
     const conflict = findRowByColumn_(userSheet, 2, email);
     if (conflict && String(conflict.values[0]) !== session.uid) {
@@ -654,10 +743,15 @@ function handleVerifyProfileEmail_(body) {
 
     userSheet.getRange(userRow.rowIndex, 2).setValue(safeCellStr_(email));
     userSheet.getRange(userRow.rowIndex, 12).setValue('TRUE');
+    const nextTv = bumpUserTokenVersion_(userSheet, userRow);
 
-    const updated = userRow.values.slice();
+    let updated = userRow.values.slice();
     updated[1] = email;
     updated[11] = 'TRUE';
+    updated[14] = nextTv;
+    if (isPrimaryOwnerUserRow_(updated)) {
+      updated = syncPrimaryOwnerBindingRow_(ss, userSheet, { rowIndex: userRow.rowIndex, values: updated });
+    }
     const userObj = rowToUserObj_(updated);
     const statsRow = getUserStatsEntry_(ss, userObj.userId);
     userObj.stats = summarizeUserStats_(statsRow);
@@ -1115,7 +1209,8 @@ function handleGetPlatformState_(body) {
   let dismissedSet = new Set();
   let canAccessOwnerSpace = false;
   let canManageOwnerSpace = false;
-  if (session && session.uid && session.role !== 'owner') {
+  const isSynOwner = isSyntheticOwnerSession_(session);
+  if (session && session.uid && !isSynOwner) {
     const userRow = findRowByColumn_(getSheetSafe_(ss, SHEET_NAMES.USERS), 1, session.uid);
     if (userRow) {
       currentUserObj = rowToUserObj_(userRow.values);
@@ -1127,21 +1222,26 @@ function handleGetPlatformState_(body) {
         bookmarks = safeParseJson_(userRow.values[8], []);
         progress = loadUserProgressMap_(getSheetSafe_(ss, SHEET_NAMES.PROGRESS), session.uid);
       }
-      try {
-        const spCfg = readOwnerSpaceConfigLight_(ss);
-        canManageOwnerSpace = spCfg.spaceOwnerUserIds.indexOf(currentUserObj.userId) !== -1;
-        canAccessOwnerSpace = canManageOwnerSpace || spCfg.allowedUserIds.indexOf(currentUserObj.userId) !== -1;
-      } catch (e) {}
+      if (currentUserObj.isPrimaryOwner) {
+        canManageOwnerSpace = true;
+        canAccessOwnerSpace = true;
+      } else {
+        try {
+          const spCfg = readOwnerSpaceConfigLight_(ss);
+          canManageOwnerSpace = spCfg.spaceOwnerUserIds.indexOf(currentUserObj.userId) !== -1;
+          canAccessOwnerSpace = canManageOwnerSpace || spCfg.allowedUserIds.indexOf(currentUserObj.userId) !== -1;
+        } catch (e) {}
+      }
     }
-  } else if (session && session.role === 'owner') {
+  } else if (isSynOwner) {
     canAccessOwnerSpace = true;
     canManageOwnerSpace = true;
   }
 
   const notices = tokenExpired
     ? []
-    : computePendingNotices_(ss, session && session.role !== 'owner' ? session.uid : '', dismissedSet);
-  const leaderboards = computePublicLeaderboards_(ss, session && session.role !== 'owner' ? session.uid : '');
+    : computePendingNotices_(ss, session && !isSynOwner ? session.uid : '', dismissedSet);
+  const leaderboards = computePublicLeaderboards_(ss, session && !isSynOwner ? session.uid : '');
 
   const out = {
     ok: true,
@@ -1343,7 +1443,7 @@ function scoreLeaderboardEntries_(cfg, userProfiles) {
   const entries = [];
 
   userProfiles.forEach(u => {
-    if (!cfg.includeAdmins && u.role === 'admin') return;
+    if (!cfg.includeAdmins && (u.role === 'admin' || u.role === 'owner')) return;
 
     let right = 0;
     let wrong = 0;
@@ -1379,7 +1479,7 @@ function scoreLeaderboardEntries_(cfg, userProfiles) {
     const accuracy = answered > 0 ? round2_((right / answered) * 100) : 0;
 
     if (answered === 0 && minutes === 0) return;
-    if ((cfg.metricMode === 'right' || cfg.metricMode === 'answered' || cfg.metricMode === 'accuracy') && answered === 0) return;
+    if ((cfg.metricMode === 'right' || cfg.metricMode === 'answered' || cfg.metricMode === 'accuracy' || cfg.metricMode === 'weighted') && answered === 0) return;
     if (minAnswered > 0 && answered < minAnswered) return;
 
     let score = 0;
@@ -1522,8 +1622,8 @@ function handleOwnerExchangeToken_(body) {
     throw new Error('GitHub Token 驗證失敗');
   }
   const repoInfo = JSON.parse(verifyRes.getContentText());
-  if (!repoInfo || !repoInfo.permissions || !repoInfo.permissions.push) {
-    throw new Error('此 Token 無倉庫寫入權限');
+  if (!repoInfo || !repoInfo.permissions || !repoInfo.permissions.admin) {
+    throw new Error('此 Token 不具備倉庫管理員（admin）權限');
   }
 
   const pepper = getOrCreateSecret_('SERVER_PEPPER');
@@ -1563,16 +1663,19 @@ function handleAdminSetGithubBridge_(body) {
 
 function verifyAdminPermission_(token, requiredPerm, requireOwnerOnly) {
   const sess = verifyToken_(token);
-  if (sess.role === 'owner') {
+  if (isSyntheticOwnerSession_(sess)) {
     return { isOwner: true, uid: '_owner_', nickname: '總管理員', permissions: allPermissionsObj_() };
-  }
-  if (requireOwnerOnly) {
-    throw new Error('此操作僅限總管理員執行');
   }
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const userRow = findRowByColumn_(getSheetSafe_(ss, SHEET_NAMES.USERS), 1, sess.uid);
   if (!userRow) throw new Error('帳號不存在');
   const u = rowToUserObj_(userRow.values);
+  if (u.isPrimaryOwner) {
+    return { isOwner: true, uid: u.userId, nickname: u.nickname, email: u.email, permissions: allPermissionsObj_() };
+  }
+  if (requireOwnerOnly) {
+    throw new Error('此操作僅限總管理員執行');
+  }
   if (u.role !== 'admin') throw new Error('目前帳號未具備管理員權限');
   if (requiredPerm && !u.permissions[requiredPerm]) {
     throw new Error('你的管理員權限未包含「' + requiredPerm + '」');
@@ -1639,6 +1742,7 @@ function handleAdminListUsers_(body) {
       verified: String(usersData[i][7]).toUpperCase() === 'TRUE',
       siteEmailVerified: u.siteEmailVerified,
       role: u.role,
+      isPrimaryOwner: Boolean(u.isPrimaryOwner),
       permissions: u.permissions,
       createdAt: Number(usersData[i][9]) || 0,
       lastLoginAt: Number(usersData[i][10]) || 0,
@@ -1688,6 +1792,13 @@ function handleAdminUpdateUser_(body) {
       userSheet.getRange(userRow.rowIndex, 3).setValue(safeCellStr_(finalNickname));
     }
 
+    const targetIsPrimary = isPrimaryOwnerUserRow_(userRow.values);
+    if (targetIsPrimary && (body.role !== undefined || body.permissions !== undefined)) {
+      throw new Error('無法變更或降權主總管帳號的角色與權限');
+    }
+    const prevRole = String(userRow.values[12] || 'user');
+    const prevPermsJson = String(userRow.values[13] || '');
+    let shouldRevoke = false;
     let nextRoleVal = null;
     if (body.role !== undefined) {
       nextRoleVal = body.role === 'admin' ? 'admin' : 'user';
@@ -1695,10 +1806,17 @@ function handleAdminUpdateUser_(body) {
       if (nextRoleVal === 'user') {
         userSheet.getRange(userRow.rowIndex, 14).setValue(JSON.stringify(DEFAULT_PERMISSIONS));
       }
+      if (nextRoleVal === 'user' && prevRole !== 'user') shouldRevoke = true;
+      else if (nextRoleVal !== prevRole) shouldRevoke = true;
     }
     if (body.permissions !== undefined && body.permissions !== null && typeof body.permissions === 'object' && !Array.isArray(body.permissions)) {
       const cleanPerms = nextRoleVal === 'user' ? Object.assign({}, DEFAULT_PERMISSIONS) : normalizePermissions_(body.permissions);
-      userSheet.getRange(userRow.rowIndex, 14).setValue(JSON.stringify(cleanPerms));
+      const nextPermsJson = JSON.stringify(cleanPerms);
+      userSheet.getRange(userRow.rowIndex, 14).setValue(nextPermsJson);
+      if (nextPermsJson !== prevPermsJson) shouldRevoke = true;
+    }
+    if (shouldRevoke) {
+      bumpUserTokenVersion_(userSheet, userRow);
     }
 
     if (wantsSendNotice) {
@@ -2055,11 +2173,96 @@ function normalizePermissions_(raw) {
   return out;
 }
 
+function getPrimaryOwnerEmail_() {
+  return normalizeEmail_(getPropCached_('PRIMARY_OWNER_EMAIL') || DEFAULT_PRIMARY_OWNER_EMAIL);
+}
+
+function isSyntheticOwnerSession_(sess) {
+  return Boolean(sess && sess.role === 'owner' && sess.uid === '_owner_');
+}
+
+function isRowEmailVerified_(row) {
+  const provider = String(row[3] || 'email');
+  const googleSub = String(row[4] || '').trim();
+  const verifiedFlag = String(row[7] || '').toUpperCase() === 'TRUE';
+  const siteVerifiedRaw = (row[11] === '' || row[11] === null || row[11] === undefined)
+    ? ''
+    : String(row[11]).toUpperCase();
+  const hasGoogleVerified = Boolean((provider === 'google' || provider === 'both') && googleSub);
+  const hasOtpVerified = (siteVerifiedRaw === 'TRUE') || (siteVerifiedRaw === '' && (provider === 'email' || provider === 'both') && verifiedFlag);
+  return hasGoogleVerified || hasOtpVerified;
+}
+
+function isPrimaryOwnerUserRow_(row) {
+  if (!row || !row[0]) return false;
+  if (normalizeEmail_(row[1]) !== getPrimaryOwnerEmail_()) return false;
+  return isRowEmailVerified_(row);
+}
+
+function syncPrimaryOwnerBindingRow_(ss, userSheet, targetRow) {
+  if (!targetRow || !isPrimaryOwnerUserRow_(targetRow.values)) {
+    return targetRow ? targetRow.values : [];
+  }
+  const targetUid = String(targetRow.values[0] || '');
+  const targetEmail = normalizeEmail_(targetRow.values[1]);
+  const allRows = userSheet.getDataRange().getValues();
+  for (let i = 1; i < allRows.length; i++) {
+    const rUid = String(allRows[i][0] || '');
+    if (!rUid || rUid === targetUid) continue;
+    const rRole = String(allRows[i][12] || '');
+    const rEmail = normalizeEmail_(allRows[i][1]);
+    if (rRole === 'owner') {
+      // 防止出現兩個主總管：若舊列並非主總管信箱，降級為一般會員並撤銷舊 Token
+      userSheet.getRange(i + 1, 13, 1, 2).setValues([['user', JSON.stringify(DEFAULT_PERMISSIONS)]]);
+      bumpUserTokenVersion_(userSheet, { rowIndex: i + 1, values: allRows[i] });
+    } else if (rEmail === targetEmail && isRowEmailVerified_(allRows[i])) {
+      throw new Error('偵測到重複的已驗證主總管信箱紀錄，請人工檢查 Users 工作表');
+    }
+  }
+  const fullPermsJson = JSON.stringify(allPermissionsObj_());
+  const updated = targetRow.values.slice();
+  if (String(updated[12] || '') !== 'owner' || String(updated[13] || '') !== fullPermsJson) {
+    userSheet.getRange(targetRow.rowIndex, 13, 1, 2).setValues([['owner', fullPermsJson]]);
+    updated[12] = 'owner';
+    updated[13] = fullPermsJson;
+  }
+  return updated;
+}
+
+/**
+ * 【選用初始化】立即檢查並綁定主總管帳號（若 Users 工作表已存在且已完成驗證則直接升級，避免重複主總管）
+ */
+function bindPrimaryOwnerAccount() {
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
+    const ownerEmail = getPrimaryOwnerEmail_();
+    const rows = userSheet.getDataRange().getValues();
+    let matched = null;
+    for (let i = 1; i < rows.length; i++) {
+      if (normalizeEmail_(rows[i][1]) === ownerEmail && isRowEmailVerified_(rows[i])) {
+        matched = { rowIndex: i + 1, values: rows[i] };
+        break;
+      }
+    }
+    if (!matched) {
+      return { ok: true, bound: false, message: 'Users 工作表尚無已驗證的 ' + ownerEmail + ' 紀錄，將於首次驗證登入時自動綁定' };
+    }
+    const vals = syncPrimaryOwnerBindingRow_(ss, userSheet, matched);
+    return { ok: true, bound: true, user: rowToUserObj_(vals) };
+  });
+}
+
 function rowToUserObj_(row) {
-  const role = String(row[12] || 'user') === 'admin' ? 'admin' : 'user';
-  const perms = role === 'admin'
-    ? normalizePermissions_(safeParseJson_(row[13], DEFAULT_PERMISSIONS))
-    : Object.assign({}, DEFAULT_PERMISSIONS);
+  const isPrimaryOwner = isPrimaryOwnerUserRow_(row);
+  const rawRole = String(row[12] || 'user');
+  // 安全 Fail-Closed：未通過驗證檢查的列即使欄位誤寫為 owner 也退回 user
+  const role = isPrimaryOwner ? 'owner' : (rawRole === 'admin' ? 'admin' : 'user');
+  const perms = isPrimaryOwner
+    ? allPermissionsObj_()
+    : (role === 'admin'
+      ? normalizePermissions_(safeParseJson_(row[13], DEFAULT_PERMISSIONS))
+      : Object.assign({}, DEFAULT_PERMISSIONS));
   const provider = String(row[3] || 'email');
   const siteVerifiedRaw = (row[11] === '' || row[11] === null || row[11] === undefined)
     ? ''
@@ -2075,6 +2278,8 @@ function rowToUserObj_(row) {
     authProvider: provider,
     siteEmailVerified,
     role,
+    isPrimaryOwner,
+    tokenVersion: parseTokenVersion_(row[14]),
     permissions: perms
   };
 }
@@ -2179,12 +2384,110 @@ function loadUserProgressMap_(progSheet, userId) {
   return map;
 }
 
+function parseTokenVersion_(val) {
+  if (val === '' || val === null || val === undefined) return 0;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+}
+
+function getUserTokenVersionCached_(uid) {
+  const key = 'tv_' + String(uid || '');
+  try {
+    const cache = CacheService.getScriptCache();
+    const cached = cache.get(key);
+    if (cached !== null && cached !== undefined && cached !== '') {
+      return parseTokenVersion_(cached);
+    }
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const row = findRowByColumn_(getSheetSafe_(ss, SHEET_NAMES.USERS), 1, String(uid || ''));
+    const tv = row ? parseTokenVersion_(row.values[14]) : 0;
+    cache.put(key, String(tv), 60);
+    return tv;
+  } catch (e) {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const row = findRowByColumn_(getSheetSafe_(ss, SHEET_NAMES.USERS), 1, String(uid || ''));
+    return row ? parseTokenVersion_(row.values[14]) : 0;
+  }
+}
+
+function bumpUserTokenVersion_(userSheet, userRow) {
+  const nextTv = parseTokenVersion_(userRow.values[14]) + 1;
+  userSheet.getRange(userRow.rowIndex, 15).setValue(nextTv);
+  try {
+    CacheService.getScriptCache().put('tv_' + String(userRow.values[0] || ''), String(nextTv), 60);
+  } catch (e) {}
+  return nextTv;
+}
+
+function loginFailCacheKey_(email) {
+  return 'lf_' + sha256Hex_(normalizeEmail_(email)).slice(0, 32);
+}
+
+function getLoginFailState_(email) {
+  try {
+    const raw = CacheService.getScriptCache().get(loginFailCacheKey_(email));
+    if (!raw) return { count: 0, lockedUntil: 0 };
+    const parsed = JSON.parse(raw);
+    return {
+      count: Math.max(0, Number(parsed && parsed.count) || 0),
+      lockedUntil: Math.max(0, Number(parsed && parsed.lockedUntil) || 0)
+    };
+  } catch (e) {
+    return { count: 0, lockedUntil: 0 };
+  }
+}
+
+function assertLoginNotLocked_(email) {
+  const st = getLoginFailState_(email);
+  const now = Date.now();
+  if (st.lockedUntil > now) {
+    const waitMin = Math.max(1, Math.ceil((st.lockedUntil - now) / 60000));
+    throw new Error(`密碼連續錯誤已達 ${LOGIN_MAX_FAILS} 次，帳號已暫時鎖定 ${waitMin} 分鐘`);
+  }
+}
+
+function recordLoginFailure_(email) {
+  const prev = getLoginFailState_(email);
+  const now = Date.now();
+  const baseCount = prev.lockedUntil && prev.lockedUntil <= now ? 0 : prev.count;
+  const count = baseCount + 1;
+  const lockedUntil = count >= LOGIN_MAX_FAILS ? (now + LOGIN_LOCKOUT_MS) : 0;
+  const next = { count, lockedUntil };
+  try {
+    CacheService.getScriptCache().put(loginFailCacheKey_(email), JSON.stringify(next), LOGIN_LOCKOUT_TTL_SEC);
+  } catch (e) {}
+  return next;
+}
+
+function clearLoginFailures_(email) {
+  try {
+    CacheService.getScriptCache().remove(loginFailCacheKey_(email));
+  } catch (e) {}
+}
+
+function maskEmail_(email) {
+  const s = String(email || '').trim();
+  const at = s.indexOf('@');
+  if (at <= 0) return '';
+  const local = s.slice(0, at);
+  const domain = s.slice(at + 1);
+  const shown = local.length >= 2 ? local.slice(0, 2) : local.slice(0, 1);
+  return `${shown}***@${domain}`;
+}
+
 function issueToken_(userObj) {
+  const isPrimary = Boolean(userObj.isPrimaryOwner || userObj.role === 'owner');
+  const perms = isPrimary
+    ? allPermissionsObj_()
+    : (userObj.role === 'admin' ? normalizePermissions_(userObj.permissions) : Object.assign({}, DEFAULT_PERMISSIONS));
   const payload = {
     uid: userObj.userId || userObj.uid,
     email: userObj.email,
     name: userObj.nickname,
-    role: userObj.role || 'user',
+    role: isPrimary ? 'owner' : (userObj.role || 'user'),
+    isPrimaryOwner: isPrimary,
+    permissions: perms,
+    tv: parseTokenVersion_(userObj.tokenVersion),
     exp: Date.now() + TOKEN_TTL_MS
   };
   const payloadB64 = b64UrlEncode_(JSON.stringify(payload));
@@ -2214,6 +2517,20 @@ function verifyToken_(token) {
   const expMs = Number(payload.exp);
   if (!payload.uid || !Number.isFinite(expMs) || Date.now() > expMs) {
     throw new Error('登入已過期，請重新登入');
+  }
+  if (!isSyntheticOwnerSession_(payload)) {
+    const tokenTv = parseTokenVersion_(payload.tv);
+    const sheetTv = getUserTokenVersionCached_(payload.uid);
+    if (tokenTv < sheetTv) {
+      throw new Error('登入憑證已撤銷，請重新登入');
+    }
+    if (payload.role === 'owner' || payload.isPrimaryOwner) {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      const userRow = findRowByColumn_(getSheetSafe_(ss, SHEET_NAMES.USERS), 1, String(payload.uid));
+      if (!userRow || !isPrimaryOwnerUserRow_(userRow.values)) {
+        throw new Error('登入憑證已撤銷，請重新登入');
+      }
+    }
   }
   return payload;
 }
@@ -2486,7 +2803,7 @@ function saveOwnerSpaceConfigObj_(ss, cfgObj) {
 function resolveOwnerSpaceAccess_(token, ss) {
   const sess = verifyToken_(token);
   const cfg = readOwnerSpaceConfigLight_(ss);
-  if (sess.role === 'owner') {
+  if (isSyntheticOwnerSession_(sess)) {
     return {
       isPrimaryOwner: true,
       isSpaceOwner: true,
@@ -2500,10 +2817,11 @@ function resolveOwnerSpaceAccess_(token, ss) {
   const userRow = findRowByColumn_(getSheetSafe_(ss, SHEET_NAMES.USERS), 1, sess.uid);
   if (!userRow) throw new Error('帳號不存在或已被移除，請重新登入');
   const u = rowToUserObj_(userRow.values);
-  const isSpaceOwner = cfg.spaceOwnerUserIds.indexOf(u.userId) !== -1;
+  const isPrimaryOwner = Boolean(u.isPrimaryOwner);
+  const isSpaceOwner = isPrimaryOwner || cfg.spaceOwnerUserIds.indexOf(u.userId) !== -1;
   const isAllowed = isSpaceOwner || cfg.allowedUserIds.indexOf(u.userId) !== -1;
   return {
-    isPrimaryOwner: false,
+    isPrimaryOwner,
     isSpaceOwner,
     isAllowed,
     uid: u.userId,
@@ -2784,20 +3102,25 @@ function rowToOwnerSpacePostObj_(row, includeAudience) {
   return obj;
 }
 
-function listOwnerSpaceUserDirectory_(ss) {
+function listOwnerSpaceUserDirectory_(ss, includeFullEmail) {
   const rows = getSheetSafe_(ss, SHEET_NAMES.USERS).getDataRange().getValues();
   const users = [];
   for (let i = 1; i < rows.length; i++) {
     const u = rowToUserObj_(rows[i]);
     if (!u.userId) continue;
-    users.push({
+    const item = {
       userId: u.userId,
-      email: u.email,
+      emailMasked: maskEmail_(u.email),
       nickname: u.nickname,
       authProvider: u.authProvider,
       role: u.role,
+      isPrimaryOwner: Boolean(u.isPrimaryOwner),
       lastLoginAt: Number(rows[i][10]) || 0
-    });
+    };
+    if (includeFullEmail) {
+      item.email = u.email;
+    }
+    users.push(item);
   }
   users.sort((a, b) => (b.lastLoginAt || 0) - (a.lastLoginAt || 0));
   return users;
@@ -2910,7 +3233,7 @@ function handleOwnerSpaceGetState_(body) {
       ? ('https://drive.google.com/drive/folders/' + access.config.folderId)
       : '';
     out.totalPostCount = posts.length;
-    out.users = listOwnerSpaceUserDirectory_(ss);
+    out.users = listOwnerSpaceUserDirectory_(ss, access.isPrimaryOwner);
   }
 
   return out;

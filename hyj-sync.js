@@ -41,6 +41,7 @@
     sessionEpoch: 0,
     bookmarkRev: 0,
     lastVerifyEmailUserId: '',
+    verifyReauthGoogleCred: '',
     debounceTimers: {},
     listeners: [],
     modalInjected: false,
@@ -909,6 +910,7 @@
       state.shownNoticeIds.clear();
       state.hasLocalInteraction = false;
       state.lastVerifyEmailUserId = '';
+      state.verifyReauthGoogleCred = '';
       [
         KEYS.PROGRESS,
         KEYS.LOCAL_DONE,
@@ -2055,9 +2057,12 @@
     return res.user;
   }
 
-  async function verifyProfileEmailOtp(email, otp) {
+  async function verifyProfileEmailOtp(email, otp, currentPassword, googleCredential) {
     if (!state.session) throw new Error('請先登入');
-    const res = await callApi({ action: 'verifyProfileEmail', token: state.session.token, email, otp });
+    const payload = { action: 'verifyProfileEmail', token: state.session.token, email, otp };
+    if (currentPassword) payload.currentPassword = currentPassword;
+    if (googleCredential) payload.googleCredential = googleCredential;
+    const res = await callApi(payload);
     saveSession(res.token, res.user);
     return res.user;
   }
@@ -2261,6 +2266,14 @@
                 <input type="email" id="hyj-prof-verify-email" placeholder="your@gmail.com" style="flex:1;background:#fff;" />
                 <button type="button" class="hyj-btn hyj-btn-outline" id="hyj-prof-send-otp" style="font-size:12px;">寄送驗證碼</button>
               </div>
+            </div>
+            <div id="hyj-prof-verify-pwd-wrap" class="hyj-fg" style="margin-bottom:8px;">
+              <input type="password" id="hyj-prof-verify-pwd" placeholder="請輸入目前密碼以確認本人身分" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;background:#fff;box-sizing:border-box;" />
+            </div>
+            <div id="hyj-prof-verify-reauth-wrap" style="display:none;margin-bottom:8px;">
+              <div style="font-size:12px;color:#92400e;margin-bottom:4px;">純 Google 帳號需重新驗證 Google 身分（5 分鐘內有效）：</div>
+              <div id="hyj-prof-reauth-google-slot" class="hyj-google-slot" style="min-height:40px;"></div>
+              <div id="hyj-prof-reauth-status" style="font-size:12px;color:#475569;margin-top:3px;"></div>
             </div>
             <div class="hyj-row">
               <input type="text" id="hyj-prof-verify-otp" maxlength="6" placeholder="輸入 6 位數驗證碼" style="flex:1;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;" />
@@ -2546,11 +2559,26 @@
     document.getElementById('hyj-prof-verify-submit').onclick = async () => {
       const email = document.getElementById('hyj-prof-verify-email').value.trim();
       const otp = document.getElementById('hyj-prof-verify-otp').value.trim();
+      const u = state.session && state.session.user;
+      const isGoogleOnly = Boolean(u && u.authProvider === 'google');
+      const pwdEl = document.getElementById('hyj-prof-verify-pwd');
+      const currentPassword = pwdEl ? pwdEl.value : '';
+      const googleCredential = state.verifyReauthGoogleCred || '';
       if (!email || !otp) return setProfileStatus('請輸入信箱與 6 位數驗證碼', '#dc2626');
+      if (isGoogleOnly && !googleCredential) {
+        return setProfileStatus('純 Google 帳號請先點上方按鈕重新驗證 Google 身分', '#dc2626');
+      }
+      if (!isGoogleOnly && !currentPassword) {
+        return setProfileStatus('請輸入目前密碼以確認本人身分', '#dc2626');
+      }
       setAuthLoading(true, '正在驗證信箱，請稍候...');
       try {
-        await verifyProfileEmailOtp(email, otp);
+        await verifyProfileEmailOtp(email, otp, isGoogleOnly ? '' : currentPassword, isGoogleOnly ? googleCredential : '');
         document.getElementById('hyj-prof-verify-otp').value = '';
+        if (pwdEl) pwdEl.value = '';
+        state.verifyReauthGoogleCred = '';
+        const rs = document.getElementById('hyj-prof-reauth-status');
+        if (rs) rs.textContent = '';
         setProfileStatus('信箱已成功驗證！', '#16a34a');
         renderAuthModalState();
       } catch (err) {
@@ -2580,7 +2608,10 @@
     };
 
     document.getElementById('hyj-logout-btn').onclick = () => {
-      ['hyj-login-pwd', 'hyj-reg-otp', 'hyj-reg-pwd', 'hyj-rst-otp', 'hyj-rst-pwd', 'hyj-prof-verify-otp'].forEach(id => {
+      state.verifyReauthGoogleCred = '';
+      const rsEl = document.getElementById('hyj-prof-reauth-status');
+      if (rsEl) rsEl.textContent = '';
+      ['hyj-login-pwd', 'hyj-reg-otp', 'hyj-reg-pwd', 'hyj-rst-otp', 'hyj-rst-pwd', 'hyj-prof-verify-otp', 'hyj-prof-verify-pwd'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';
       });
@@ -2599,6 +2630,7 @@
       ['hyj-rst-otp', 'hyj-rst-submit'],
       ['hyj-rst-pwd', 'hyj-rst-submit'],
       ['hyj-prof-nick-input', 'hyj-prof-nick-save'],
+      ['hyj-prof-verify-pwd', 'hyj-prof-verify-submit'],
       ['hyj-prof-verify-otp', 'hyj-prof-verify-submit']
     ].forEach(([inputId, btnId]) => {
       const inp = document.getElementById(inputId);
@@ -2734,6 +2766,16 @@
           client_id: state.googleClientId,
           callback: async (resp) => {
             if (!resp || !resp.credential) return;
+            if (state.session && state.session.user) {
+              state.verifyReauthGoogleCred = resp.credential;
+              const rs = document.getElementById('hyj-prof-reauth-status');
+              if (rs) {
+                rs.style.color = '#16a34a';
+                rs.textContent = '✅ 已完成 Google 身分重新驗證（5 分鐘內有效），請輸入驗證碼並送出';
+              }
+              setProfileStatus('已完成 Google 重新驗證，請按「驗證信箱」完成綁定', '#16a34a');
+              return;
+            }
             setAuthLoading(true, '正在驗證 Google 帳號與載入進度，請稍候...');
             try {
               await loginWithGoogleCredential(resp.credential);
@@ -2765,6 +2807,37 @@
     } catch (e) {
       slot.innerHTML = '';
       hint.textContent = 'Google 按鈕載入失敗（若處於離線狀態請改用本機紀錄）';
+    }
+  }
+
+  async function renderReauthGoogleButton() {
+    const slot = document.getElementById('hyj-prof-reauth-google-slot');
+    const rs = document.getElementById('hyj-prof-reauth-status');
+    if (!slot) return;
+    if (!state.googleClientId || !state.apiUrl) {
+      slot.innerHTML = '';
+      if (rs) rs.textContent = '（Google 驗證元件尚未啟用）';
+      return;
+    }
+    try {
+      await ensureGisLoaded();
+      if (!state.gisInitialized || state.gisClientId !== state.googleClientId) {
+        await renderGoogleButton();
+      }
+      slot.innerHTML = '';
+      const cardEl = slot.closest('.hyj-auth-card');
+      const availWidth = slot.clientWidth || (cardEl ? cardEl.clientWidth - 60 : 0) || 240;
+      const btnWidth = Math.max(190, Math.min(320, Math.floor(availWidth)));
+      global.google.accounts.id.renderButton(slot, {
+        theme: 'outline',
+        size: 'medium',
+        width: btnWidth,
+        text: 'continue_with',
+        locale: 'zh_TW'
+      });
+    } catch (e) {
+      slot.innerHTML = '';
+      if (rs) rs.textContent = 'Google 按鈕載入失敗，請確認網路後重試';
     }
   }
 
@@ -2803,7 +2876,10 @@
       } else {
         badges.push('<span class="hyj-badge-pill hyj-badge-warn">⚠️ 尚未站內驗證信箱</span>');
       }
-      if (u.role === 'admin') {
+      const isPrimaryOwner = Boolean(u.isPrimaryOwner || u.role === 'owner');
+      if (isPrimaryOwner) {
+        badges.push('<span class="hyj-badge-pill hyj-badge-admin" style="background:#fef3c7;color:#92400e;">👑 主總管</span>');
+      } else if (u.role === 'admin') {
         badges.push('<span class="hyj-badge-pill hyj-badge-admin">🛡️ 管理員權限</span>');
       }
       document.getElementById('hyj-prof-badges').innerHTML = badges.join('');
@@ -2817,11 +2893,19 @@
           emailField.value = u.email || '';
           emailField.dataset.uid = curUid;
         }
+        if (!u.siteEmailVerified) {
+          const isGoogleOnly = u.authProvider === 'google';
+          const pwdWrap = document.getElementById('hyj-prof-verify-pwd-wrap');
+          const reauthWrap = document.getElementById('hyj-prof-verify-reauth-wrap');
+          if (pwdWrap) pwdWrap.style.display = isGoogleOnly ? 'none' : 'block';
+          if (reauthWrap) reauthWrap.style.display = isGoogleOnly ? 'block' : 'none';
+          if (isGoogleOnly) renderReauthGoogleButton();
+        }
       }
 
       const adminWrap = document.getElementById('hyj-prof-admin-wrap');
       if (adminWrap) {
-        adminWrap.style.display = u.role === 'admin' ? 'block' : 'none';
+        adminWrap.style.display = (isPrimaryOwner || u.role === 'admin') ? 'block' : 'none';
       }
 
       const st = u.stats || {};

@@ -688,7 +688,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=12"></script>
+  <script src="./hyj-sync.js?v=13"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -1335,8 +1335,8 @@
         <label class="user-pick-row">
           <input type="checkbox" ${composerSelectedUids.has(u.userId) ? 'checked' : ''} data-comp-uid="${escapeHtml(u.userId)}" />
           <div class="user-pick-meta">
-            <div class="user-pick-nick">${escapeHtml(u.nickname || '')}</div>
-            <div class="user-pick-email">${escapeHtml(u.email || '')}</div>
+            <div class="user-pick-nick">${escapeHtml(u.nickname || '')}${(u.isPrimaryOwner || u.role === 'owner') ? ' <span class="mini-tag mini-tag-owner">主總管</span>' : ''}</div>
+            <div class="user-pick-email">${escapeHtml(u.email || u.emailMasked || '')}</div>
           </div>
         </label>
       `).join('');
@@ -1968,7 +1968,7 @@
 
       const filtered = users.filter(u => {
         if (!kw) return true;
-        return `${u.nickname || ''} ${u.email || ''} ${u.userId || ''}`.toLowerCase().includes(kw);
+        return `${u.nickname || ''} ${u.email || u.emailMasked || ''} ${u.userId || ''}`.toLowerCase().includes(kw);
       });
 
       const allowBox = document.getElementById('set-allowed-picker');
@@ -1981,9 +1981,10 @@
               <div class="user-pick-nick">
                 ${escapeHtml(u.nickname || '')}
                 ${isBoundOwner ? '<span class="mini-tag mini-tag-owner">版主本人</span>' : ''}
+                ${(u.isPrimaryOwner || u.role === 'owner') ? '<span class="mini-tag mini-tag-owner">主總管</span>' : ''}
                 ${u.role === 'admin' ? '<span class="mini-tag mini-tag-admin">協管員</span>' : ''}
               </div>
-              <div class="user-pick-email">${escapeHtml(u.email || '')} · ${escapeHtml(u.authProvider || '')}</div>
+              <div class="user-pick-email">${escapeHtml(u.email || u.emailMasked || '')} · ${escapeHtml(u.authProvider || '')}</div>
             </div>
           </label>
         `;
@@ -2003,8 +2004,8 @@
           <label class="user-pick-row">
             <input type="checkbox" ${draftOwnerUids.has(u.userId) ? 'checked' : ''} data-owner-uid="${escapeHtml(u.userId)}" />
             <div class="user-pick-meta">
-              <div class="user-pick-nick">${escapeHtml(u.nickname || '')}${u.role === 'admin' ? ' <span class="mini-tag mini-tag-admin">協管員</span>' : ''}</div>
-              <div class="user-pick-email">${escapeHtml(u.email || '')}</div>
+              <div class="user-pick-nick">${escapeHtml(u.nickname || '')}${(u.isPrimaryOwner || u.role === 'owner') ? ' <span class="mini-tag mini-tag-owner">主總管</span>' : ''}${u.role === 'admin' ? ' <span class="mini-tag mini-tag-admin">協管員</span>' : ''}</div>
+              <div class="user-pick-email">${escapeHtml(u.email || u.emailMasked || '')}</div>
             </div>
           </label>
         `).join('') : '<div style="padding:10px;color:#64748b;font-size:12.5px;">找不到符合的註冊會員</div>';
