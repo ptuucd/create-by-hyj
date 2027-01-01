@@ -1035,7 +1035,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=11"></script>
+  <script src="./hyj-sync.js?v=12"></script>
   <script>
     const CONFIG = {
       owner: 'ptuucd',
@@ -1345,19 +1345,20 @@
       doc.querySelectorAll('*').forEach(el => {
         [...el.attributes].forEach(attr => {
           const name = attr.name.toLowerCase();
-          if (name.startsWith('on') || name.startsWith('data-') || name === 'class' || name === 'id' || name === 'dir' || name === 'srcdoc' || name === 'formaction') {
+          if (name.startsWith('on') || name.startsWith('data-') || ['class', 'id', 'dir', 'srcdoc', 'formaction', 'srcset', 'poster', 'data', 'background', 'action', 'ping', 'usemap'].includes(name)) {
             el.removeAttribute(attr.name);
           }
           if (name === 'style') {
             // 只保留安全且有用的語意顏色/螢光/粗斜體/對齊，清掉外部字型、字體大小與雜亂白底/黑底
             const safeProps = [];
-            if (el.style.color) safeProps.push(`color:${el.style.color}`);
-            if (el.style.backgroundColor && !/^rgba?\(\s*255,\s*255,\s*255/i.test(el.style.backgroundColor)) {
+            const safeCssVal = (v) => v && !/url\s*\(|expression\s*\(|@import/i.test(v);
+            if (safeCssVal(el.style.color)) safeProps.push(`color:${el.style.color}`);
+            if (safeCssVal(el.style.backgroundColor) && !/^rgba?\(\s*255,\s*255,\s*255/i.test(el.style.backgroundColor)) {
               safeProps.push(`background-color:${el.style.backgroundColor}`);
             }
-            if (el.style.fontWeight) safeProps.push(`font-weight:${el.style.fontWeight}`);
-            if (el.style.fontStyle) safeProps.push(`font-style:${el.style.fontStyle}`);
-            if (el.style.textAlign) safeProps.push(`text-align:${el.style.textAlign}`);
+            if (safeCssVal(el.style.fontWeight)) safeProps.push(`font-weight:${el.style.fontWeight}`);
+            if (safeCssVal(el.style.fontStyle)) safeProps.push(`font-style:${el.style.fontStyle}`);
+            if (safeCssVal(el.style.textAlign)) safeProps.push(`text-align:${el.style.textAlign}`);
             if (safeProps.length > 0) el.setAttribute('style', safeProps.join(';'));
             else el.removeAttribute('style');
           }
@@ -1391,7 +1392,7 @@
           const name = attr.name.toLowerCase();
           const val = String(attr.value || '');
           const normUrl = val.replace(/[\u0000-\u0020]+/g, '');
-          if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') el.removeAttribute(attr.name);
+          if (name.startsWith('on') || ['srcdoc', 'formaction', 'srcset', 'poster', 'data', 'background', 'action', 'ping', 'usemap'].includes(name)) { el.removeAttribute(attr.name); return; }
           if ((name === 'href' || name === 'xlink:href') && /^(javascript|vbscript|data):/i.test(normUrl)) el.removeAttribute(attr.name);
           if (name === 'src') {
             if (/^(javascript|vbscript):/i.test(normUrl)) el.removeAttribute(attr.name);
@@ -1775,6 +1776,10 @@
       const text = document.getElementById('modal-link-text').value.trim();
       let url = document.getElementById('modal-link-url').value.trim();
       if (!url) { alert('請輸入連結網址！'); return; }
+      if (/^(javascript|vbscript|data):/i.test(url.replace(/[\u0000-\u0020]+/g, ''))) {
+        alert('網址格式不安全，請輸入 http:// 或 https:// 開頭的網址！');
+        return;
+      }
       if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
       const displayText = text || url;
 
@@ -2012,6 +2017,10 @@
 
     function closeMiniModal(id) {
       document.getElementById(id).style.display = 'none';
+      if (id === 'preview-modal' && previewCoverObjUrl) {
+        try { URL.revokeObjectURL(previewCoverObjUrl); } catch (e) {}
+        previewCoverObjUrl = '';
+      }
     }
 
     document.addEventListener('keydown', (e) => {
@@ -2043,6 +2052,8 @@
       if (fileInput.files && fileInput.files[0]) {
         previewCoverObjUrl = URL.createObjectURL(fileInput.files[0]);
         coverUrl = previewCoverObjUrl;
+      } else {
+        coverUrl = sanitizeAdminUrl(coverUrl, true);
       }
 
       const rawEditorHtml = getCleanEditorHtml();
@@ -2432,7 +2443,7 @@
       try {
         const repoRes = await fetch(API_BASE, { headers: { 'Authorization': `Bearer ${token}` } });
         const repoData = await repoRes.json();
-        if (!repoRes.ok || (repoData.permissions && !repoData.permissions.push)) {
+        if (!repoRes.ok || !(repoData.permissions && repoData.permissions.push)) {
           throw new Error('Token 無效或沒有讀寫權限');
         }
 
@@ -2534,6 +2545,8 @@
       adminSpaceState = null;
       adminSpaceAllowedDraft.clear();
       adminSpaceOwnerDraft.clear();
+      orderBackupSnapshot = null;
+      siteData = { siteTitle: '', siteSubtitle: '', siteTheme: 'blue', categories: [], posts: [], suggestionApiUrl: siteData.suggestionApiUrl || '', userSyncApiUrl: siteData.userSyncApiUrl || '', googleClientId: siteData.googleClientId || '' };
       adminSession = { mode: 'owner', isOwner: false, ownerJwt: '', permissions: {}, nickname: '', activeTab: 'all' };
       const pill = document.getElementById('admin-role-pill');
       if (pill) pill.style.display = 'none';
@@ -2549,7 +2562,7 @@
         adminSession.ownerJwt = res.ownerJwt || '';
         if (adminSession.ownerJwt) sessionStorage.setItem('hyj_owner_jwt', adminSession.ownerJwt);
         updateCoAdminBridgeUI(Boolean(res.githubBridgeEnabled));
-        return true;
+        return Boolean(adminSession.ownerJwt);
       } catch (err) {
         updateCoAdminBridgeUI(false, err.message);
         return false;
@@ -2730,6 +2743,9 @@
     async function commitDataJson(commitMsg, silent = false, scopeOverride = '') {
       const mode = scopeOverride || inferCommitScope(commitMsg);
       if (!adminSession.isOwner || !activeToken) {
+        if (mode !== 'site' && mode !== 'posts') {
+          throw new Error('僅總管理員可修改雲端設定');
+        }
         const patch = mode === 'site'
           ? {
               siteTitle: siteData.siteTitle,
@@ -3889,9 +3905,12 @@
       }
     }
 
+    let deletingSugId = '';
     async function deleteSuggestion(id) {
+      if (deletingSugId === id) return;
       if (!confirm('確定要刪除這則小建議嗎？')) return;
       const apiUrl = (siteData.suggestionApiUrl || '').trim();
+      deletingSugId = id;
       try {
         const res = await fetch(apiUrl, {
           method: 'POST',
@@ -3904,6 +3923,8 @@
         loadSuggestions();
       } catch (err) {
         alert('刪除失敗：' + err.message);
+      } finally {
+        deletingSugId = '';
       }
     }
 
@@ -4052,10 +4073,11 @@
       const ids = new Set();
       const addFromUrl = (url) => {
         if (!url || typeof url !== 'string') return;
-        if (!url.includes('drive.google.com')) return;
-        const m1 = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+        const clean = url.replace(/&amp;/gi, '&');
+        if (!/drive\.google\.com|drive\.usercontent\.google\.com|docs\.google\.com|lh3\.googleusercontent\.com/i.test(clean)) return;
+        const m1 = clean.match(/[?&]id=([a-zA-Z0-9_-]+)/);
         if (m1 && m1[1]) ids.add(m1[1]);
-        const m2 = url.match(/\/d\/([a-zA-Z0-9_-]+)/);
+        const m2 = clean.match(/\/d\/([a-zA-Z0-9_-]+)/);
         if (m2 && m2[1]) ids.add(m2[1]);
       };
 
@@ -4100,6 +4122,9 @@
 
       try {
         const existingPost = editId ? siteData.posts.find(p => p.id === editId) : null;
+        if (editId && !existingPost) {
+          throw new Error('找不到要編輯的文章（可能已被刪除），請取消編輯後重試');
+        }
         let imageUrl = existingPost ? existingPost.imageUrl : '';
 
         if (document.getElementById('remove-image-chk').checked) {
@@ -4319,7 +4344,8 @@
       const hintEl = document.getElementById('current-image-hint');
       hintEl.style.display = post.imageUrl ? 'block' : 'none';
       const thumbEl = document.getElementById('current-image-thumb');
-      if (post.imageUrl) thumbEl.src = post.imageUrl;
+      const safeThumb = sanitizeAdminUrl(post.imageUrl, true);
+      if (safeThumb) thumbEl.src = safeThumb;
       else thumbEl.removeAttribute('src');
 
       document.getElementById('publish-btn').textContent = '儲存修改';
@@ -4471,7 +4497,7 @@
       const idsToTrash = candidateIds.filter(fid => !stillUsedIds.has(fid));
 
       const gasUrl = (siteData.suggestionApiUrl || '').trim();
-      if (idsToTrash.length > 0 && gasUrl) {
+      if (idsToTrash.length > 0 && gasUrl && suggestionReadKey) {
         try {
           showToast(`正在將 ${idsToTrash.length} 張雲端硬碟圖片移至垃圾桶...`);
           const res = await fetch(gasUrl, {
@@ -4607,17 +4633,32 @@
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
     }
 
+    function sanitizeAdminUrl(raw, allowDataImage = false) {
+      const s = String(raw || '').replace(/[\u0000-\u001F\u007F]+/g, '').trim();
+      if (!s) return '';
+      const norm = s.replace(/[\u0000-\u0020]+/g, '');
+      if (/^(javascript|vbscript):/i.test(norm)) return '';
+      if (/^data:/i.test(norm)) {
+        return allowDataImage && /^data:image\/(png|jpe?g|gif|webp);/i.test(norm) ? s : '';
+      }
+      if (/^(https?:\/\/|\.{0,2}\/|#)/i.test(s)) return s;
+      if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(norm)) return s;
+      return '';
+    }
+
     function escapeHtml(str) {
-      return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+      return String(str === null || str === undefined ? '' : str).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
     }
 
     function escapeJs(str) {
       return escapeHtml(
-        String(str || '')
+        String(str === null || str === undefined ? '' : str)
           .replace(/\\/g, '\\\\')
           .replace(/'/g, "\\'")
           .replace(/\r/g, '\\r')
           .replace(/\n/g, '\\n')
+          .replace(/\u2028/g, '\\u2028')
+          .replace(/\u2029/g, '\\u2029')
       );
     }
 

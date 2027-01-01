@@ -125,8 +125,8 @@ function ensureSheetSchema_(ss, name, cols) {
     return sheet;
   }
   const header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
-  if (header.length < cols.length) {
-    for (let i = header.length; i < cols.length; i++) {
+  for (let i = 0; i < cols.length; i++) {
+    if (i >= header.length || !String(header[i] || '').trim()) {
       sheet.getRange(1, i + 1).setValue(cols[i]);
     }
   }
@@ -158,7 +158,7 @@ function doGet(e) {
   const action = (e && e.parameter && e.parameter.action) || 'ping';
   if (action === 'ping') {
     const hasClientId = Boolean(getGoogleClientId_());
-    let emailOtpReady = true;
+    let emailOtpReady = false;
     try {
       emailOtpReady = MailApp.getRemainingDailyQuota() > 0;
     } catch (e) {}
@@ -180,7 +180,8 @@ function doGet(e) {
 function doPost(e) {
   try {
     const raw = (e && e.postData && e.postData.contents) || '{}';
-    const body = JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    const body = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
     const action = String(body.action || '').trim();
 
     switch (action) {
@@ -283,12 +284,18 @@ function doPost(e) {
 function handleSendOtp_(body) {
   const email = normalizeEmail_(body.email);
   const purposeRaw = String(body.purpose || 'register');
-  const purpose = ['register', 'reset', 'verifyEmail'].includes(purposeRaw) ? purposeRaw : 'register';
+  if (!['register', 'reset', 'verifyEmail'].includes(purposeRaw)) {
+    throw new Error('無效的驗證碼用途');
+  }
+  const purpose = purposeRaw;
   if (!isValidEmail_(email)) throw new Error('請輸入有效的 Email 格式');
 
   let authUserId = '';
   if (purpose === 'verifyEmail') {
     const sess = verifyToken_(body.token);
+    if (sess.role === 'owner') {
+      throw new Error('總管理員帳號不支援站內信箱綁定驗證');
+    }
     authUserId = sess.uid;
   }
 
@@ -327,7 +334,10 @@ function handleSendOtp_(body) {
     let sendCount = 1;
     if (existingOtp) {
       const lastSent = Number(existingOtp.values[7]) || 0;
-      const prevDate = String(existingOtp.values[6] || '');
+      const rawPrevDate = existingOtp.values[6];
+      const prevDate = rawPrevDate instanceof Date
+        ? Utilities.formatDate(rawPrevDate, 'Asia/Taipei', 'yyyy-MM-dd')
+        : String(rawPrevDate || '').replace(/^'/, '');
       const prevCount = Number(existingOtp.values[5]) || 0;
 
       if (now - lastSent < OTP_COOLDOWN_MS) {
@@ -342,13 +352,14 @@ function handleSendOtp_(body) {
       }
     }
 
-    const code = String(Math.floor(100000 + Math.random() * 900000));
     const pepper = getOrCreateSecret_('SERVER_PEPPER');
+    const randHex = hmacHex_(Utilities.getUuid() + ':' + now + ':' + email + ':' + purpose, pepper).slice(0, 8);
+    const code = String(100000 + (parseInt(randHex, 16) % 900000));
     const codeHash = hmacHex_(`${email}:${purpose}:${code}`, pepper);
     const expiresAt = now + OTP_TTL_MS;
 
     const rowData = [
-      email, purpose, codeHash, expiresAt, 0, sendCount, todayStr, now, 'FALSE'
+      safeCellStr_(email), purpose, codeHash, expiresAt, 0, sendCount, "'" + todayStr, now, 'FALSE'
     ];
     if (existingOtp) {
       otpSheet.getRange(existingOtp.rowIndex, 1, 1, rowData.length).setValues([rowData]);
@@ -415,7 +426,7 @@ function handleRegister_(body) {
     const pwdHash = hashPasswordFast_(password, salt);
 
     userSheet.appendRow([
-      userId, email, safeCellStr_(nickname), 'email', '', salt, pwdHash, 'TRUE', '[]', now, now,
+      userId, safeCellStr_(email), safeCellStr_(nickname), 'email', '', salt, pwdHash, 'TRUE', '[]', now, now,
       'TRUE', 'user', JSON.stringify(DEFAULT_PERMISSIONS)
     ]);
 
@@ -517,6 +528,9 @@ function handleGoogleLogin_(body) {
   if (info.aud !== expectedClientId) {
     throw new Error('Google Client ID 不相符（aud mismatch）');
   }
+  if (info.iss && info.iss !== 'accounts.google.com' && info.iss !== 'https://accounts.google.com') {
+    throw new Error('Google 憑證發行者驗證失敗（iss mismatch）');
+  }
   const verified = info.email_verified === true || info.email_verified === 'true';
   if (!verified || !info.email || !info.sub) {
     throw new Error('此 Google 帳號信箱未完成驗證');
@@ -540,6 +554,10 @@ function handleGoogleLogin_(body) {
     let bookmarks = [];
 
     if (userRow) {
+      const existingSub = String(userRow.values[4] || '').trim();
+      if (existingSub && existingSub !== googleSub) {
+        throw new Error('此 Email 已綁定另一個 Google 帳號，請使用原本的登入方式');
+      }
       const existingProvider = String(userRow.values[3] || 'email');
       const nextProvider = existingProvider === 'email' ? 'both' : existingProvider;
       userSheet.getRange(userRow.rowIndex, 4, 1, 2).setValues([[nextProvider, googleSub]]);
@@ -549,7 +567,10 @@ function handleGoogleLogin_(body) {
       const updatedVals = userRow.values.slice();
       updatedVals[3] = nextProvider;
       updatedVals[4] = googleSub;
-      if (!updatedVals[2]) updatedVals[2] = googleName;
+      if (!String(updatedVals[2] || '').trim()) {
+        updatedVals[2] = googleName;
+        userSheet.getRange(userRow.rowIndex, 3).setValue(safeCellStr_(googleName));
+      }
       // 依規則 4.1=B：若舊紀錄尚未設 siteEmailVerified，Google-only 為 FALSE，曾透過 Email OTP 註冊的維持 TRUE
       if (updatedVals[11] === '' || updatedVals[11] === null || updatedVals[11] === undefined) {
         const initSiteVer = existingProvider === 'email' || existingProvider === 'both' ? 'TRUE' : 'FALSE';
@@ -563,7 +584,7 @@ function handleGoogleLogin_(body) {
       const userId = 'g_' + googleSub.slice(0, 20);
       // 依規則 4.1=B：Google 帳號初次登入，站內驗證狀態預設 FALSE，可到個人主頁驗證信箱
       userSheet.appendRow([
-        userId, email, safeCellStr_(googleName), 'google', googleSub, '', '', 'TRUE', '[]', now, now,
+        userId, safeCellStr_(email), safeCellStr_(googleName), 'google', googleSub, '', '', 'TRUE', '[]', now, now,
         'FALSE', 'user', JSON.stringify(DEFAULT_PERMISSIONS)
       ]);
       userObj = {
@@ -631,7 +652,7 @@ function handleVerifyProfileEmail_(body) {
 
     verifyAndConsumeOtp_(getSheetSafe_(ss, SHEET_NAMES.OTPS), email, 'verifyEmail', otp);
 
-    userSheet.getRange(userRow.rowIndex, 2).setValue(email);
+    userSheet.getRange(userRow.rowIndex, 2).setValue(safeCellStr_(email));
     userSheet.getRange(userRow.rowIndex, 12).setValue('TRUE');
 
     const updated = userRow.values.slice();
@@ -664,41 +685,67 @@ function handleGetProgress_(body) {
 
 function handleSyncProgress_(body) {
   const session = verifyToken_(body.token);
-  const items = Array.isArray(body.items) ? body.items : (body.quizId ? [body] : []);
+  const rawItems = Array.isArray(body.items) ? body.items : (body.quizId ? [body] : []);
+  const items = rawItems.slice(0, 50);
   if (items.length === 0) throw new Error('缺少欲同步的科目資料');
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const progSheet = getSheetSafe_(ss, SHEET_NAMES.PROGRESS);
+    const allRows = progSheet.getDataRange().getValues();
+    const rowByKey = Object.create(null);
+    for (let i = 1; i < allRows.length; i++) {
+      const k = String(allRows[i][0] || '');
+      if (k) rowByKey[k] = { rowIndex: i + 1, values: allRows[i] };
+    }
     const saved = {};
     const now = Date.now();
+    const safeNum = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
 
     items.forEach(item => {
+      if (!item || typeof item !== 'object') return;
       const quizId = String(item.quizId || '').trim().slice(0, 64);
-      if (!quizId) return;
+      if (!quizId || isReservedKey_(quizId)) return;
 
       const rowKey = `${session.uid}__${quizId}`;
-      const existing = findRowByColumn_(progSheet, 1, rowKey);
+      const existing = Object.prototype.hasOwnProperty.call(rowByKey, rowKey) ? rowByKey[rowKey] : null;
 
       let wrongIds = normalizeIdArray_(item.wrongIds);
       let doneIds = normalizeIdArray_(item.doneIds);
-      let totalQuestions = Math.max(0, Number(item.totalQuestions) || 0);
-      let attemptCount = Math.max(0, Number(item.attemptCount) || 0);
+      let totalQuestions = safeNum(item.totalQuestions);
+      let attemptCount = safeNum(item.attemptCount);
       let lastScope = String(item.lastScope || '').slice(0, 64);
-      let lastVisitedAt = Math.max(0, Number(item.lastVisitedAt) || 0);
-      const clientUpdatedAt = Math.max(0, Number(item.updatedAt) || now);
+      let lastVisitedAt = safeNum(item.lastVisitedAt);
+      const hasExplicitUpdatedAt = item.updatedAt !== undefined && item.updatedAt !== null && item.updatedAt !== '';
+      const rawUpdatedAt = hasExplicitUpdatedAt ? Number(item.updatedAt) : now;
+      const clientUpdatedAt = Number.isFinite(rawUpdatedAt) && rawUpdatedAt >= 0 ? rawUpdatedAt : now;
       const mergeGuest = Boolean(item.mergeGuest);
+      const visitOnly = Boolean(item.visitOnly);
 
       if (existing) {
-        const prevWrong = safeParseJson_(existing.values[3], []);
-        const prevDone = safeParseJson_(existing.values[4], []);
+        const rawPrevWrong = safeParseJson_(existing.values[3], []);
+        const rawPrevDone = safeParseJson_(existing.values[4], []);
+        const prevWrong = Array.isArray(rawPrevWrong) ? rawPrevWrong : [];
+        const prevDone = Array.isArray(rawPrevDone) ? rawPrevDone : [];
         const prevTotal = Number(existing.values[5]) || 0;
         const prevAttempts = Number(existing.values[6]) || 0;
         const prevScope = String(existing.values[7] || '');
         const prevVisited = Number(existing.values[8]) || 0;
         const prevUpdated = Number(existing.values[9]) || 0;
 
-        if (mergeGuest) {
+        if (visitOnly) {
+          wrongIds = prevWrong;
+          doneIds = prevDone;
+          totalQuestions = Math.max(prevTotal, totalQuestions);
+          attemptCount = prevAttempts;
+          lastVisitedAt = Math.max(prevVisited, lastVisitedAt || now);
+          if (!lastScope || (prevScope && extractCursorIdx_(lastScope) === 0 && extractCursorIdx_(prevScope) > 0)) {
+            lastScope = prevScope;
+          }
+        } else if (mergeGuest) {
           wrongIds = unionIds_(prevWrong, wrongIds);
           doneIds = unionIds_(prevDone, doneIds);
           attemptCount = Math.max(prevAttempts, attemptCount);
@@ -719,34 +766,47 @@ function handleSyncProgress_(body) {
           };
           return;
         } else {
-          if (item.wrongIds === undefined) wrongIds = prevWrong;
-          if (item.doneIds === undefined) doneIds = prevDone;
+          if (item.wrongIds === undefined || item.wrongIds === null) wrongIds = prevWrong;
+          if (item.doneIds === undefined || item.doneIds === null) doneIds = prevDone;
           totalQuestions = totalQuestions || prevTotal;
           attemptCount = Math.max(prevAttempts, attemptCount);
           lastVisitedAt = Math.max(prevVisited, lastVisitedAt);
           if (!lastScope) lastScope = prevScope;
         }
 
+        const wrongJson = JSON.stringify(wrongIds);
+        const doneJson = JSON.stringify(doneIds);
+        if (wrongJson.length > 45000 || doneJson.length > 45000) {
+          throw new Error('單科作答紀錄超過試算表儲存上限');
+        }
         const nextUpdated = Math.max(now, prevUpdated + 1);
         const rowData = [
-          rowKey, session.uid, quizId,
-          JSON.stringify(wrongIds), JSON.stringify(doneIds),
+          rowKey, session.uid, safeCellStr_(quizId),
+          wrongJson, doneJson,
           totalQuestions, attemptCount, safeCellStr_(lastScope), lastVisitedAt, nextUpdated
         ];
         progSheet.getRange(existing.rowIndex, 1, 1, rowData.length).setValues([rowData]);
+        rowByKey[rowKey] = { rowIndex: existing.rowIndex, values: rowData };
         saved[quizId] = {
           wrongIds, doneIds, totalQuestions, attemptCount, lastScope, lastVisitedAt, updatedAt: nextUpdated
         };
       } else {
+        const wrongJson = JSON.stringify(wrongIds);
+        const doneJson = JSON.stringify(doneIds);
+        if (wrongJson.length > 45000 || doneJson.length > 45000) {
+          throw new Error('單科作答紀錄超過試算表儲存上限');
+        }
         const nextUpdated = now;
         const rowData = [
-          rowKey, session.uid, quizId,
-          JSON.stringify(wrongIds), JSON.stringify(doneIds),
-          totalQuestions, attemptCount, safeCellStr_(lastScope), lastVisitedAt, nextUpdated
+          rowKey, session.uid, safeCellStr_(quizId),
+          wrongJson, doneJson,
+          totalQuestions, attemptCount, safeCellStr_(lastScope), lastVisitedAt || (visitOnly ? now : 0), nextUpdated
         ];
         progSheet.appendRow(rowData);
+        rowByKey[rowKey] = { rowIndex: allRows.length + 1, values: rowData };
+        allRows.push(rowData);
         saved[quizId] = {
-          wrongIds, doneIds, totalQuestions, attemptCount, lastScope, lastVisitedAt, updatedAt: nextUpdated
+          wrongIds, doneIds, totalQuestions, attemptCount, lastScope, lastVisitedAt: lastVisitedAt || (visitOnly ? now : 0), updatedAt: nextUpdated
         };
       }
     });
@@ -806,8 +866,8 @@ function handleSyncActivity_(body) {
       const qid = String(ev.qid || '').trim().slice(0, 32);
       const isOk = ev.isCorrect ? 1 : 0;
       const ts = clampTs(ev.ts);
-      const scope = String(ev.scope || 'all');
-      const mode = String(ev.mode || 'quiz');
+      const scope = String(ev.scope || 'all').trim().toLowerCase();
+      const mode = String(ev.mode || 'quiz').trim().toLowerCase();
 
       totalAnswered++;
       if (isOk) totalCorrect++;
@@ -835,36 +895,43 @@ function handleSyncActivity_(body) {
     const MAX_SEC_PER_REQ = 600;
     timeSlices.forEach(sl => {
       if (!sl || addedSecThisReq >= MAX_SEC_PER_REQ) return;
-      const rawSec = Math.max(0, Math.min(300, Math.round(Number(sl.sec) || 0)));
+      const secNum = Number(sl.sec);
+      if (!Number.isFinite(secNum)) return;
+      const rawSec = Math.max(0, Math.min(300, Math.round(secNum)));
       const sec = Math.min(rawSec, MAX_SEC_PER_REQ - addedSecThisReq);
       if (sec <= 0) return;
       const quizId = String(sl.quizId || 'portal').trim().slice(0, 48);
+      if (!quizId || isReservedKey_(quizId)) return;
       const ts = clampTs(sl.ts);
       // 5 分鐘為一桶，兼具精準時段切分與控制試算表儲存長度
       const bucketTs = Math.floor(ts / 300000) * 300000;
 
       let hit = null;
+      let bucketSum = 0;
       for (let i = timeBuckets.length - 1; i >= 0; i--) {
-        if (timeBuckets[i].t === bucketTs && timeBuckets[i].q === quizId) {
-          hit = timeBuckets[i];
-          break;
+        if (timeBuckets[i].t === bucketTs) {
+          bucketSum += Math.max(0, Number(timeBuckets[i].s) || 0);
+          if (!hit && timeBuckets[i].q === quizId) hit = timeBuckets[i];
         }
       }
+      const allow = Math.min(sec, Math.max(0, 300 - bucketSum));
+      if (allow <= 0) return;
       if (hit) {
         const prevS = Number(hit.s) || 0;
-        const nextS = Math.min(300, prevS + sec);
+        const nextS = Math.min(300, prevS + allow);
         const delta = Math.max(0, nextS - prevS);
         hit.s = nextS;
         activeSeconds += delta;
         addedSecThisReq += delta;
       } else {
-        timeBuckets.push({ t: bucketTs, q: quizId, s: sec });
-        activeSeconds += sec;
-        addedSecThisReq += sec;
+        timeBuckets.push({ t: bucketTs, q: quizId, s: allow });
+        activeSeconds += allow;
+        addedSecThisReq += allow;
       }
     });
 
     // 控制單格在 Google Sheets 50,000 字元上限內（總 activeSeconds 永遠保留）
+    timeBuckets.sort((a, b) => (Number(a.t) || 0) - (Number(b.t) || 0));
     if (timeBuckets.length > 800) {
       timeBuckets.splice(0, timeBuckets.length - 800);
     }
@@ -926,16 +993,23 @@ function handleSyncActivity_(body) {
 
 function handleSyncBookmarks_(body) {
   const session = verifyToken_(body.token);
-  const bookmarks = Array.isArray(body.bookmarks)
-    ? body.bookmarks.map(x => String(x)).slice(0, 200)
-    : [];
+  if (!Array.isArray(body.bookmarks)) {
+    throw new Error('書籤資料格式錯誤');
+  }
+  const bookmarks = Array.from(new Set(
+    body.bookmarks.map(x => String(x === null || x === undefined ? '' : x).trim().slice(0, 64)).filter(Boolean)
+  )).slice(0, 200);
+  const bmJson = JSON.stringify(bookmarks);
+  if (bmJson.length > 45000) {
+    throw new Error('書籤資料過長，請精簡後再試');
+  }
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const userSheet = getSheetSafe_(ss, SHEET_NAMES.USERS);
     const userRow = findRowByColumn_(userSheet, 1, session.uid);
     if (!userRow) throw new Error('帳號不存在');
-    userSheet.getRange(userRow.rowIndex, 9).setValue(JSON.stringify(bookmarks));
+    userSheet.getRange(userRow.rowIndex, 9).setValue(bmJson);
     return { ok: true, bookmarks };
   });
 }
@@ -948,14 +1022,16 @@ function handleLogPractice_(body) {
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const logSheet = getSheetSafe_(ss, SHEET_NAMES.LOGS);
+    const correctNum = Number(body.correct);
+    const wrongNum = Number(body.wrong);
     logSheet.appendRow([
-      Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss'),
+      "'" + Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss'),
       session.uid,
       safeCellStr_(quizId),
       safeCellStr_(String(body.mode || 'practice').slice(0, 24)),
       safeCellStr_(String(body.scope || 'all').slice(0, 48)),
-      Math.max(0, Number(body.correct) || 0),
-      Math.max(0, Number(body.wrong) || 0)
+      Number.isFinite(correctNum) && correctNum > 0 ? Math.floor(correctNum) : 0,
+      Number.isFinite(wrongNum) && wrongNum > 0 ? Math.floor(wrongNum) : 0
     ]);
     return { ok: true };
   });
@@ -964,7 +1040,8 @@ function handleLogPractice_(body) {
 // ================= 4. 網站計數器、公開排行榜與站內彈窗 =================
 
 function incrementPageCounter_(ss, rawPageId) {
-  const pageId = String(rawPageId || 'create-by-hyj').trim().slice(0, 48) || 'create-by-hyj';
+  const candidate = String(rawPageId || 'create-by-hyj').trim().slice(0, 48) || 'create-by-hyj';
+  const pageId = (candidate === '_total' || !/^[a-zA-Z0-9._-]{1,48}$/.test(candidate)) ? 'create-by-hyj' : candidate;
   return withLock_(() => {
     const sheet = getSheetSafe_(ss, SHEET_NAMES.COUNTERS);
     const now = Date.now();
@@ -977,8 +1054,10 @@ function incrementPageCounter_(ss, rawPageId) {
     for (let i = 1; i < data.length; i++) {
       const pid = String(data[i][0] || '');
       if (pid === '_total') {
-        totalRowIdx = i + 1;
-        totalCount = Number(data[i][1]) || 0;
+        if (totalRowIdx === -1) {
+          totalRowIdx = i + 1;
+          totalCount = Number(data[i][1]) || 0;
+        }
       } else if (pid === pageId) {
         pageRowIdx = i + 1;
         pageCount = Number(data[i][1]) || 0;
@@ -990,8 +1069,11 @@ function incrementPageCounter_(ss, rawPageId) {
     if (totalRowIdx > 0) sheet.getRange(totalRowIdx, 2, 1, 2).setValues([[totalCount, now]]);
     else sheet.appendRow(['_total', totalCount, now]);
 
-    if (pageRowIdx > 0) sheet.getRange(pageRowIdx, 2, 1, 2).setValues([[pageCount, now]]);
-    else sheet.appendRow([pageId, pageCount, now]);
+    if (pageRowIdx > 0) {
+      sheet.getRange(pageRowIdx, 2, 1, 2).setValues([[pageCount, now]]);
+    } else if (data.length < 201) {
+      sheet.appendRow([safeCellStr_(pageId), pageCount, now]);
+    }
 
     return { totalViews: totalCount, pageViews: pageCount };
   });
@@ -1116,22 +1198,27 @@ function handleDismissNotice_(body) {
 
   return withLock_(() => {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const statsSheet = getSheetSafe_(ss, SHEET_NAMES.STATS);
-    const existing = findRowByColumn_(statsSheet, 1, session.uid);
-    let dismissed = existing ? safeParseJson_(existing.values[3], []) : [];
-    if (dismissed.indexOf(noticeId) === -1) dismissed.push(noticeId);
-    if (dismissed.length > 150) dismissed = dismissed.slice(-150);
-    const now = Date.now();
-    if (existing) {
-      statsSheet.getRange(existing.rowIndex, 4).setValue(JSON.stringify(dismissed));
-    } else {
-      statsSheet.appendRow([session.uid, '{}', '[]', JSON.stringify(dismissed), 0, 0, 0, 0, now]);
-    }
-
     const noticeSheet = getSheetSafe_(ss, SHEET_NAMES.NOTICES);
     const nRow = findRowByColumn_(noticeSheet, 1, noticeId);
+    if (!nRow) return { ok: true };
+
+    const statsSheet = getSheetSafe_(ss, SHEET_NAMES.STATS);
+    const existing = findRowByColumn_(statsSheet, 1, session.uid);
+    const rawDismissed = existing ? safeParseJson_(existing.values[3], []) : [];
+    let dismissed = Array.isArray(rawDismissed) ? rawDismissed : [];
+    if (dismissed.indexOf(noticeId) === -1) dismissed.push(noticeId);
+    if (dismissed.length > 150) dismissed = dismissed.slice(-150);
+    const dismissedJson = JSON.stringify(dismissed);
+    const now = Date.now();
+    if (existing) {
+      statsSheet.getRange(existing.rowIndex, 4).setValue(dismissedJson);
+    } else {
+      statsSheet.appendRow([session.uid, '{}', '[]', dismissedJson, 0, 0, 0, 0, now]);
+    }
+
     if (nRow) {
-      let readers = safeParseJson_(nRow.values[8], []);
+      const rawReaders = safeParseJson_(nRow.values[8], []);
+      let readers = Array.isArray(rawReaders) ? rawReaders : [];
       if (readers.indexOf(session.uid) === -1) {
         readers.push(session.uid);
         let readersJson = JSON.stringify(readers);
@@ -1163,6 +1250,7 @@ function computePublicLeaderboards_(ss, currentUid, includeAllRowsForAdmin) {
   const userProfiles = [];
   for (let i = 1; i < usersData.length; i++) {
     const u = rowToUserObj_(usersData[i]);
+    if (!u.userId) continue;
     const st = statsByUid[u.userId];
     userProfiles.push({
       userId: u.userId,
@@ -1179,6 +1267,7 @@ function computePublicLeaderboards_(ss, currentUid, includeAllRowsForAdmin) {
   for (let i = 1; i < lbRows.length; i++) {
     const row = lbRows[i];
     const cfg = rowToLeaderboardObj_(row);
+    if (!cfg.id) continue;
     if (!includeAllRowsForAdmin && !cfg.enabled) continue;
 
     // 開始前暫不開放或標記狀態；已結束仍可查看最終名次
@@ -1348,7 +1437,7 @@ function evalLeaderboardFormula_(formulaCfg, vars) {
   const aw = Number(f.accuracyMult !== undefined ? f.accuracyMult : 0) || 0;
   let base = vars.right * rw + vars.wrong * ww + vars.minutes * mw;
   if (aw > 0) base = base * ((vars.accuracy / 100) * aw);
-  return base;
+  return Number.isFinite(base) ? base : 0;
 }
 
 function parseAndEvalExpr_(raw, vars) {
@@ -1599,12 +1688,16 @@ function handleAdminUpdateUser_(body) {
       userSheet.getRange(userRow.rowIndex, 3).setValue(safeCellStr_(finalNickname));
     }
 
+    let nextRoleVal = null;
     if (body.role !== undefined) {
-      const nextRole = body.role === 'admin' ? 'admin' : 'user';
-      userSheet.getRange(userRow.rowIndex, 13).setValue(nextRole);
+      nextRoleVal = body.role === 'admin' ? 'admin' : 'user';
+      userSheet.getRange(userRow.rowIndex, 13).setValue(nextRoleVal);
+      if (nextRoleVal === 'user') {
+        userSheet.getRange(userRow.rowIndex, 14).setValue(JSON.stringify(DEFAULT_PERMISSIONS));
+      }
     }
-    if (body.permissions !== undefined && typeof body.permissions === 'object') {
-      const cleanPerms = normalizePermissions_(body.permissions);
+    if (body.permissions !== undefined && body.permissions !== null && typeof body.permissions === 'object' && !Array.isArray(body.permissions)) {
+      const cleanPerms = nextRoleVal === 'user' ? Object.assign({}, DEFAULT_PERMISSIONS) : normalizePermissions_(body.permissions);
       userSheet.getRange(userRow.rowIndex, 14).setValue(JSON.stringify(cleanPerms));
     }
 
@@ -1631,10 +1724,12 @@ function handleAdminUpdateUser_(body) {
 
 function handleAdminCreateNotice_(body) {
   const actor = verifyAdminPermission_(body.token, 'manageNotices', false);
-  const targetType = ['specific', 'guest', 'registered', 'all'].includes(body.targetType)
-    ? body.targetType
-    : 'all';
-  const targetUserIds = Array.isArray(body.targetUserIds) ? body.targetUserIds.map(String) : [];
+  if (!['specific', 'guest', 'registered', 'all'].includes(body.targetType)) {
+    throw new Error('無效的通知對象類型');
+  }
+  const targetType = body.targetType;
+  const targetUserIds = Array.isArray(body.targetUserIds) ? Array.from(new Set(body.targetUserIds.map(String).filter(Boolean))).slice(0, 500) : [];
+  if (JSON.stringify(targetUserIds).length > 45000) throw new Error('指定名單過長');
   if (targetType === 'specific' && targetUserIds.length === 0) {
     throw new Error('選擇「指定用戶」時至少須勾選一位使用者');
   }
@@ -1716,6 +1811,7 @@ function handleAdminListNotices_(body) {
   const rows = getSheetSafe_(ss, SHEET_NAMES.NOTICES).getDataRange().getValues();
   const notices = [];
   for (let i = rows.length - 1; i >= 1; i--) {
+    if (!String(rows[i][0] || '').trim()) continue;
     notices.push(rowToNoticeObj_(rows[i]));
   }
   return { ok: true, notices };
@@ -1755,12 +1851,19 @@ function handleAdminSaveLeaderboard_(body) {
   if (startAt && endAt && endAt <= startAt) {
     throw new Error('結束結算時間必須晚於開始統計時間');
   }
-  const scopes = Array.isArray(cfg.scopes) && cfg.scopes.length > 0 ? cfg.scopes.map(String) : ['all'];
-  const metricMode = ['time', 'answered', 'accuracy', 'right', 'weighted'].includes(cfg.metricMode)
-    ? cfg.metricMode
-    : 'weighted';
-  const formula = typeof cfg.formula === 'object' && cfg.formula ? cfg.formula : { rightWeight: 2, wrongWeight: 0, minuteWeight: 0 };
-  const minAnswered = Math.max(0, Number(cfg.minAnswered) || 0);
+  const scopes = Array.isArray(cfg.scopes) && cfg.scopes.length > 0 ? Array.from(new Set(cfg.scopes.map(s => String(s || '').trim().slice(0, 48)).filter(Boolean))).slice(0, 100) : ['all'];
+  if (!['time', 'answered', 'accuracy', 'right', 'weighted'].includes(cfg.metricMode)) {
+    throw new Error('無效的排行榜計分模式');
+  }
+  const metricMode = cfg.metricMode;
+  const formula = cfg.formula && typeof cfg.formula === 'object' && !Array.isArray(cfg.formula)
+    ? cfg.formula
+    : { rightWeight: 2, wrongWeight: 0, minuteWeight: 0 };
+  if (JSON.stringify(scopes).length > 45000 || JSON.stringify(formula).length > 45000) {
+    throw new Error('排行榜設定資料過長');
+  }
+  const minAnsweredRaw = Number(cfg.minAnswered);
+  const minAnswered = Number.isFinite(minAnsweredRaw) && minAnsweredRaw > 0 ? Math.floor(minAnsweredRaw) : 0;
   const includeAdmins = cfg.includeAdmins ? 'TRUE' : 'FALSE';
   const now = Date.now();
 
@@ -1770,7 +1873,7 @@ function handleAdminSaveLeaderboard_(body) {
     const existing = findRowByColumn_(sheet, 1, id);
     const createdAt = existing ? (Number(existing.values[10]) || now) : now;
     const sheetRowData = [
-      id, safeCellStr_(name), enabled, startAt, endAt, JSON.stringify(scopes),
+      safeCellStr_(id), safeCellStr_(name), enabled, startAt, endAt, JSON.stringify(scopes),
       metricMode, JSON.stringify(formula), minAnswered, includeAdmins, createdAt, now
     ];
     const outRowData = [
@@ -1809,8 +1912,9 @@ function handleAdminGetCounterStats_(body) {
     const pageId = String(data[i][0] || '');
     const count = Number(data[i][1]) || 0;
     const updatedAt = Number(data[i][2]) || 0;
-    if (pageId === '_total') totalViews = count;
-    else if (pageId) pages.push({ pageId, count, updatedAt });
+    if (pageId === '_total') {
+      if (totalViews === 0) totalViews = count;
+    } else if (pageId) pages.push({ pageId, count, updatedAt });
   }
   pages.sort((a, b) => b.count - a.count);
   return { ok: true, totalViews, pages };
@@ -1824,7 +1928,7 @@ function handleAdminLoadDataJson_(body) {
   const ghToken = getPropCached_('COADMIN_GITHUB_TOKEN');
   if (!ghToken) throw new Error('總管理員尚未開啟「協管員代發公告」橋接授權');
 
-  const res = UrlFetchApp.fetch(`https://api.github.com/repos/${GITHUB_OWNER_REPO}/contents/data.json?t=${Date.now()}`, {
+  const res = UrlFetchApp.fetch(`https://api.github.com/repos/${GITHUB_OWNER_REPO}/contents/data.json?ref=main&t=${Date.now()}`, {
     method: 'get',
     headers: { 'Authorization': `Bearer ${ghToken}`, 'User-Agent': 'HYJ-Admin-Sync' },
     muteHttpExceptions: true
@@ -1851,9 +1955,10 @@ function handleAdminCommitDataJson_(body) {
   }
   const ghToken = getPropCached_('COADMIN_GITHUB_TOKEN');
   if (!ghToken) throw new Error('總管理員尚未啟用協管員代發權限');
+  const commitMsg = String(body.commitMessage || `Co-admin (${actor.nickname}) update ${mode}`).replace(/[\r\n]+/g, ' ').trim().slice(0, 140) || `Co-admin update ${mode}`;
 
   return withLock_(() => {
-    const getRes = UrlFetchApp.fetch(`https://api.github.com/repos/${GITHUB_OWNER_REPO}/contents/data.json?t=${Date.now()}`, {
+    const getRes = UrlFetchApp.fetch(`https://api.github.com/repos/${GITHUB_OWNER_REPO}/contents/data.json?ref=main&t=${Date.now()}`, {
       method: 'get',
       headers: { 'Authorization': `Bearer ${ghToken}`, 'User-Agent': 'HYJ-Admin-Sync' },
       muteHttpExceptions: true
@@ -1883,7 +1988,7 @@ function handleAdminCommitDataJson_(body) {
         'User-Agent': 'HYJ-Admin-Sync'
       },
       payload: JSON.stringify({
-        message: String(body.commitMessage || `Co-admin (${actor.nickname}) update ${mode}`),
+        message: commitMsg,
         content: contentB64,
         sha: meta.sha,
         branch: 'main'
@@ -1900,8 +2005,8 @@ function handleAdminUploadImage_(body) {
   const ghToken = getPropCached_('COADMIN_GITHUB_TOKEN');
   if (!ghToken) throw new Error('總管理員尚未啟用協管員雲端橋接權限');
 
-  const base64 = String(body.base64 || '').trim();
-  if (!base64 || base64.length > 4 * 1024 * 1024) {
+  const base64 = String(body.base64 || '').replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '').replace(/\s+/g, '');
+  if (!base64 || base64.length > 4 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
     throw new Error('圖片資料無效或超過大小限制');
   }
   const rawName = String(body.fileName || '').replace(/[^a-zA-Z0-9._-]/g, '');
@@ -2106,7 +2211,8 @@ function verifyToken_(token) {
 
   const payloadBytes = Utilities.base64DecodeWebSafe(payloadB64);
   const payload = JSON.parse(Utilities.newBlob(payloadBytes).getDataAsString('UTF-8'));
-  if (!payload.uid || Date.now() > Number(payload.exp || 0)) {
+  const expMs = Number(payload.exp);
+  if (!payload.uid || !Number.isFinite(expMs) || Date.now() > expMs) {
     throw new Error('登入已過期，請重新登入');
   }
   return payload;
@@ -2223,9 +2329,13 @@ function round2_(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
+function isReservedKey_(key) {
+  return key === '__proto__' || key === 'constructor' || key === 'prototype';
+}
+
 function safeCellStr_(str) {
   const s = String(str === undefined || str === null ? '' : str);
-  return /^[=+\-@']/.test(s) ? ("'" + s) : s;
+  return /^[=+\-@\t\r\n']/.test(s) ? ("'" + s) : s;
 }
 
 function extractCursorIdx_(rawScope) {
@@ -2239,18 +2349,24 @@ function normalizeIdArray_(arr) {
   if (!Array.isArray(arr)) return [];
   const set = new Set();
   arr.forEach(v => {
-    if (v === null || v === undefined || typeof v === 'boolean') return;
-    const raw = typeof v === 'string' ? v.trim() : v;
+    if (v === null || v === undefined || typeof v === 'boolean' || typeof v === 'object') return;
+    const raw = typeof v === 'string' ? v.trim().slice(0, 48) : v;
     if (raw === '') return;
     const n = Number(raw);
-    if (!Number.isNaN(n) && Number.isFinite(n)) set.add(n);
+    if (Number.isFinite(n)) set.add(n);
     else if (typeof raw === 'string') set.add(raw);
   });
-  return Array.from(set).sort((a, b) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b))));
+  return Array.from(set).sort((a, b) => {
+    const an = typeof a === 'number';
+    const bn = typeof b === 'number';
+    if (an && bn) return a - b;
+    if (an !== bn) return an ? -1 : 1;
+    return String(a).localeCompare(String(b));
+  });
 }
 
 function unionIds_(a, b) {
-  return normalizeIdArray_([...(a || []), ...(b || [])]);
+  return normalizeIdArray_([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]);
 }
 
 function safeParseJson_(raw, fallback) {
@@ -2399,7 +2515,7 @@ function resolveOwnerSpaceAccess_(token, ss) {
 
 function wrapDriveError_(err) {
   const msg = String((err && err.message) || err || '');
-  if (/permission|auth|DriveApp|scope|insufficient|403|401/i.test(msg)) {
+  if (/permission|unauthorized|unauthenticated|insufficient.*scope|oauth|DriveApp\.get|status\s*40[13]|HTTP\s*40[13]/i.test(msg)) {
     return new Error('尚未完成 Google 雲端硬碟授權：請至 Apps Script 貼上最新版 UserSyncBackend.gs，先執行一次「setupOwnerSpace」並同意授權，再「部署 → 管理部署作業 → 建立新版本」重新部署。（原始訊息：' + msg + '）');
   }
   return err instanceof Error ? err : new Error(msg);
@@ -2541,28 +2657,80 @@ function normalizeOwnerSpaceAttachments_(rawArr) {
 
 function sanitizeOwnerSpaceHtml_(raw) {
   let str = String(raw || '');
-  str = str.replace(/<(script|style|noscript|noembed|xmp|iframe|object|embed|applet|form|base|meta|link|template|svg|math)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
-  str = str.replace(/<\/?(script|style|noscript|noembed|xmp|iframe|object|embed|applet|form|base|meta|link|template|svg|math)\b[^>]*>/gi, '');
-  // 移除事件屬性（含斜線分隔如 <img/onerror=...>）與不安全 data-*／id 屬性（保留合法 data-drive-id）
-  str = str.replace(/([\s/])(on[a-z]+|srcdoc|formaction|id)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '$1');
-  str = str.replace(/([\s/])data-(?!drive-id\s*=\s*["'][A-Za-z0-9_-]{10,120}["'])[a-z0-9_-]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '$1');
-  const normUrlVal = (v) => String(v || '')
-    .replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCharCode(parseInt(h, 16) || 32))
-    .replace(/&#([0-9]+);?/g, (_, d) => String.fromCharCode(parseInt(d, 10) || 32))
-    .replace(/[\u0000-\u0020]+/g, '');
-  str = str.replace(/\b(href|xlink:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi, (m, attr, q1, q2, q3) => {
-    const val = q1 !== undefined ? q1 : (q2 !== undefined ? q2 : (q3 || ''));
-    const norm = normUrlVal(val);
-    const lowAttr = attr.toLowerCase();
-    if (lowAttr === 'src') {
-      if (/^(javascript|vbscript):/i.test(norm)) return 'src=""';
-      if (/^data:/i.test(norm) && !/^data:image\/(png|jpe?g|gif|webp);/i.test(norm)) return 'src=""';
-      return m;
+  let prev = '';
+  while (str !== prev) {
+    prev = str;
+    str = str.replace(/<!--[\s\S]*?-->/g, '');
+    str = str.replace(/<(script|style|noscript|noembed|xmp|iframe|object|embed|applet|form|base|meta|link|template|svg|math|video|audio)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  }
+  const ALLOWED_TAGS = new Set([
+    'p', 'br', 'div', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'strike',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote',
+    'a', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'code', 'pre', 'mark', 'sup', 'sub', 'font'
+  ]);
+  const ALLOWED_ATTRS = new Set(['href', 'src', 'alt', 'title', 'class', 'data-drive-id', 'colspan', 'rowspan', 'target', 'rel', 'loading', 'color', 'size', 'style']);
+  const isSafeUrl = (u, allowDataImg) => {
+    const clean = String(u || '')
+      .replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCharCode(parseInt(h, 16) || 32))
+      .replace(/&#([0-9]+);?/g, (_, d) => String.fromCharCode(parseInt(d, 10) || 32))
+      .replace(/[\u0000-\u0020]+/g, '');
+    if (!clean) return false;
+    if (/^(javascript|vbscript):/i.test(clean)) return false;
+    if (/^data:/i.test(clean)) return Boolean(allowDataImg && /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(clean));
+    if (/^(https?:\/\/|\.{0,2}\/|#)/i.test(clean)) return true;
+    return !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean);
+  };
+  return str.replace(/<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g, (_, slash, rawTag, rawAttrs) => {
+    const tag = rawTag.toLowerCase();
+    if (!ALLOWED_TAGS.has(tag)) return '';
+    if (slash) return (tag === 'br' || tag === 'hr' || tag === 'img') ? '' : `</${tag}>`;
+    const keptAttrs = [];
+    const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    let m;
+    while ((m = attrRe.exec(rawAttrs || '')) !== null) {
+      const aname = m[1].toLowerCase();
+      if (!ALLOWED_ATTRS.has(aname) || aname.startsWith('on')) continue;
+      const aval = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : ''));
+      if (aname === 'href') {
+        if (!isSafeUrl(aval, false)) continue;
+      } else if (aname === 'src') {
+        if (!isSafeUrl(aval, true)) continue;
+      } else if (aname === 'data-drive-id') {
+        if (!isValidDriveFileId_(aval)) continue;
+      } else if (aname === 'size') {
+        if (tag !== 'font' || !/^[1-7]$/.test(aval)) continue;
+      } else if (aname === 'style') {
+        const safeProps = [];
+        aval.split(';').forEach(decl => {
+          const idx = decl.indexOf(':');
+          if (idx <= 0) return;
+          const k = decl.slice(0, idx).trim().toLowerCase();
+          const v = decl.slice(idx + 1).trim();
+          if (['color', 'background-color', 'font-weight', 'font-style', 'font-size', 'text-align', 'text-decoration', 'text-decoration-line'].includes(k)
+              && !/url\s*\(|expression\s*\(|@import|[<>]/i.test(v)) {
+            safeProps.push(`${k}:${v}`);
+          }
+        });
+        if (!safeProps.length) continue;
+        keptAttrs.push(`style="${safeProps.join(';').replace(/"/g, '&quot;')}"`);
+        continue;
+      } else if (aname === 'colspan' || aname === 'rowspan') {
+        if (!/^\d{1,2}$/.test(aval)) continue;
+      } else if (aname === 'target') {
+        keptAttrs.push('target="_blank"');
+        continue;
+      } else if (aname === 'rel') {
+        keptAttrs.push('rel="noopener noreferrer"');
+        continue;
+      }
+      keptAttrs.push(`${aname}="${String(aval).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}"`);
     }
-    if (/^(javascript|vbscript|data):/i.test(norm)) return attr + '="#"';
-    return m;
+    if (tag === 'a') {
+      if (!keptAttrs.some(x => x.startsWith('target='))) keptAttrs.push('target="_blank"');
+      if (!keptAttrs.some(x => x.startsWith('rel='))) keptAttrs.push('rel="noopener noreferrer"');
+    }
+    return `<${tag}${keptAttrs.length ? ' ' + keptAttrs.join(' ') : ''}${(tag === 'br' || tag === 'hr' || tag === 'img') ? ' /' : ''}>`;
   });
-  return str;
 }
 
 function extractDriveFileIdsFromPost_(post) {
@@ -2572,8 +2740,8 @@ function extractDriveFileIdsFromPost_(post) {
     if (isValidDriveFileId_(clean)) ids.add(clean);
   };
   const scanUrl = (url) => {
-    const s = String(url || '');
-    if (!/drive\.google\.com|lh3\.googleusercontent\.com/i.test(s)) return;
+    const s = String(url || '').replace(/&amp;/gi, '&');
+    if (!/drive\.google\.com|drive\.usercontent\.google\.com|docs\.google\.com|lh3\.googleusercontent\.com/i.test(s)) return;
     let m = s.match(/[?&]id=([a-zA-Z0-9_-]{10,120})/);
     if (m && m[1]) addId(m[1]);
     m = s.match(/\/d\/([a-zA-Z0-9_-]{10,120})/);
@@ -2584,8 +2752,8 @@ function extractDriveFileIdsFromPost_(post) {
       if (a && a.fileId) addId(a.fileId);
     });
   }
-  const content = String((post && post.content) || '');
-  const matches = content.match(/https?:\/\/(?:drive\.google\.com|lh3\.googleusercontent\.com)\/[^\s"'<>)]+/gi) || [];
+  const content = String((post && post.content) || '').replace(/&amp;/gi, '&');
+  const matches = content.match(/(?:https?:)?\/\/(?:drive\.google\.com|drive\.usercontent\.google\.com|docs\.google\.com|lh3\.googleusercontent\.com)\/[^\s"'<>)]+/gi) || [];
   matches.forEach(scanUrl);
   const attrMatches = content.match(/data-drive-id\s*=\s*["']([a-zA-Z0-9_-]{10,120})["']/gi) || [];
   attrMatches.forEach(am => {
@@ -2596,8 +2764,8 @@ function extractDriveFileIdsFromPost_(post) {
 }
 
 function rowToOwnerSpacePostObj_(row, includeAudience) {
-  const visibilityRaw = String(row[5] || 'all_allowed');
-  const visibility = ['owner_only', 'all_allowed', 'selected'].includes(visibilityRaw) ? visibilityRaw : 'all_allowed';
+  const visibilityRaw = String(row[5] || 'owner_only');
+  const visibility = ['owner_only', 'all_allowed', 'selected'].includes(visibilityRaw) ? visibilityRaw : 'owner_only';
   const obj = {
     itemId: String(row[0] || ''),
     title: String(row[1] || ''),
@@ -2759,9 +2927,11 @@ function handleOwnerSpaceSavePost_(body) {
   const content = sanitizeOwnerSpaceHtml_(raw.content || '');
   const category = String(raw.category || '').trim().slice(0, 24);
   const pinned = raw.pinned ? 'TRUE' : 'FALSE';
-  const visibility = ['owner_only', 'all_allowed', 'selected'].includes(raw.visibility)
-    ? raw.visibility
-    : 'all_allowed';
+  const visInput = raw.visibility !== undefined ? String(raw.visibility) : 'all_allowed';
+  if (!['owner_only', 'all_allowed', 'selected'].includes(visInput)) {
+    throw new Error('無效的可見權限設定');
+  }
+  const visibility = visInput;
   const allowedUserIds = Array.isArray(raw.allowedUserIds)
     ? Array.from(new Set(raw.allowedUserIds.map(x => String(x || '').trim()).filter(Boolean))).slice(0, 500)
     : [];
@@ -3046,18 +3216,30 @@ function handleOwnerSpaceUploadChunk_(body) {
     throw new Error('分片資料無效或超過單片大小上限');
   }
   const contentRange = String(body.contentRange || '').trim();
-  if (!/^bytes\s+\d+-\d+\/\d+$/.test(contentRange)) {
+  const crMatch = contentRange.match(/^bytes (\d+)-(\d+)\/(\d+)$/);
+  if (!crMatch) {
     throw new Error('分片範圍標頭格式錯誤');
   }
-  const contentType = String(body.contentType || 'application/octet-stream').trim().slice(0, 120) || 'application/octet-stream';
+  const crStart = Number(crMatch[1]);
+  const crEnd = Number(crMatch[2]);
+  const crTotal = Number(crMatch[3]);
+  if (!Number.isSafeInteger(crStart) || !Number.isSafeInteger(crEnd) || !Number.isSafeInteger(crTotal)
+      || crStart < 0 || crEnd < crStart || crEnd >= crTotal || crTotal > OWNER_SPACE_MAX_FILE_BYTES) {
+    throw new Error('分片範圍數值無效或超過檔案大小上限');
+  }
+  const contentType = String(body.contentType || 'application/octet-stream').replace(/[\r\n]/g, '').trim().slice(0, 120) || 'application/octet-stream';
 
   try {
     const bytes = Utilities.base64Decode(chunkBase64);
+    if (bytes.length !== (crEnd - crStart + 1)) {
+      throw new Error('分片資料長度與 Content-Range 不符');
+    }
     const putRes = UrlFetchApp.fetch(uploadUrl, {
       method: 'put',
       contentType,
       headers: { 'Content-Range': contentRange },
       payload: bytes,
+      followRedirects: false,
       muteHttpExceptions: true
     });
     const code = putRes.getResponseCode();
@@ -3086,7 +3268,7 @@ function handleOwnerSpaceUploadChunk_(body) {
         status: code,
         file: buildDriveAttachmentObj_(file, {
           name: body.fileName || meta.name,
-          mimeType: contentType || meta.mimeType,
+          mimeType: body.contentType ? contentType : (meta.mimeType || contentType),
           size: Number(meta.size) || Number(body.fileSize) || 0
         })
       };
@@ -3111,6 +3293,9 @@ function handleOwnerSpaceFinalizeUpload_(body) {
     const cfg = loadOwnerSpaceConfig_(ss);
     const folder = getOrCreateOwnerSpaceFolder_(ss, cfg);
     const file = DriveApp.getFileById(fileId);
+    if (file.isTrashed()) {
+      throw new Error('檔案已被移至垃圾桶');
+    }
     if (!isFileInFolder_(file, folder.getId())) {
       throw new Error('安全驗證失敗：此檔案不屬於版主小空間資料夾');
     }

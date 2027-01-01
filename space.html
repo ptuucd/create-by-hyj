@@ -688,7 +688,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="./hyj-sync.js?v=11"></script>
+  <script src="./hyj-sync.js?v=12"></script>
   <script>
     const THEMES = {
       blue: { primary: '#2563eb', hover: '#1d4ed8', soft: '#dbeafe', text: '#1d4ed8', header: '#0f172a', bg: '#f8fafc' },
@@ -1018,9 +1018,22 @@
           const name = attr.name.toLowerCase();
           const val = String(attr.value || '');
           const normUrl = val.replace(/[\u0000-\u0020]+/g, '');
-          if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction' || name === 'id'
+          if (name.startsWith('on') || ['srcdoc', 'formaction', 'id', 'srcset', 'poster', 'data', 'background', 'action', 'ping', 'usemap'].includes(name)
               || (name.startsWith('data-') && !(el.tagName === 'IMG' && name === 'data-drive-id'))) {
             el.removeAttribute(attr.name);
+            return;
+          }
+          if (name === 'style') {
+            const safeProps = [];
+            ['color', 'backgroundColor', 'fontWeight', 'fontStyle', 'fontSize', 'textAlign', 'textDecoration'].forEach(prop => {
+              const v = el.style[prop];
+              if (v && !/url\s*\(|expression\s*\(|@import/i.test(v)) {
+                const cssKey = prop.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
+                safeProps.push(`${cssKey}:${v}`);
+              }
+            });
+            if (safeProps.length) el.setAttribute('style', safeProps.join(';'));
+            else el.removeAttribute('style');
           }
           if ((name === 'href' || name === 'xlink:href') && /^(javascript|vbscript|data):/i.test(normUrl)) {
             el.removeAttribute(attr.name);
@@ -1442,6 +1455,7 @@
       } else {
         editorEl.appendChild(a);
       }
+      saveEditorSelection();
     }
     function triggerInlineImg() {
       saveEditorSelection();
@@ -1470,6 +1484,7 @@
         e.preventDefault();
         const cleanHtml = formatRichHtml(htmlData, false);
         document.execCommand('insertHTML', false, cleanHtml);
+        saveEditorSelection();
       }
     });
 
@@ -1856,9 +1871,12 @@
       }
     }
 
+    let pinningSpacePostId = '';
     async function togglePinSpacePost(itemId) {
+      if (pinningSpacePostId) return;
       const post = ((spaceState && spaceState.posts) || []).find(p => p.itemId === itemId);
       if (!post) return;
+      pinningSpacePostId = itemId;
       try {
         await callSpaceApi('ownerSpaceSavePost', {
           post: Object.assign({}, post, { pinned: !post.pinned })
@@ -1867,6 +1885,8 @@
         await loadSpaceState();
       } catch (err) {
         alert('更新置頂失敗：' + err.message);
+      } finally {
+        pinningSpacePostId = '';
       }
     }
 
@@ -2039,7 +2059,7 @@
     }
 
     function openLightbox(src, alt, driveId) {
-      if (!src || !/^(https?:\/\/|data:image\/)/i.test(src)) return;
+      if (!src || !/^(https?:\/\/|data:image\/(png|jpe?g|gif|webp);)/i.test(src)) return;
       const img = document.getElementById('lightbox-img');
       const fid = String(driveId || '').trim();
       let fbStep = 0;
@@ -2064,6 +2084,7 @@
 
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
+        if (['hyj-auth-modal', 'hyj-lb-modal', 'hyj-notice-modal'].some(id => { const el = document.getElementById(id); return el && el.style.display === 'flex'; })) return;
         if (document.getElementById('img-lightbox').style.display === 'flex') {
           closeLightbox();
           return;

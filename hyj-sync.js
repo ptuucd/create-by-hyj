@@ -37,6 +37,10 @@
     attachedQuiz: null,
     hasLocalInteraction: false,
     dirtyQueue: {},
+    inFlightProgress: {},
+    sessionEpoch: 0,
+    bookmarkRev: 0,
+    lastVerifyEmailUserId: '',
     debounceTimers: {},
     listeners: [],
     modalInjected: false,
@@ -47,6 +51,7 @@
     authCloseTimer: null,
     gisLoaded: false,
     gisInitialized: false,
+    gisClientId: '',
     gisLoadingPromise: null,
     otpCooldownTimer: null,
     otpCooldownSec: 0,
@@ -74,7 +79,10 @@
       const raw = localStorage.getItem(key);
       if (!raw) return fallback;
       const val = JSON.parse(raw);
-      return val !== null && val !== undefined ? val : fallback;
+      if (val === null || val === undefined) return fallback;
+      if (Array.isArray(fallback) && !Array.isArray(val)) return fallback;
+      if (fallback && typeof fallback === 'object' && !Array.isArray(fallback) && (typeof val !== 'object' || Array.isArray(val))) return fallback;
+      return val;
     } catch (e) {
       return fallback;
     }
@@ -87,7 +95,7 @@
   }
 
   function escapeHtml(str) {
-    return String(str || '').replace(/[&<>"']/g, m => ({
+    return String(str === null || str === undefined ? '' : str).replace(/[&<>"']/g, m => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[m]));
   }
@@ -770,16 +778,20 @@
     if (!Array.isArray(arr)) return [];
     const set = new Set();
     arr.forEach(v => {
-      if (v === null || v === undefined || typeof v === 'boolean') return;
+      if (v === null || v === undefined || typeof v === 'boolean' || typeof v === 'object') return;
       const raw = typeof v === 'string' ? v.trim() : v;
       if (raw === '') return;
       const n = Number(raw);
-      if (!Number.isNaN(n) && Number.isFinite(n)) set.add(n);
+      if (Number.isFinite(n)) set.add(n);
       else if (typeof raw === 'string') set.add(raw);
     });
-    return Array.from(set).sort((a, b) =>
-      typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b))
-    );
+    return Array.from(set).sort((a, b) => {
+      const an = typeof a === 'number';
+      const bn = typeof b === 'number';
+      if (an && bn) return a - b;
+      if (an !== bn) return an ? -1 : 1;
+      return String(a).localeCompare(String(b));
+    });
   }
 
   function encodeCursor(cursor) {
@@ -813,12 +825,13 @@
     if (!url || typeof url !== 'string') return '';
     try {
       const parsed = new URL(url, global.location.href);
-      if (!/ptuucd\.github\.io$/i.test(parsed.hostname) && parsed.hostname !== global.location.hostname) {
+      const host = String(parsed.hostname || '').toLowerCase();
+      if (host !== 'ptuucd.github.io' && host !== String(global.location.hostname || '').toLowerCase()) {
         return '';
       }
       const parts = parsed.pathname.split('/').filter(Boolean);
       if (parts.length === 0) return '';
-      if (parts[0] === 'create-by-hyj') return '';
+      if (parts[0] === 'create-by-hyj' || parts[0].endsWith('.html')) return '';
       return parts[0];
     } catch (e) {
       return '';
@@ -843,17 +856,19 @@
     const sess = safeReadJson(KEYS.SESSION, null);
     if (!sess || !sess.token || !sess.user) return null;
     if (sess.expiresAt && Date.now() > Number(sess.expiresAt)) {
-      localStorage.removeItem(KEYS.SESSION);
+      try { localStorage.removeItem(KEYS.SESSION); } catch (e) {}
       return null;
     }
     return sess;
   }
 
   function saveSession(token, user, silent = false) {
+    const prevSess = state.session;
+    const preserveExp = Boolean(prevSess && prevSess.token === token && prevSess.expiresAt && Number(prevSess.expiresAt) > Date.now());
     const sess = {
       token,
       user,
-      expiresAt: Date.now() + 29 * 24 * 60 * 60 * 1000
+      expiresAt: preserveExp ? Number(prevSess.expiresAt) : (Date.now() + 29 * 24 * 60 * 60 * 1000)
     };
     state.session = sess;
     safeWriteJson(KEYS.SESSION, sess);
@@ -875,7 +890,9 @@
       clearTimeout(state.activityTimer);
       state.activityTimer = null;
     }
+    state.sessionEpoch++;
     state.dirtyQueue = {};
+    state.inFlightProgress = {};
     state.pendingEvents = [];
     state.pendingTimeSlices = [];
     state.lastTouchTs = 0;
@@ -891,6 +908,7 @@
       state.noticesQueue = [];
       state.shownNoticeIds.clear();
       state.hasLocalInteraction = false;
+      state.lastVerifyEmailUserId = '';
       [
         KEYS.PROGRESS,
         KEYS.LOCAL_DONE,
@@ -961,6 +979,9 @@
     if (!state.apiUrl) {
       throw new Error('管理員尚未設定會員同步資料庫網址');
     }
+    if (!/^https:\/\//i.test(state.apiUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(state.apiUrl)) {
+      throw new Error('會員同步網址必須使用安全的 HTTPS 協定');
+    }
     const fetchOpts = {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -982,7 +1003,7 @@
     }
     if (!data || !data.ok) {
       const msg = (data && data.error) || '雲端請求失敗';
-      if (/(登入憑證|登入已過期|帳號不存在|請重新登入)/.test(msg)) {
+      if (/(登入憑證|登入已過期|帳號不存在|請重新登入)/.test(msg) && !/(Google 憑證驗證失敗)/.test(msg)) {
         clearSession(false);
       }
       throw new Error(msg);
@@ -1097,11 +1118,15 @@
     }
     if (isBookmarksDirty()) {
       if (state.session && state.apiUrl) {
+        const rev = state.bookmarkRev;
+        const epoch = state.sessionEpoch;
         callApi({
           action: 'syncBookmarks',
           token: state.session.token,
           bookmarks: localArr
-        }).then(() => setBookmarksDirty(false)).catch(() => {});
+        }).then(() => {
+          if (state.sessionEpoch === epoch && state.bookmarkRev === rev) setBookmarksDirty(false);
+        }).catch(() => {});
       }
       return localArr;
     }
@@ -1121,6 +1146,7 @@
     checkedIds.forEach(qid => {
       if (state.attachedQuiz && state.attachedQuiz.quizId === qid && typeof state.attachedQuiz.getSnapshot === 'function') {
         const liveSnap = state.attachedQuiz.getSnapshot();
+        if (!liveSnap || typeof liveSnap !== 'object') return;
         const wrongIds = normalizeIds(liveSnap.wrongIds);
         const doneIds = normalizeIds(liveSnap.doneIds);
         const lastVisitedAt = Math.max(liveSnap.lastVisitedAt || 0, Number(visitMap[qid]) || 0);
@@ -1197,7 +1223,7 @@
           doneIds: normalizeIds([...(prev.doneIds || []), ...(item.doneIds || [])]),
           totalQuestions: Math.max(Number(prev.totalQuestions) || 0, Number(item.totalQuestions) || 0),
           attemptCount: Math.max(Number(prev.attemptCount) || 0, (item.doneIds || []).length),
-          lastScope: item.lastScope || prev.lastScope || '',
+          lastScope: (!item.lastScope || (prev.lastScope && decodeCursor(item.lastScope).idx === 0 && decodeCursor(prev.lastScope).idx > 0)) ? (prev.lastScope || item.lastScope || '') : item.lastScope,
           lastVisitedAt: Math.max(Number(prev.lastVisitedAt) || 0, Number(item.lastVisitedAt) || 0),
           updatedAt: Math.max(Number(prev.updatedAt) || 0, Number(item.updatedAt) || 0)
         };
@@ -1224,6 +1250,7 @@
       const localPrev = prevMap[qid];
       const hasPendingLocal = !forceOverwrite && (
         Boolean(state.dirtyQueue[qid]) ||
+        Boolean(state.inFlightProgress[qid]) ||
         Boolean(
           state.attachedQuiz &&
           state.attachedQuiz.quizId === qid &&
@@ -1284,12 +1311,14 @@
 
     let finalMap = Object.assign({}, cloudProgress || {});
     if (mergeItems.length > 0 && state.session) {
+      const epoch = state.sessionEpoch;
       try {
         const res = await callApi({
           action: 'syncProgress',
           token: state.session.token,
           items: mergeItems
         });
+        if (state.sessionEpoch !== epoch) return;
         if (res.saved) {
           finalMap = Object.assign(finalMap, res.saved);
           applyCloudToLocalStorage(finalMap, true, false);
@@ -1300,10 +1329,12 @@
 
   async function pullAllProgress(forceCursorRestore = false) {
     if (!state.session || !state.apiUrl) return null;
+    const epoch = state.sessionEpoch;
     state.syncState = 'syncing';
     updateBadgeUI();
     try {
       const res = await callApi({ action: 'getProgress', token: state.session.token });
+      if (state.sessionEpoch !== epoch || !state.session) return null;
       if (res.user) {
         saveSession(state.session.token, res.user);
       }
@@ -1400,6 +1431,7 @@
       clearTimeout(state.debounceTimers[quizId]);
     }
     if (immediate) {
+      delete state.debounceTimers[quizId];
       flushActivity(Boolean(payload.keepalive));
       return flushQuizProgress(quizId, Boolean(payload.keepalive));
     } else {
@@ -1413,7 +1445,9 @@
     const pending = state.dirtyQueue[quizId];
     if (!pending || !state.session || !state.apiUrl) return true;
     const reqToken = state.session.token;
+    const epoch = state.sessionEpoch;
     delete state.dirtyQueue[quizId];
+    state.inFlightProgress[quizId] = (state.inFlightProgress[quizId] || 0) + 1;
     state.syncState = 'syncing';
     updateBadgeUI();
 
@@ -1424,7 +1458,7 @@
         items: [pending]
       }, { keepalive });
 
-      if (state.session && state.session.token === reqToken && res.saved && res.saved[quizId]) {
+      if (state.sessionEpoch === epoch && state.session && state.session.token === reqToken && res.saved && res.saved[quizId]) {
         const curLocal = state.progressMap[quizId];
         const noNewerLocal = !state.dirtyQueue[quizId] && (
           !curLocal ||
@@ -1435,17 +1469,26 @@
           safeWriteJson(KEYS.PROGRESS, state.progressMap);
         }
       }
-      state.syncState = Object.keys(state.dirtyQueue).length > 0 ? 'syncing' : 'synced';
-      updateBadgeUI();
-      notifyListeners();
+      if (state.sessionEpoch === epoch) {
+        state.syncState = Object.keys(state.dirtyQueue).length > 0 ? 'syncing' : 'synced';
+        updateBadgeUI();
+        notifyListeners();
+      }
       return true;
     } catch (e) {
-      if (state.session && state.session.token === reqToken && !state.dirtyQueue[quizId]) {
+      if (state.sessionEpoch === epoch && state.session && state.session.token === reqToken && !state.dirtyQueue[quizId]) {
         state.dirtyQueue[quizId] = pending;
       }
-      state.syncState = state.session ? 'error' : 'idle';
-      updateBadgeUI();
+      if (state.sessionEpoch === epoch) {
+        state.syncState = state.session ? 'error' : 'idle';
+        updateBadgeUI();
+      }
       return false;
+    } finally {
+      if (state.inFlightProgress[quizId]) {
+        state.inFlightProgress[quizId]--;
+        if (state.inFlightProgress[quizId] <= 0) delete state.inFlightProgress[quizId];
+      }
     }
   }
 
@@ -1460,6 +1503,7 @@
       last.sec = Math.min(300, last.sec + sec);
     } else {
       state.pendingTimeSlices.push({ quizId, sec, ts: bucketTs });
+      if (state.pendingTimeSlices.length > 60) state.pendingTimeSlices = state.pendingTimeSlices.slice(-60);
     }
   }
 
@@ -1478,7 +1522,8 @@
     state.lastTouchTs = now;
 
     // 核心規則 6：若超過 3 分鐘未動，連這 3 分鐘內也完全捨棄不計算，暫停後重新起算
-    if (gap > IDLE_CUTOFF_MS || gap <= 0) {
+    if (gap === 0) return;
+    if (gap > IDLE_CUTOFF_MS || gap < 0) {
       state.confirmedMs = 0;
       return;
     }
@@ -1496,7 +1541,8 @@
     if (state.trackerBound) return;
     state.trackerBound = true;
     let lastMouseScroll = 0;
-    const onInteract = () => recordActiveInteraction(Date.now());
+    const isOwnUi = (e) => e && e.target && typeof e.target.closest === 'function' && Boolean(e.target.closest('.hyj-auth-backdrop, .hyj-sync-dock'));
+    const onInteract = (e) => { if (!isOwnUi(e)) recordActiveInteraction(Date.now()); };
     const onThrottled = () => {
       const now = Date.now();
       if (now - lastMouseScroll >= 1000) {
@@ -1531,6 +1577,7 @@
       mode: String(payload.mode || 'quiz'),
       ts: now
     });
+    if (state.pendingEvents.length > 120) state.pendingEvents = state.pendingEvents.slice(-120);
     if (state.session && state.apiUrl) {
       if (state.pendingEvents.length >= 8) {
         flushActivity(false);
@@ -1549,6 +1596,7 @@
     if (state.pendingEvents.length === 0 && state.pendingTimeSlices.length === 0) return;
 
     const reqToken = state.session.token;
+    const epoch = state.sessionEpoch;
     const events = state.pendingEvents.splice(0, state.pendingEvents.length);
     const timeSlices = state.pendingTimeSlices.splice(0, state.pendingTimeSlices.length);
     try {
@@ -1558,12 +1606,12 @@
         events,
         timeSlices
       }, { keepalive });
-      if (res.stats && state.session && state.session.token === reqToken && state.session.user) {
+      if (state.sessionEpoch === epoch && res.stats && state.session && state.session.token === reqToken && state.session.user) {
         state.session.user.stats = res.stats;
         safeWriteJson(KEYS.SESSION, state.session);
       }
     } catch (e) {
-      if (state.session && state.session.token === reqToken) {
+      if (state.sessionEpoch === epoch && state.session && state.session.token === reqToken) {
         state.pendingEvents = events.concat(state.pendingEvents).slice(-120);
         state.pendingTimeSlices = timeSlices.concat(state.pendingTimeSlices).slice(-60);
       }
@@ -1579,6 +1627,7 @@
     const keys = Object.keys(state.dirtyQueue);
     if (keys.length === 0 || !state.session || !state.apiUrl) return;
     const reqToken = state.session.token;
+    const epoch = state.sessionEpoch;
     const sentByKey = {};
     keys.forEach(k => { sentByKey[k] = state.dirtyQueue[k]; });
     const items = keys.map(k => sentByKey[k]);
@@ -1594,7 +1643,7 @@
       token: reqToken,
       items
     }, { keepalive: true }).catch(() => {
-      if (state.session && state.session.token === reqToken) {
+      if (state.sessionEpoch === epoch && state.session && state.session.token === reqToken) {
         keys.forEach(k => {
           if (!state.dirtyQueue[k]) state.dirtyQueue[k] = sentByKey[k];
         });
@@ -1635,7 +1684,8 @@
         fetchPlatformState(false).catch(() => {});
         const curPos = snap.cursor ? (snap.cursor.idx + 1) : 1;
         const total = snap.cursor && snap.cursor.deckLen ? snap.cursor.deckLen : snap.totalQuestions;
-        showToast(total ? `✅ 已立即同步至雲端（目前第 ${curPos} / ${total} 題）` : '✅ 已立即同步至雲端！');
+        const clampedPos = total ? Math.min(curPos, total) : curPos;
+        showToast(total ? `✅ 已立即同步至雲端（目前第 ${clampedPos} / ${total} 題）` : '✅ 已立即同步至雲端！');
         return true;
       } else {
         // 先沖刷尚未上傳的本地進度，避免「立即同步」拉取覆寫掉未送出的作答紀錄
@@ -1648,7 +1698,7 @@
         await fetchPlatformState(false);
         if (hasQuiz && map[state.attachedQuiz.quizId]) {
           const cur = decodeCursor(map[state.attachedQuiz.quizId].lastScope);
-          showToast(cur && cur.deckLen ? `✅ 已從雲端同步最新進度（第 ${cur.idx + 1} / ${cur.deckLen} 題）` : '✅ 已從雲端拉取最新進度！');
+          showToast(cur && cur.deckLen ? `✅ 已從雲端同步最新進度（第 ${Math.min(cur.idx + 1, cur.deckLen)} / ${cur.deckLen} 題）` : '✅ 已從雲端拉取最新進度！');
         } else {
           showToast(`✅ 已從雲端同步完成（共 ${Object.keys(map).length} 科紀錄）`);
         }
@@ -1697,6 +1747,8 @@
     const clean = Array.from(new Set((Array.isArray(bookmarks) ? bookmarks : []).map(String)));
     safeWriteJson(KEYS.BOOKMARKS, clean);
     if (!state.session || !state.apiUrl) return;
+    const rev = ++state.bookmarkRev;
+    const epoch = state.sessionEpoch;
     setBookmarksDirty(true);
     try {
       await callApi({
@@ -1704,7 +1756,7 @@
         token: state.session.token,
         bookmarks: clean
       });
-      setBookmarksDirty(false);
+      if (state.sessionEpoch === epoch && state.bookmarkRev === rev) setBookmarksDirty(false);
     } catch (e) {}
   }
 
@@ -1723,6 +1775,7 @@
   async function fetchPlatformState(countHit = false, includeProgress = false) {
     if (!state.apiUrl) return null;
     const reqToken = state.session ? state.session.token : '';
+    const epoch = state.sessionEpoch;
     try {
       const res = await callApi({
         action: 'getPlatformState',
@@ -1732,7 +1785,7 @@
       });
 
       const curToken = state.session ? state.session.token : '';
-      const sameSession = curToken === reqToken;
+      const sameSession = curToken === reqToken && state.sessionEpoch === epoch;
 
       // Token 已過期時立即清除過期登入態，避免假已登入又一直收到訪客彈窗
       if (res.tokenExpired && reqToken && sameSession) {
@@ -2018,7 +2071,7 @@
     const style = document.createElement('style');
     style.textContent = `
       .hyj-sync-dock {
-        position: fixed; right: 14px; bottom: 14px; z-index: 9990;
+        position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 9990;
         display: inline-flex; align-items: center; gap: 5px;
         background: rgba(15, 23, 42, 0.94); backdrop-filter: blur(8px);
         padding: 5px; border-radius: 999px; border: 1px solid #334155;
@@ -2049,7 +2102,7 @@
       .hyj-sync-dot.busy { background: #f59e0b; }
       .hyj-sync-dot.err { background: #ef4444; }
       .hyj-sync-toast {
-        position: fixed; right: 16px; bottom: 68px; z-index: 9991;
+        position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 10010;
         background: #0f172a; color: #f8fafc; padding: 9px 14px; border-radius: 10px;
         font-size: 13px; font-weight: 500; box-shadow: 0 10px 24px rgba(0,0,0,0.25);
         border: 1px solid #334155; max-width: calc(100vw - 32px); display: none;
@@ -2061,7 +2114,7 @@
         font-family: system-ui, -apple-system, sans-serif;
       }
       .hyj-auth-card {
-        background: #fff; color: #1e293b; width: 100%; max-width: 450px; max-height: 92vh;
+        background: #fff; color: #1e293b; width: 100%; max-width: 450px; max-height: 92dvh;
         overflow-y: auto; overflow-x: hidden; border-radius: 16px; padding: 24px; position: relative;
         box-shadow: 0 24px 48px rgba(0,0,0,0.25); box-sizing: border-box;
       }
@@ -2095,6 +2148,7 @@
       }
       .hyj-fg input:focus { outline: none; border-color: #2563eb; }
       .hyj-row { display: flex; gap: 8px; align-items: stretch; }
+      .hyj-row input { min-width: 0; flex: 1; }
       .hyj-btn {
         background: #2563eb; color: #fff; border: none; border-radius: 8px; padding: 9px 14px;
         font-size: 13.5px; font-weight: 600; cursor: pointer; font-family: inherit; transition: 0.15s;
@@ -2141,7 +2195,7 @@
         .hyj-lb-top3 { grid-template-columns: 1fr; }
         .hyj-auth-card { padding: 18px 16px; }
         .hyj-auth-tab { font-size: 12px; padding: 7px 4px; }
-        .hyj-sync-dock { right: 8px; bottom: 8px; padding: 4px; gap: 3px; max-width: calc(100vw - 16px); }
+        .hyj-sync-dock { right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); padding: 4px; gap: 3px; max-width: calc(100vw - 16px); overflow-x: auto; }
         .hyj-sync-pill, .hyj-sync-now-btn, .hyj-sync-lb-btn { padding: 6px 8px; font-size: 11.5px; gap: 4px; }
         .hyj-dock-toggle { padding: 6px 7px; font-size: 11.5px; }
       }
@@ -2374,6 +2428,7 @@
       setAuthLoading(true, '正在驗證帳號與密碼，請稍候...');
       try {
         await loginWithEmail(email, pwd);
+        document.getElementById('hyj-login-pwd').value = '';
         renderAuthModalState();
         setProfileStatus('登入成功！', '#16a34a');
         if (state.authCloseTimer) clearTimeout(state.authCloseTimer);
@@ -2427,10 +2482,15 @@
       const otp = document.getElementById('hyj-reg-otp').value.trim();
       const nickname = document.getElementById('hyj-reg-nick').value.trim();
       const password = document.getElementById('hyj-reg-pwd').value;
+      if (!email || !/^\d{6}$/.test(otp) || password.length < 6) {
+        return setAuthStatus('請輸入有效 Email、6 位數驗證碼與至少 6 碼密碼', '#dc2626');
+      }
       btn.disabled = true;
       setAuthLoading(true, '正在驗證註冊資料與建立帳號，請稍候...');
       try {
         await registerWithOtp({ email, otp, nickname, password });
+        document.getElementById('hyj-reg-otp').value = '';
+        document.getElementById('hyj-reg-pwd').value = '';
         renderAuthModalState();
         setProfileStatus('註冊成功！已自動登入。', '#16a34a');
         if (state.authCloseTimer) clearTimeout(state.authCloseTimer);
@@ -2448,10 +2508,15 @@
       const email = document.getElementById('hyj-rst-email').value.trim();
       const otp = document.getElementById('hyj-rst-otp').value.trim();
       const newPassword = document.getElementById('hyj-rst-pwd').value;
+      if (!email || !/^\d{6}$/.test(otp) || newPassword.length < 6) {
+        return setAuthStatus('請輸入有效 Email、6 位數驗證碼與至少 6 碼新密碼', '#dc2626');
+      }
       btn.disabled = true;
       setAuthLoading(true, '正在驗證並重設密碼，請稍候...');
       try {
         await resetPasswordWithOtp({ email, otp, newPassword });
+        document.getElementById('hyj-rst-otp').value = '';
+        document.getElementById('hyj-rst-pwd').value = '';
         modal.querySelector('.hyj-auth-tab[data-tab="login"]').click();
         document.getElementById('hyj-login-email').value = email;
         setAuthStatus('密碼已重設成功！請使用新密碼登入。', '#16a34a');
@@ -2515,6 +2580,10 @@
     };
 
     document.getElementById('hyj-logout-btn').onclick = () => {
+      ['hyj-login-pwd', 'hyj-reg-otp', 'hyj-reg-pwd', 'hyj-rst-otp', 'hyj-rst-pwd', 'hyj-prof-verify-otp'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
       logout();
       renderAuthModalState();
     };
@@ -2522,7 +2591,12 @@
     [
       ['hyj-login-email', 'hyj-login-submit'],
       ['hyj-login-pwd', 'hyj-login-submit'],
+      ['hyj-reg-email', 'hyj-reg-submit'],
+      ['hyj-reg-otp', 'hyj-reg-submit'],
+      ['hyj-reg-nick', 'hyj-reg-submit'],
       ['hyj-reg-pwd', 'hyj-reg-submit'],
+      ['hyj-rst-email', 'hyj-rst-submit'],
+      ['hyj-rst-otp', 'hyj-rst-submit'],
       ['hyj-rst-pwd', 'hyj-rst-submit'],
       ['hyj-prof-nick-input', 'hyj-prof-nick-save'],
       ['hyj-prof-verify-otp', 'hyj-prof-verify-submit']
@@ -2530,7 +2604,7 @@
       const inp = document.getElementById(inputId);
       if (inp) {
         inp.addEventListener('keydown', e => {
-          if (e.key === 'Enter') {
+          if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             const targetBtn = document.getElementById(btnId);
             if (targetBtn && !targetBtn.disabled) targetBtn.click();
@@ -2601,14 +2675,28 @@
     if (state.gisLoadingPromise) return state.gisLoadingPromise;
     state.gisLoadingPromise = new Promise((resolve, reject) => {
       const s = document.createElement('script');
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        state.gisLoadingPromise = null;
+        try { s.remove(); } catch (e) {}
+        reject(new Error('載入 Google 登入元件逾時'));
+      }, 12000);
       s.src = 'https://accounts.google.com/gsi/client';
       s.async = true;
       s.defer = true;
       s.onload = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         state.gisLoaded = true;
         resolve();
       };
       s.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         state.gisLoadingPromise = null;
         try { s.remove(); } catch (e) {}
         reject(new Error('無法載入 Google 登入元件'));
@@ -2641,7 +2729,7 @@
 
     try {
       await ensureGisLoaded();
-      if (!state.gisInitialized) {
+      if (!state.gisInitialized || state.gisClientId !== state.googleClientId) {
         global.google.accounts.id.initialize({
           client_id: state.googleClientId,
           callback: async (resp) => {
@@ -2661,6 +2749,7 @@
           }
         });
         state.gisInitialized = true;
+        state.gisClientId = state.googleClientId;
       }
       slot.innerHTML = '';
       const cardEl = slot.closest('.hyj-auth-card');
@@ -2698,7 +2787,7 @@
       loggedInEl.style.display = 'block';
       guestEl.style.display = 'none';
       const nick = u.nickname || '使用者';
-      document.getElementById('hyj-prof-avatar').textContent = nick.slice(0, 1).toUpperCase();
+      document.getElementById('hyj-prof-avatar').textContent = (Array.from(nick)[0] || 'U').toUpperCase();
       document.getElementById('hyj-user-name-display').textContent = nick;
       document.getElementById('hyj-user-email-display').textContent = u.email || '';
       document.getElementById('hyj-prof-nick-input').value = nick;
@@ -2804,7 +2893,7 @@
           <div class="hyj-lb-podium r${i + 1}">
             <div style="font-size:12px;font-weight:800;color:#475569;">${medals[i]}</div>
             <div style="font-size:15px;font-weight:800;color:#0f172a;margin:4px 0 2px;word-break:break-word;">${escapeHtml(row.nickname)}</div>
-            <div style="font-size:14px;font-weight:700;color:#2563eb;">${row.score} ${escapeHtml(lb.unitLabel)}</div>
+            <div style="font-size:14px;font-weight:700;color:#2563eb;">${escapeHtml(row.score)} ${escapeHtml(lb.unitLabel)}</div>
           </div>
         `;
       }).join('')}</div>`;
@@ -2814,9 +2903,9 @@
     if (state.session && state.session.user) {
       if (lb.myRank) {
         if (lb.myRank.rank <= 3) {
-          myRankHtml = `<div class="hyj-lb-myrank">🎉 你目前排名 <strong>第 ${lb.myRank.rank} 名</strong>（共 ${lb.myRank.totalParticipants} 人參與），目前成績 <strong>${lb.myRank.score} ${escapeHtml(lb.unitLabel)}</strong>！</div>`;
+          myRankHtml = `<div class="hyj-lb-myrank">🎉 你目前排名 <strong>第 ${escapeHtml(lb.myRank.rank)} 名</strong>（共 ${escapeHtml(lb.myRank.totalParticipants)} 人參與），目前成績 <strong>${escapeHtml(lb.myRank.score)} ${escapeHtml(lb.unitLabel)}</strong>！</div>`;
         } else {
-          myRankHtml = `<div class="hyj-lb-myrank">📍 你目前排名 <strong>第 ${lb.myRank.rank} 名</strong>（共 ${lb.myRank.totalParticipants} 人參與，目前 <strong>${lb.myRank.score} ${escapeHtml(lb.unitLabel)}</strong>），距離前一名（第 ${lb.myRank.rank - 1} 名）還差 <strong>${lb.myRank.diffToPrev} ${escapeHtml(lb.unitLabel)}</strong>！</div>`;
+          myRankHtml = `<div class="hyj-lb-myrank">📍 你目前排名 <strong>第 ${escapeHtml(lb.myRank.rank)} 名</strong>（共 ${escapeHtml(lb.myRank.totalParticipants)} 人參與，目前 <strong>${escapeHtml(lb.myRank.score)} ${escapeHtml(lb.unitLabel)}</strong>），距離前一名（第 ${escapeHtml((Number(lb.myRank.rank) || 1) - 1)} 名）還差 <strong>${escapeHtml(lb.myRank.diffToPrev)} ${escapeHtml(lb.unitLabel)}</strong>！</div>`;
         }
       } else {
         myRankHtml = `<div class="hyj-lb-myrank" style="background:#f8fafc;border-color:#e2e8f0;color:#475569;">💡 你在此榜單尚無有效計分紀錄（共 ${lb.totalParticipants} 人在榜；錯題重作與重複刷同一題不會重複加分）。</div>`;
@@ -2829,7 +2918,7 @@
       ${tabsHtml}
       <div style="font-size:12px;color:#64748b;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
         <span>📌 狀態：<strong>${escapeHtml(lb.statusText || '進行中')}</strong>｜期間：${escapeHtml(periodText)}</span>
-        <span>參與人數：${lb.totalParticipants} 人</span>
+        <span>參與人數：${escapeHtml(lb.totalParticipants)} 人</span>
       </div>
       ${top3Html}
       ${myRankHtml}
@@ -3000,23 +3089,27 @@
 
       const entry = state.progressMap[quizId];
       if (entry && typeof opts.onCloudUpdate === 'function') {
-        opts.onCloudUpdate(entry, {
-          cursor: decodeCursor(entry.lastScope),
-          allowCursorRestore: !state.hasLocalInteraction
-        });
+        try {
+          opts.onCloudUpdate(entry, {
+            cursor: decodeCursor(entry.lastScope),
+            allowCursorRestore: !state.hasLocalInteraction
+          });
+        } catch (e) {}
       } else if (!state.session && typeof opts.onCloudUpdate === 'function') {
         const localSnap = readLocalKnownSnapshot(quizId);
         if (localSnap && (localSnap.wrongIds.length > 0 || localSnap.doneIds.length > 0 || (localSnap.cursor && localSnap.cursor.idx > 0))) {
-          opts.onCloudUpdate({
-            wrongIds: localSnap.wrongIds,
-            doneIds: localSnap.doneIds,
-            totalQuestions: localSnap.totalQuestions,
-            lastScope: localSnap.cursor ? encodeCursor(localSnap.cursor) : '',
-            lastVisitedAt: localSnap.lastVisitedAt
-          }, {
-            cursor: localSnap.cursor,
-            allowCursorRestore: !state.hasLocalInteraction
-          });
+          try {
+            opts.onCloudUpdate({
+              wrongIds: localSnap.wrongIds,
+              doneIds: localSnap.doneIds,
+              totalQuestions: localSnap.totalQuestions,
+              lastScope: localSnap.cursor ? encodeCursor(localSnap.cursor) : '',
+              lastVisitedAt: localSnap.lastVisitedAt
+            }, {
+              cursor: localSnap.cursor,
+              allowCursorRestore: !state.hasLocalInteraction
+            });
+          } catch (e) {}
         }
       }
     }
