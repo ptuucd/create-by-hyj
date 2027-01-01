@@ -847,7 +847,7 @@ public final class GamificationSheets {
         ghCol.addView(ghTitle);
 
         TextView ghSub = new TextView(activity);
-        ghSub.setText((isAdmin ? "👑 管理員無限抽模式" : ("目前擁有 🎟️ " + tickets + " 張抽獎券"))
+        ghSub.setText((isAdmin ? "👑 總管理員無限抽模式" : ("目前擁有 🎟️ " + tickets + " 張抽獎券"))
                 + " · 圖鑑 " + GamificationManager.getUnlockedLootCount(activity)
                 + "/" + GamificationManager.BLIND_BOX_POOL.length);
         ghSub.setTextColor(Color.parseColor("#FDE68A"));

@@ -50,9 +50,11 @@ public final class EEPetManager {
     private static final String KEY_COMPANION_SNAP_RIGHT = "pet_companion_snap_right";
     private static final String KEY_COMPANION_Y_RATIO = "pet_companion_y_ratio";
 
-    // Verified website admin account session state (synced live from ptuucd.github.io WebView)
-    private static final String KEY_ADMIN_ACTIVE = "pet_admin_session_active";
-    private static final String KEY_ADMIN_LABEL = "pet_admin_session_label";
+    // Verified website head-admin (owner) session state (synced live from ptuucd.github.io WebView)
+    private static final String KEY_ADMIN_ACTIVE = "pet_owner_session_active";
+    private static final String KEY_ADMIN_LABEL = "pet_owner_session_label";
+    private static final String LEGACY_KEY_ADMIN_ACTIVE = "pet_admin_session_active";
+    private static final String LEGACY_KEY_ADMIN_LABEL = "pet_admin_session_label";
 
     public static final int MAX_LEVEL = 15;
     public static final int MAX_BACKDROP_ID = 20; // 1..10 Lv.1-10, 11..15 blind-box exclusive, 16..20 Lv.11-15
@@ -832,7 +834,7 @@ public final class EEPetManager {
     }
 
     /**
-     * Syncs verified website admin login status from https://ptuucd.github.io/* WebView.
+     * Syncs verified website head-admin (owner) login status from https://ptuucd.github.io/* WebView.
      */
     public static void setAdminSession(Context ctx, boolean active, String label) {
         synchronized (STATE_LOCK) {
@@ -841,6 +843,8 @@ public final class EEPetManager {
             if (cleanLabel.length() > 24) cleanLabel = cleanLabel.substring(0, 24);
             ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
+                    .remove(LEGACY_KEY_ADMIN_ACTIVE)
+                    .remove(LEGACY_KEY_ADMIN_LABEL)
                     .putBoolean(KEY_ADMIN_ACTIVE, active)
                     .putString(KEY_ADMIN_LABEL, cleanLabel)
                     .apply();
@@ -865,9 +869,9 @@ public final class EEPetManager {
             try {
                 String lbl = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .getString(KEY_ADMIN_LABEL, "");
-                return (lbl == null || lbl.trim().isEmpty()) ? "管理員" : lbl.trim();
+                return (lbl == null || lbl.trim().isEmpty()) ? "總管理員" : lbl.trim();
             } catch (Throwable ignored) {
-                return "管理員";
+                return "總管理員";
             }
         }
     }

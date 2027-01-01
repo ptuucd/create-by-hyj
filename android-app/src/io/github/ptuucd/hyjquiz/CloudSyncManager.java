@@ -234,8 +234,9 @@ public final class CloudSyncManager {
         autoSaveListener = (sharedPreferences, key) -> {
             if (SUPPRESS_AUTO_UPLOAD_DEPTH.get() > 0) return;
             if (key == null) return;
-            // Ignore admin session keys, local photo vault, and high-frequency per-second study timer flushes
+            // Ignore head-admin session keys, local photo vault, and high-frequency per-second study timer flushes
             if ("pet_admin_session_active".equals(key) || "pet_admin_session_label".equals(key)
+                    || "pet_owner_session_active".equals(key) || "pet_owner_session_label".equals(key)
                     || "photo_vault_json".equals(key)
                     || "daily_seconds_json".equals(key) || "total_seconds_all_time".equals(key)) {
                 return;

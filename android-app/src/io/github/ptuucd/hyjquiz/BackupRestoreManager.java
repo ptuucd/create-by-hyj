@@ -91,7 +91,9 @@ public final class BackupRestoreManager {
     static {
         EXCLUDED_KEYS.put("hyj_ee_pet_prefs", new HashSet<>(Arrays.asList(
                 "pet_admin_session_active",
-                "pet_admin_session_label"
+                "pet_admin_session_label",
+                "pet_owner_session_active",
+                "pet_owner_session_label"
         )));
         EXCLUDED_KEYS.put("hyj_study_hub_prefs", new HashSet<>(Collections.singletonList(
                 "photo_vault_json"
@@ -666,7 +668,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "1.9.6");
+        root.put("appVersion", appVersion != null ? appVersion : "1.9.7");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);

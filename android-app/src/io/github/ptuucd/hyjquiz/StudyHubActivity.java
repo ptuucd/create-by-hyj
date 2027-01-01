@@ -1753,7 +1753,7 @@ public class StudyHubActivity extends Activity {
         head.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
-        title.setText("🛡️ 管理員專屬・寵物經驗控制");
+        title.setText("👑 總管理員專屬・寵物經驗控制");
         title.setTextColor(Color.parseColor(darkMode ? "#99F6E4" : "#0F766E"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1987,7 +1987,7 @@ public class StudyHubActivity extends Activity {
 
     private void applyAdminCoinDelta(int delta) {
         if (!EEPetManager.isAdminSession(this)) {
-            Toast.makeText(this, "僅管理員帳號可使用此功能", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "僅總管理員帳號可使用此功能", Toast.LENGTH_SHORT).show();
             renderActiveTab();
             return;
         }
@@ -2003,7 +2003,7 @@ public class StudyHubActivity extends Activity {
 
     private void applyAdminBossStrike(int damage, boolean instantKill) {
         if (!EEPetManager.isAdminSession(this)) {
-            Toast.makeText(this, "僅管理員帳號可使用此功能", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "僅總管理員帳號可使用此功能", Toast.LENGTH_SHORT).show();
             renderActiveTab();
             return;
         }
@@ -2022,7 +2022,7 @@ public class StudyHubActivity extends Activity {
 
     private void applyAdminExpDelta(int delta) {
         if (!EEPetManager.isAdminSession(this)) {
-            Toast.makeText(this, "僅管理員帳號可使用此功能", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "僅總管理員帳號可使用此功能", Toast.LENGTH_SHORT).show();
             renderActiveTab();
             return;
         }
@@ -2034,11 +2034,11 @@ public class StudyHubActivity extends Activity {
         boolean leveledUp = after.level > prevLevel;
         if (delta > 0) {
             lastPetQuote = leveledUp
-                    ? ("🎉 管理員注能成功！進化為 Lv." + after.level + " " + after.stageTitle + " ⚡")
-                    : ("⚡ 管理員注能 ＋" + delta + " EXP！目前總計 " + after.totalExp + " EXP");
+                    ? ("🎉 總管理員注能成功！進化為 Lv." + after.level + " " + after.stageTitle + " ⚡")
+                    : ("⚡ 總管理員注能 ＋" + delta + " EXP！目前總計 " + after.totalExp + " EXP");
             if (petViewRef != null) petViewRef.triggerCelebration();
         } else {
-            lastPetQuote = "🛡️ 管理員已調整經驗值（目前總計 " + after.totalExp + " EXP）";
+            lastPetQuote = "👑 總管理員已調整經驗值（目前總計 " + after.totalExp + " EXP）";
             if (petViewRef != null) petViewRef.triggerReaction(EEPetView.REACTION_WRONG);
         }
         refreshPetLiveViews(true);
