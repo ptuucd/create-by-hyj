@@ -178,7 +178,7 @@ public final class OnlineArcadeSheets {
         LinearLayout root = makeRoot(activity, dark);
         root.addView(makeHandle(activity, dark));
         root.addView(makeHeader(activity, dark, "🐉 全服段考世界王共鬥",
-                "無每日次數限制・答題累積攻擊次數・限定外觀僅限 App 內領取"));
+                "作答自動扣血・分開統計網頁／App 傷害・討伐獎勵限前 5 名領取"));
 
         ScrollView sc = new ScrollView(activity);
         final LinearLayout body = new LinearLayout(activity);
@@ -239,15 +239,62 @@ public final class OnlineArcadeSheets {
         hpLp.topMargin = dp(activity, 6);
         hero.addView(hpTv, hpLp);
 
+        // Source Damage Split Pills (Web vs App)
+        LinearLayout splitRow = new LinearLayout(activity);
+        splitRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = dp(activity, 10);
+
+        final TextView totalWebTv = new TextView(activity);
+        totalWebTv.setText("🌐 網頁 0 HP");
+        totalWebTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.4f);
+        totalWebTv.setTypeface(Typeface.DEFAULT_BOLD);
+        totalWebTv.setTextColor(Color.parseColor("#E2E8F0"));
+        totalWebTv.setGravity(Gravity.CENTER);
+        totalWebTv.setPadding(dp(activity, 8), dp(activity, 6), dp(activity, 8), dp(activity, 6));
+        GradientDrawable swBg = new GradientDrawable();
+        swBg.setCornerRadius(dp(activity, 10));
+        swBg.setColor(Color.parseColor("#24FFFFFF"));
+        totalWebTv.setBackground(swBg);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        swLp.rightMargin = dp(activity, 6);
+        splitRow.addView(totalWebTv, swLp);
+
+        final TextView totalAppTv = new TextView(activity);
+        totalAppTv.setText("📱 App 0 HP");
+        totalAppTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.4f);
+        totalAppTv.setTypeface(Typeface.DEFAULT_BOLD);
+        totalAppTv.setTextColor(Color.parseColor("#FDE68A"));
+        totalAppTv.setGravity(Gravity.CENTER);
+        totalAppTv.setPadding(dp(activity, 8), dp(activity, 6), dp(activity, 8), dp(activity, 6));
+        GradientDrawable saBg = new GradientDrawable();
+        saBg.setCornerRadius(dp(activity, 10));
+        saBg.setColor(Color.parseColor("#33F59E0B"));
+        totalAppTv.setBackground(saBg);
+        splitRow.addView(totalAppTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hero.addView(splitRow, srLp);
+
         final TextView myStatTv = new TextView(activity);
         myStatTv.setTextColor(Color.parseColor("#E2E8F0"));
-        myStatTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
+        myStatTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.6f);
         myStatTv.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams msLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        msLp.topMargin = dp(activity, 6);
+        msLp.topMargin = dp(activity, 8);
         hero.addView(myStatTv, msLp);
         body.addView(hero);
+
+        // Rank & Top-5 Eligibility Banner
+        final TextView rankBannerTv = new TextView(activity);
+        rankBannerTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+        rankBannerTv.setTypeface(Typeface.DEFAULT_BOLD);
+        rankBannerTv.setPadding(dp(activity, 12), dp(activity, 9), dp(activity, 12), dp(activity, 9));
+        rankBannerTv.setText("⏳ 讀取你的排名與領獎資格…");
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rbLp.topMargin = dp(activity, 10);
+        body.addView(rankBannerTv, rbLp);
 
         final TextView msgTv = new TextView(activity);
         msgTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -261,27 +308,20 @@ public final class OnlineArcadeSheets {
         msgTv.setVisibility(View.GONE);
         LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        msgLp.topMargin = dp(activity, 10);
+        msgLp.topMargin = dp(activity, 8);
         body.addView(msgTv, msgLp);
 
-        final Button atkBtn = makeFullButton(activity, "⚔️ 轟擊全服世界王", "#DC2626");
-        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 46));
-        aLp.topMargin = dp(activity, 10);
-        body.addView(atkBtn, aLp);
-
-        final Button burstBtn = makeFullButton(activity, "⚡ 全部連擊", "#B45309");
-        burstBtn.setVisibility(View.GONE);
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 44));
-        bLp.topMargin = dp(activity, 8);
-        body.addView(burstBtn, bLp);
-
-        final Button claimBtn = makeFullButton(activity, "🎁 領取帳號綁定獎勵（App 專屬）", "#059669");
+        final Button claimBtn = makeFullButton(activity, "🎁 領取前 5 名討伐獎勵（App 專屬）", "#059669");
         LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 46));
-        clLp.topMargin = dp(activity, 8);
+        clLp.topMargin = dp(activity, 10);
         body.addView(claimBtn, clLp);
+
+        final Button refreshBtn = makeFullButton(activity, "🔄 刷新血量與貢獻榜", dark ? "#334155" : "#475569");
+        LinearLayout.LayoutParams rfLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 40));
+        rfLp.topMargin = dp(activity, 8);
+        body.addView(refreshBtn, rfLp);
 
         final LinearLayout contribBox = new LinearLayout(activity);
         contribBox.setOrientation(LinearLayout.VERTICAL);
@@ -291,12 +331,12 @@ public final class OnlineArcadeSheets {
         body.addView(contribBox, cbLp);
 
         final TextView rewardNote = new TextView(activity);
-        rewardNote.setText("📖 活動規則（無每日次數限制）\n"
-                + "• 答題即獲攻擊次數：每答 1 題自動 +1 次攻擊機會（Web／App 共用帳號答題數）。\n"
-                + "• 傷害加成：網頁版每擊固定 50 HP；App 版依 EE 電寶等級加成（50 + (等級-1) × 10，Lv.15 每擊 190 HP）。\n"
-                + "• 全服血條：Lv.1 為 100,000 HP，每討伐 1 次升階 +20,000 HP，當階參與者皆獲討伐 bonus（+300 幣／+2 券／+120 EXP／+4 碎片）。\n"
-                + "• 獨家獎勵：「🐉 世界王霸主聖輪」背飾（無法抽取／購買）＋ 稱號「全服屠龍者」，僅限 Android App 內領取！");
-        rewardNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        rewardNote.setText("📖 活動規則（作答自動扣血・無須手動點擊）\n"
+                + "• 答題即自動扣血：每答 1 題自動對世界王造成傷害，並分開統計網頁與 App 傷害來源。\n"
+                + "• 傷害加成：網頁版每題固定 50 HP；App 版依 EE 電寶等級加成（50 + (等級-1) × 10，Lv.15 每題 190 HP）。\n"
+                + "• 全服血條：Lv.1 為 100,000 HP，每討伐 1 次升階 +20,000 HP。\n"
+                + "• 前 5 名限定獎勵：擊倒世界王時，僅「傷害貢獻榜前 5 名」且參與該階者可獲得獎勵（+300 幣／+2 券／+120 EXP／+4 碎片）、背飾「🐉 世界王霸主聖輪」與稱號「全服屠龍者」，限 Android App 領取！");
+        rewardNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.4f);
         rewardNote.setLineSpacing(dp(activity, 2), 1.0f);
         rewardNote.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
         LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(
@@ -306,94 +346,6 @@ public final class OnlineArcadeSheets {
 
         final Runnable[] renderRef = new Runnable[1];
         final OnlineArcadeManager.WorldBossResult[] lastRes = {null};
-        final int[] burstCountRef = {1};
-        renderRef[0] = () -> {
-            OnlineArcadeManager.WorldBossResult res = lastRes[0];
-            if (res == null) return;
-            titleTv.setText("🐉 Lv." + res.tier + " " + res.name);
-            subTv.setText("全服已討伐 " + res.defeatedCount + " 次 · 累計攻擊 " + res.totalHits + " 擊");
-            float textPct = Math.max(0f, Math.min(1f, res.currentHp / (float) Math.max(1, res.maxHp)));
-            float barPct = Math.max(res.currentHp > 0 ? 0.01f : 0f, textPct);
-            ((LinearLayout.LayoutParams) hpFill.getLayoutParams()).weight = barPct;
-            ((LinearLayout.LayoutParams) hpRest.getLayoutParams()).weight = Math.max(0f, 1f - barPct);
-            hpTrack.requestLayout();
-            hpTv.setText(String.format(Locale.US, "HP %,d / %,d (%.1f%%)", res.currentHp, res.maxHp, textPct * 100f));
-
-            boolean loggedIn = OnlineArcadeManager.isLoggedIn(activity) && !res.tokenExpired;
-            boolean isQuizMode = "quiz_charges".equals(res.mode);
-            if (!OnlineArcadeManager.isLoggedIn(activity)) {
-                myStatTv.setText("尚未登入帳號（請先回首頁登入以綁定答題次數與獎勵）");
-                atkBtn.setEnabled(false);
-                atkBtn.setAlpha(0.55f);
-                atkBtn.setText("🔒 請先回首頁登入帳號");
-                burstBtn.setVisibility(View.GONE);
-            } else if (res.tokenExpired) {
-                myStatTv.setText("🔑 登入憑證已過期，請回首頁重新登入帳號");
-                atkBtn.setEnabled(false);
-                atkBtn.setAlpha(0.55f);
-                atkBtn.setText("🔑 登入已過期，請重新登入");
-                burstBtn.setVisibility(View.GONE);
-            } else if (isQuizMode) {
-                myStatTv.setText(String.format(Locale.US,
-                        "我的累計傷害 %,d · 可用 %d 次（答題 %,d / 已打 %,d）· Lv.%d 每擊 %d HP",
-                        res.myDamage, res.availableHits, res.totalAnswered, res.totalHitsUsed,
-                        res.viewerPetLevel, res.appDamagePerHit));
-                boolean canAtk = res.availableHits > 0;
-                atkBtn.setEnabled(canAtk);
-                atkBtn.setAlpha(canAtk ? 1f : 0.55f);
-                atkBtn.setText(canAtk
-                        ? String.format(Locale.US, "⚔️ 轟擊世界王 (-%d HP · 可用 %d 次)", res.appDamagePerHit, res.availableHits)
-                        : "📚 先去答題累積攻擊次數（0）");
-                if (res.availableHits >= 2) {
-                    int bCount = Math.min(res.availableHits, Math.max(1, res.maxBurstHits));
-                    burstCountRef[0] = bCount;
-                    burstBtn.setVisibility(View.VISIBLE);
-                    burstBtn.setEnabled(true);
-                    burstBtn.setAlpha(1f);
-                    burstBtn.setText(String.format(Locale.US, "⚡ 連擊 ×%d（-%,d HP）", bCount, bCount * res.appDamagePerHit));
-                } else {
-                    burstBtn.setVisibility(View.GONE);
-                }
-            } else {
-                // Backward compatibility while backend is still on v11
-                int lim = Math.max(1, res.appDailyLimit);
-                myStatTv.setText(String.format(Locale.US, "我的累計傷害 %,d · 今日 App 攻擊 %d / %d 次",
-                        res.myDamage, res.myAppHitsToday, lim));
-                boolean canAtk = res.myAppHitsToday < lim;
-                atkBtn.setEnabled(canAtk);
-                atkBtn.setAlpha(canAtk ? 1f : 0.55f);
-                atkBtn.setText(canAtk
-                        ? ("⚔️ 轟擊世界王 (" + res.myAppHitsToday + "/" + lim + ")")
-                        : "✅ 今日 App 攻擊已滿 (" + res.myAppHitsToday + "/" + lim + ")");
-                burstBtn.setVisibility(View.GONE);
-            }
-
-            claimBtn.setEnabled(loggedIn && res.hasPendingReward);
-            claimBtn.setAlpha(loggedIn && res.hasPendingReward ? 1f : 0.48f);
-            claimBtn.setText(res.hasPendingReward && res.pendingReward != null
-                    ? ("🎁 立即領取綁定獎勵（" + res.pendingReward.describeShort() + "）")
-                    : "🎁 目前無待領取獎勵（參與攻擊即可解鎖）");
-
-            contribBox.removeAllViews();
-            TextView ct = new TextView(activity);
-            ct.setText("🏆 傷害貢獻榜 Top 10");
-            ct.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            ct.setTypeface(Typeface.DEFAULT_BOLD);
-            ct.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
-            contribBox.addView(ct);
-            if (res.topContributors.isEmpty()) {
-                contribBox.addView(makeHintText(activity, dark, "尚未有人造成傷害，搶先開第一炮！"));
-            } else {
-                for (OnlineArcadeManager.WorldBossContrib c : res.topContributors) {
-                    TextView row = new TextView(activity);
-                    row.setText(String.format(Locale.US, "#%d  %s   —   %,d 傷害", c.rank, c.nickname, c.totalDamage));
-                    row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
-                    row.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#334155"));
-                    row.setPadding(dp(activity, 4), dp(activity, 4), dp(activity, 4), dp(activity, 4));
-                    contribBox.addView(row);
-                }
-            }
-        };
 
         final Runnable reload = () -> OnlineArcadeManager.fetchWorldBossStateAsync(activity, res -> {
             if (activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) return;
@@ -407,25 +359,241 @@ public final class OnlineArcadeSheets {
             renderRef[0].run();
         });
 
-        final java.util.function.IntConsumer doAttack = count -> {
-            atkBtn.setEnabled(false);
-            burstBtn.setEnabled(false);
-            OnlineArcadeManager.attackWorldBossAsync(activity, count, res -> {
+        // Owner-Only World Boss Control Panel (backend enforces strict email-bound primary owner check!)
+        if (EEPetManager.isAdminSession(activity)) {
+            LinearLayout ownerBox = new LinearLayout(activity);
+            ownerBox.setOrientation(LinearLayout.VERTICAL);
+            ownerBox.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 12));
+            GradientDrawable obBg = new GradientDrawable();
+            obBg.setCornerRadius(dp(activity, 14));
+            obBg.setColor(Color.parseColor(dark ? "#172554" : "#EFF6FF"));
+            obBg.setStroke(dp(activity, 1), Color.parseColor("#3B82F6"));
+            ownerBox.setBackground(obBg);
+
+            TextView obTitle = new TextView(activity);
+            obTitle.setText("👑 總管理員世界王操作（需已驗證 Email 主總管帳號）");
+            obTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            obTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            obTitle.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#1E3A8A"));
+            ownerBox.addView(obTitle);
+
+            LinearLayout btnRow = new LinearLayout(activity);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            brLp.topMargin = dp(activity, 8);
+
+            final Button resetBtn = makeMiniBtn(activity, "🔄 重置", "#0284C7");
+            final Button setHpBtn = makeMiniBtn(activity, "🩸 設定血量", "#D97706");
+            final Button killBtn = makeMiniBtn(activity, "💀 直接擊殺", "#DC2626");
+            LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(0, dp(activity, 38), 1f);
+            b1Lp.rightMargin = dp(activity, 6);
+            LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(0, dp(activity, 38), 1f);
+            b2Lp.rightMargin = dp(activity, 6);
+            btnRow.addView(resetBtn, b1Lp);
+            btnRow.addView(setHpBtn, b2Lp);
+            btnRow.addView(killBtn, new LinearLayout.LayoutParams(0, dp(activity, 38), 1f));
+            ownerBox.addView(btnRow, brLp);
+
+            final java.util.function.Consumer<OnlineArcadeManager.WorldBossResult> handleOwnerResp = res -> {
+                resetBtn.setEnabled(true);
+                setHpBtn.setEnabled(true);
+                killBtn.setEnabled(true);
                 if (activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) return;
-                if (res.hasBossData || lastRes[0] == null) {
-                    lastRes[0] = res;
+                if (res.hasBossData) lastRes[0] = res;
+                msgTv.setText(res.ok ? res.message : ("⚠️ " + res.message));
+                msgTv.setVisibility(View.VISIBLE);
+                if (res.ok) {
+                    SoundFxManager.playLevelUp(activity);
+                    if (onUpdated != null) onUpdated.run();
                 }
-                if (res.message != null && !res.message.isEmpty()) {
-                    msgTv.setText(res.ok ? res.message : ("⚠️ " + res.message));
-                    msgTv.setVisibility(View.VISIBLE);
-                }
-                if (res.ok) SoundFxManager.playQuizCorrect(activity, 10);
                 renderRef[0].run();
+            };
+
+            resetBtn.setOnClickListener(v -> new android.app.AlertDialog.Builder(activity,
+                    dark ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert)
+                    .setTitle("確認重置世界王？")
+                    .setMessage("將把世界王重置回 Lv.1（100,000 / 100,000 HP），並清空本期傷害貢獻榜！")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("確認重置", (d, w) -> {
+                        resetBtn.setEnabled(false);
+                        setHpBtn.setEnabled(false);
+                        killBtn.setEnabled(false);
+                        OnlineArcadeManager.ownerWorldBossActionAsync(activity, "reset", null, null, handleOwnerResp::accept);
+                    }).show());
+
+            killBtn.setOnClickListener(v -> new android.app.AlertDialog.Builder(activity,
+                    dark ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert)
+                    .setTitle("確認直接擊殺世界王？")
+                    .setMessage("將立即把目前血量歸零並推進下一階，僅發放討伐獎勵給當階傷害前 5 名。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("直接擊殺", (d, w) -> {
+                        resetBtn.setEnabled(false);
+                        setHpBtn.setEnabled(false);
+                        killBtn.setEnabled(false);
+                        OnlineArcadeManager.ownerWorldBossActionAsync(activity, "kill", null, null, handleOwnerResp::accept);
+                    }).show());
+
+            setHpBtn.setOnClickListener(v -> {
+                LinearLayout form = new LinearLayout(activity);
+                form.setOrientation(LinearLayout.VERTICAL);
+                form.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 6));
+                int curDefault = lastRes[0] != null ? lastRes[0].currentHp : 100_000;
+                int maxDefault = lastRes[0] != null ? lastRes[0].maxHp : 100_000;
+                form.addView(makeFieldLabel(activity, dark, "目前血量 (0 ～ 最大血量)"));
+                EditText curEt = makeStyledInput(activity, dark, String.valueOf(curDefault), android.text.InputType.TYPE_CLASS_NUMBER);
+                curEt.setText(String.valueOf(curDefault));
+                form.addView(curEt);
+                form.addView(makeFieldLabel(activity, dark, "最大血量 (1,000 ～ 10,000,000)"));
+                EditText maxEt = makeStyledInput(activity, dark, String.valueOf(maxDefault), android.text.InputType.TYPE_CLASS_NUMBER);
+                maxEt.setText(String.valueOf(maxDefault));
+                form.addView(maxEt);
+                new android.app.AlertDialog.Builder(activity,
+                        dark ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert)
+                        .setTitle("🩸 設定世界王血量")
+                        .setView(form)
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("套用", (d, w) -> {
+                            int nextMax;
+                            int nextCur;
+                            try {
+                                nextMax = Integer.parseInt(maxEt.getText().toString().trim());
+                                nextCur = Integer.parseInt(curEt.getText().toString().trim());
+                            } catch (Throwable ignored) {
+                                Toast.makeText(activity, "請輸入有效的整數血量", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            if (nextMax < 1000 || nextMax > 10_000_000 || nextCur < 0 || nextCur > nextMax) {
+                                Toast.makeText(activity, "數值超出範圍（最大 1,000~10,000,000，目前 0~最大）", Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            resetBtn.setEnabled(false);
+                            setHpBtn.setEnabled(false);
+                            killBtn.setEnabled(false);
+                            OnlineArcadeManager.ownerWorldBossActionAsync(activity, "setHp", nextCur, nextMax, handleOwnerResp::accept);
+                        }).show();
             });
+
+            LinearLayout.LayoutParams obLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            obLp.topMargin = dp(activity, 12);
+            body.addView(ownerBox, obLp);
+        }
+
+        renderRef[0] = () -> {
+            OnlineArcadeManager.WorldBossResult res = lastRes[0];
+            if (res == null) return;
+            titleTv.setText("🐉 Lv." + res.tier + " " + res.name);
+            subTv.setText(String.format(Locale.US, "全服已討伐 %d 次 · 累計自動命中 %,d 擊", res.defeatedCount, res.totalHits));
+            float textPct = Math.max(0f, Math.min(1f, res.currentHp / (float) Math.max(1, res.maxHp)));
+            float barPct = Math.max(res.currentHp > 0 ? 0.01f : 0f, textPct);
+            ((LinearLayout.LayoutParams) hpFill.getLayoutParams()).weight = barPct;
+            ((LinearLayout.LayoutParams) hpRest.getLayoutParams()).weight = Math.max(0f, 1f - barPct);
+            hpTrack.requestLayout();
+            hpTv.setText(String.format(Locale.US, "HP %,d / %,d (%.1f%%)", res.currentHp, res.maxHp, textPct * 100f));
+            totalWebTv.setText(String.format(Locale.US, "🌐 網頁 %,d HP", res.totalWebDamage));
+            totalAppTv.setText(String.format(Locale.US, "📱 App %,d HP", res.totalAppDamage));
+
+            boolean loggedIn = OnlineArcadeManager.isLoggedIn(activity) && !res.tokenExpired;
+            GradientDrawable rbBg = new GradientDrawable();
+            rbBg.setCornerRadius(dp(activity, 12));
+            if (!OnlineArcadeManager.isLoggedIn(activity)) {
+                myStatTv.setText("尚未登入帳號（登入後作答即自動扣血並累計傷害）");
+                rbBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F1F5F9"));
+                rbBg.setStroke(dp(activity, 1), Color.parseColor(dark ? "#475569" : "#CBD5E1"));
+                rankBannerTv.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#334155"));
+                rankBannerTv.setText("👤 請先回首頁登入帳號，參加前 5 名討伐獎勵競爭！");
+            } else if (res.tokenExpired) {
+                myStatTv.setText("🔑 登入憑證已過期，請回首頁重新登入帳號");
+                rbBg.setColor(Color.parseColor(dark ? "#450A0A" : "#FEE2E2"));
+                rbBg.setStroke(dp(activity, 1), Color.parseColor("#EF4444"));
+                rankBannerTv.setTextColor(Color.parseColor(dark ? "#FCA5A5" : "#991B1B"));
+                rankBannerTv.setText("🔑 登入憑證已過期，無法讀取你的名次");
+            } else {
+                myStatTv.setText(String.format(Locale.US,
+                        "我的傷害 %,d HP（🌐 %,d / 📱 %,d） · App Lv.%d 每題 %d HP",
+                        res.myDamage, res.myWebDamage, res.myAppDamage,
+                        res.viewerPetLevel, res.appDamagePerHit));
+                if (res.inTop5) {
+                    rbBg.setColor(Color.parseColor(dark ? "#064E3B" : "#ECFDF5"));
+                    rbBg.setStroke(dp(activity, 1), Color.parseColor("#10B981"));
+                    rankBannerTv.setTextColor(Color.parseColor(dark ? "#6EE7B7" : "#065F46"));
+                    rankBannerTv.setText("🏆 目前排名第 " + res.myRank + " 名 · ✅ 在前 5 名領獎範圍內！");
+                } else {
+                    rbBg.setColor(Color.parseColor(dark ? "#451A03" : "#FFFBEB"));
+                    rbBg.setStroke(dp(activity, 1), Color.parseColor("#F59E0B"));
+                    rankBannerTv.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#92400E"));
+                    String rankPrefix = res.myRank > 0 ? ("目前排名第 " + res.myRank + " 名") : "目前尚未上榜";
+                    rankBannerTv.setText(String.format(Locale.US,
+                            "📊 %s · 未進入前 5 名領獎範圍（距離第 5 名還差 %,d 傷害）",
+                            rankPrefix, Math.max(0, res.gapToTop5)));
+                }
+            }
+            rankBannerTv.setBackground(rbBg);
+
+            boolean canClaim = loggedIn && res.inTop5 && res.hasPendingReward;
+            claimBtn.setEnabled(canClaim);
+            claimBtn.setAlpha(canClaim ? 1f : 0.48f);
+            if (canClaim && res.pendingReward != null) {
+                claimBtn.setText("🎁 立即領取前 5 名獎勵（" + res.pendingReward.describeShort() + "）");
+            } else if (loggedIn && res.inTop5) {
+                claimBtn.setText("🎁 已在前 5 名範圍（待世界王被討伐後開放領獎）");
+            } else if (loggedIn) {
+                claimBtn.setText("🔒 需進入傷害榜前 5 名才能領取獎勵");
+            } else {
+                claimBtn.setText("🎁 登入並進入前 5 名後可領取獎勵");
+            }
+
+            contribBox.removeAllViews();
+            TextView ct = new TextView(activity);
+            ct.setText("🏆 傷害貢獻榜 Top 10（前 5 名可領討伐獎勵）");
+            ct.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            ct.setTypeface(Typeface.DEFAULT_BOLD);
+            ct.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+            contribBox.addView(ct);
+            if (res.topContributors.isEmpty()) {
+                contribBox.addView(makeHintText(activity, dark, "尚未有人造成傷害，快去刷題自動打出第一擊！"));
+            } else {
+                for (OnlineArcadeManager.WorldBossContrib c : res.topContributors) {
+                    LinearLayout row = new LinearLayout(activity);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(activity, 10), dp(activity, 7), dp(activity, 10), dp(activity, 7));
+                    GradientDrawable rBg = new GradientDrawable();
+                    rBg.setCornerRadius(dp(activity, 10));
+                    rBg.setColor(Color.parseColor(c.inTop5
+                            ? (dark ? "#2E240E" : "#FFFBEB")
+                            : (dark ? "#1E293B" : "#F8FAFC")));
+                    if (c.inTop5) {
+                        rBg.setStroke(dp(activity, 1), Color.parseColor("#F59E0B"));
+                    }
+                    row.setBackground(rBg);
+
+                    TextView left = new TextView(activity);
+                    String medal = c.rank == 1 ? "🥇" : (c.rank == 2 ? "🥈" : (c.rank == 3 ? "🥉" : ("#" + c.rank)));
+                    left.setText(medal + "  " + c.nickname + (c.inTop5 ? "  🏆前5" : ""));
+                    left.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+                    left.setTypeface(c.inTop5 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                    left.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+                    row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    TextView right = new TextView(activity);
+                    right.setText(String.format(Locale.US, "%,d HP\n🌐%,d / 📱%,d",
+                            c.totalDamage, c.webDamage, c.appDamage));
+                    right.setGravity(Gravity.END);
+                    right.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+                    right.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#B45309"));
+                    row.addView(right);
+
+                    LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rLp.topMargin = dp(activity, 6);
+                    contribBox.addView(row, rLp);
+                }
+            }
         };
 
-        atkBtn.setOnClickListener(v -> doAttack.accept(1));
-        burstBtn.setOnClickListener(v -> doAttack.accept(burstCountRef[0]));
+        refreshBtn.setOnClickListener(v -> reload.run());
 
         claimBtn.setOnClickListener(v -> {
             claimBtn.setEnabled(false);
@@ -576,7 +744,7 @@ public final class OnlineArcadeSheets {
         LinearLayout root = makeRoot(activity, dark);
         root.addView(makeHandle(activity, dark));
         root.addView(makeHeader(activity, dark, "👑 總管理員：製作／管理禮包序號",
-                "直接選擇要發放的貨幣、盲盒券、碎片、經驗、限定外觀與稱號並立即生效"));
+                "直接選擇要發放的貨幣、盲盒券、碎片、經驗、限定外觀、轉盤皮膚與稱號並立即生效"));
 
         final int[] activeTab = {0}; // 0=create, 1=list
         LinearLayout tabBar = new LinearLayout(activity);
@@ -687,6 +855,32 @@ public final class OnlineArcadeSheets {
         }
         LinearLayout lootWrap = wrapSectionBox(activity, dark, lootGrid);
         createBody.addView(lootWrap);
+
+        // Multi-select Wheel / Desktop Widget Skins (IDs 1..6; 0 is default)
+        final java.util.Set<Integer> selectedSkins = new java.util.LinkedHashSet<>();
+        createBody.addView(makeFieldLabel(activity, dark, "🎡 勾選要附贈的轉盤／桌面皮膚（可複選）"));
+        final TextView skinCountTv = new TextView(activity);
+        skinCountTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+        skinCountTv.setTextColor(Color.parseColor("#A78BFA"));
+        skinCountTv.setText("已選 0 款轉盤外觀");
+        createBody.addView(skinCountTv);
+
+        LinearLayout skinGrid = new LinearLayout(activity);
+        skinGrid.setOrientation(LinearLayout.VERTICAL);
+        for (final FunArcadeManager.WidgetSkinDef skin : FunArcadeManager.WIDGET_SKINS) {
+            if (skin.id <= 0) continue;
+            final android.widget.CheckBox cb = new android.widget.CheckBox(activity);
+            cb.setText(skin.emoji + " " + skin.name + " [" + skin.rarityLabel + "]");
+            cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+            cb.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#1E293B"));
+            cb.setOnCheckedChangeListener((btn, checked) -> {
+                if (checked) selectedSkins.add(skin.id);
+                else selectedSkins.remove(skin.id);
+                skinCountTv.setText("已選 " + selectedSkins.size() + " 款轉盤外觀");
+            });
+            skinGrid.addView(cb);
+        }
+        createBody.addView(wrapSectionBox(activity, dark, skinGrid));
 
         // Multi-select Badges / Titles (All 16 badges)
         final java.util.Set<String> selectedBadges = new java.util.LinkedHashSet<>();
@@ -837,7 +1031,7 @@ public final class OnlineArcadeSheets {
             String expiresAt = expiresInput.getText().toString().trim();
 
             if (coins == 0 && tickets == 0 && shards == 0 && exp == 0
-                    && selectedLoots.isEmpty() && selectedBadges.isEmpty()) {
+                    && selectedLoots.isEmpty() && selectedBadges.isEmpty() && selectedSkins.isEmpty()) {
                 Toast.makeText(activity, "請至少選擇一項要發放的獎勵！", Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -850,6 +1044,7 @@ public final class OnlineArcadeSheets {
                     coins, tickets, exp, shards,
                     new java.util.ArrayList<>(selectedLoots),
                     new java.util.ArrayList<>(selectedBadges),
+                    new java.util.ArrayList<>(selectedSkins),
                     res -> {
                         publishBtn.setEnabled(true);
                         if (activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) return;
@@ -861,13 +1056,17 @@ public final class OnlineArcadeSheets {
                             codeInput.setText("");
                             labelInput.setText("");
                             expiresInput.setText("");
-                            maxUsesInput.setText("");
-                            coinsInput.setText("");
-                            ticketsInput.setText("");
-                            shardsInput.setText("");
-                            expInput.setText("");
+                            maxUsesInput.setText("0");
+                            coinsInput.setText("0");
+                            ticketsInput.setText("0");
+                            shardsInput.setText("0");
+                            expInput.setText("0");
                             selectedLoots.clear();
                             selectedBadges.clear();
+                            selectedSkins.clear();
+                            lootCountTv.setText("已選 0 件外觀");
+                            skinCountTv.setText("已選 0 款轉盤外觀");
+                            badgeCountTv.setText("已選 0 個稱號");
                             uncheckAll(createScroll);
                             activeTab[0] = 1;
                             applyTab.run();

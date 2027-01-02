@@ -741,7 +741,7 @@ public final class BackgroundHealthMonitor {
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             conn.setRequestProperty("Cache-Control", "no-cache");
-            conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Probe/2.0.3");
+            conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Probe/2.0.4");
             int code = conn.getResponseCode();
             return code >= 200 && code < 400;
         } catch (Throwable ignored) {

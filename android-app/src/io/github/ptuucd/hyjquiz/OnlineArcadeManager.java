@@ -69,15 +69,17 @@ public final class OnlineArcadeManager {
         public final int shards;
         public final List<String> lootIds;
         public final List<String> badgeIds;
+        public final List<Integer> skinIds;
 
         RewardBundle(int coins, int tickets, int exp, int shards,
-                     List<String> lootIds, List<String> badgeIds) {
+                     List<String> lootIds, List<String> badgeIds, List<Integer> skinIds) {
             this.coins = coins;
             this.tickets = tickets;
             this.exp = exp;
             this.shards = shards;
             this.lootIds = lootIds;
             this.badgeIds = badgeIds;
+            this.skinIds = skinIds != null ? skinIds : new ArrayList<>();
         }
 
         public String describeShort() {
@@ -89,6 +91,12 @@ public final class OnlineArcadeManager {
             for (String lid : lootIds) {
                 GamificationManager.LootItem item = GamificationManager.findLootById(lid);
                 parts.add(item != null ? (item.icon + " " + item.name) : lid);
+            }
+            for (Integer sid : skinIds) {
+                if (sid != null && sid > 0 && sid < FunArcadeManager.WIDGET_SKINS.length) {
+                    FunArcadeManager.WidgetSkinDef skin = FunArcadeManager.WIDGET_SKINS[sid];
+                    parts.add(skin.emoji + " 轉盤皮膚「" + skin.name + "」");
+                }
             }
             for (String bid : badgeIds) {
                 GamificationManager.BadgeDef b = GamificationManager.findBadgeById(bid);
@@ -102,11 +110,18 @@ public final class OnlineArcadeManager {
         public final int rank;
         public final String nickname;
         public final int totalDamage;
+        public final int webDamage;
+        public final int appDamage;
+        public final boolean inTop5;
 
-        WorldBossContrib(int rank, String nickname, int totalDamage) {
+        WorldBossContrib(int rank, String nickname, int totalDamage,
+                         int webDamage, int appDamage, boolean inTop5) {
             this.rank = rank;
             this.nickname = nickname;
             this.totalDamage = totalDamage;
+            this.webDamage = webDamage;
+            this.appDamage = appDamage;
+            this.inTop5 = inTop5;
         }
     }
 
@@ -122,7 +137,18 @@ public final class OnlineArcadeManager {
         public final int currentHp;
         public final int totalHits;
         public final int defeatedCount;
+        public final int topRewardRankLimit;
+        public final int totalWebDamage;
+        public final int totalAppDamage;
+        public final int myRank;
+        public final boolean inTop5;
+        public final int top5CutoffDamage;
+        public final int gapToTop5;
         public final int myDamage;
+        public final int myWebDamage;
+        public final int myAppDamage;
+        public final int myWebHitsTotal;
+        public final int myAppHitsTotal;
         public final int myAppHitsToday;
         public final int appDailyLimit;
         public final int webDamagePerHit;
@@ -138,7 +164,12 @@ public final class OnlineArcadeManager {
 
         WorldBossResult(boolean ok, String message, boolean hasBossData, String mode, boolean tokenExpired,
                         int tier, String name, int maxHp, int currentHp,
-                        int totalHits, int defeatedCount, int myDamage, int myAppHitsToday, int appDailyLimit,
+                        int totalHits, int defeatedCount,
+                        int topRewardRankLimit, int totalWebDamage, int totalAppDamage,
+                        int myRank, boolean inTop5, int top5CutoffDamage, int gapToTop5,
+                        int myDamage, int myWebDamage, int myAppDamage,
+                        int myWebHitsTotal, int myAppHitsTotal,
+                        int myAppHitsToday, int appDailyLimit,
                         int webDamagePerHit, int appDamagePerHit, int viewerPetLevel,
                         int totalAnswered, int totalHitsUsed, int availableHits, int maxBurstHits,
                         boolean hasPendingReward, RewardBundle pendingReward,
@@ -154,7 +185,18 @@ public final class OnlineArcadeManager {
             this.currentHp = currentHp;
             this.totalHits = totalHits;
             this.defeatedCount = defeatedCount;
+            this.topRewardRankLimit = topRewardRankLimit;
+            this.totalWebDamage = totalWebDamage;
+            this.totalAppDamage = totalAppDamage;
+            this.myRank = myRank;
+            this.inTop5 = inTop5;
+            this.top5CutoffDamage = top5CutoffDamage;
+            this.gapToTop5 = gapToTop5;
             this.myDamage = myDamage;
+            this.myWebDamage = myWebDamage;
+            this.myAppDamage = myAppDamage;
+            this.myWebHitsTotal = myWebHitsTotal;
+            this.myAppHitsTotal = myAppHitsTotal;
             this.myAppHitsToday = myAppHitsToday;
             this.appDailyLimit = appDailyLimit;
             this.webDamagePerHit = webDamagePerHit;
@@ -197,7 +239,7 @@ public final class OnlineArcadeManager {
     private static String friendlyGasError(String raw) {
         if (raw == null || raw.trim().isEmpty()) return "連線失敗，請稍後再試";
         if (raw.contains("未知的操作類型")) {
-            return "此功能需等待總管理員更新後端至 v12 後啟用";
+            return "此功能需等待總管理員更新後端至 v13 後啟用";
         }
         return raw;
     }
@@ -315,6 +357,45 @@ public final class OnlineArcadeManager {
         });
     }
 
+    public static void ownerWorldBossActionAsync(Context ctx, final String op,
+                                                 final Integer currentHp, final Integer maxHp,
+                                                 final Callback<WorldBossResult> cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        IO.execute(() -> {
+            WorldBossResult out;
+            try {
+                if (!EEPetManager.isAdminSession(appCtx)) {
+                    out = parseWorldBossResult(new JSONObject(), false, "此功能僅限總管理員操作");
+                } else {
+                    // Strictly use email-bound user token (NOT synthetic ownerJwt) per backend policy
+                    String token = BroadcastNoticeManager.getUserToken(appCtx);
+                    if (token == null || token.trim().isEmpty()) {
+                        out = parseWorldBossResult(new JSONObject(), false,
+                                "請先登入已驗證 Email 綁定的主總管帳號再執行世界王操作！");
+                    } else {
+                        String apiUrl = BroadcastNoticeManager.getSyncApiUrl(appCtx);
+                        JSONObject req = new JSONObject();
+                        req.put("action", "ownerWorldBossAction");
+                        req.put("token", token.trim());
+                        req.put("op", op != null ? op.trim() : "");
+                        if (currentHp != null) req.put("currentHp", currentHp.intValue());
+                        if (maxHp != null) req.put("maxHp", maxHp.intValue());
+                        String resp = BroadcastNoticeManager.postJsonToGas(apiUrl, req.toString(), 12000, 25000);
+                        JSONObject obj = new JSONObject(resp != null ? resp : "{}");
+                        boolean ok = obj.optBoolean("ok", false);
+                        String msg = ok ? obj.optString("message", "已更新世界王狀態")
+                                : friendlyGasError(obj.optString("error"));
+                        out = parseWorldBossResult(obj, ok, msg);
+                    }
+                }
+            } catch (Throwable t) {
+                out = parseWorldBossResult(new JSONObject(), false, "管理操作失敗，請確認網路連線");
+            }
+            final WorldBossResult fin = out;
+            MAIN.post(() -> cb.onResult(fin));
+        });
+    }
+
     public static void redeemCodeAsync(Context ctx, final String rawCode, final Callback<ClaimResult> cb) {
         final Context appCtx = ctx.getApplicationContext();
         final String code = rawCode == null ? "" : rawCode.trim().toUpperCase(java.util.Locale.ROOT);
@@ -362,6 +443,11 @@ public final class OnlineArcadeManager {
             if (b.exp > 0) EEPetManager.grantBonusExpExactLocked(ctx, b.exp, 25);
             for (String lid : b.lootIds) {
                 GamificationManager.unlockLootItemDirectlyLocked(ctx, lid);
+            }
+            for (Integer sid : b.skinIds) {
+                if (sid != null && sid > 0) {
+                    FunArcadeManager.unlockWidgetSkinDirectlyLocked(ctx, sid);
+                }
             }
             for (String bid : b.badgeIds) {
                 GamificationManager.unlockBadgeDirectlyLocked(ctx, bid);
@@ -475,6 +561,7 @@ public final class OnlineArcadeManager {
                                                 final String label, final String expiresAt, final int maxUses,
                                                 final int coins, final int tickets, final int exp, final int shards,
                                                 final List<String> lootIds, final List<String> badgeIds,
+                                                final List<Integer> skinIds,
                                                 final Callback<OwnerSaveResult> cb) {
         final Context appCtx = ctx.getApplicationContext();
         IO.execute(() -> {
@@ -497,8 +584,13 @@ public final class OnlineArcadeManager {
                         if (lootIds != null) for (String id : lootIds) la.put(id);
                         JSONArray ba = new JSONArray();
                         if (badgeIds != null) for (String id : badgeIds) ba.put(id);
+                        JSONArray sa = new JSONArray();
+                        if (skinIds != null) for (Integer id : skinIds) {
+                            if (id != null && id > 0) sa.put(id.intValue());
+                        }
                         reward.put("lootIds", la);
                         reward.put("badgeIds", ba);
+                        reward.put("skinIds", sa);
 
                         JSONObject req = new JSONObject();
                         req.put("action", "ownerSaveRedeemCode");
@@ -597,7 +689,7 @@ public final class OnlineArcadeManager {
     }
 
     private static RewardBundle parseRewardBundle(JSONObject o) {
-        if (o == null) return new RewardBundle(0, 0, 0, 0, new ArrayList<>(), new ArrayList<>());
+        if (o == null) return new RewardBundle(0, 0, 0, 0, new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         List<String> loots = new ArrayList<>();
         JSONArray la = o.optJSONArray("lootIds");
         if (la != null) {
@@ -614,13 +706,24 @@ public final class OnlineArcadeManager {
                 if (!id.isEmpty()) badges.add(id);
             }
         }
+        List<Integer> skins = new ArrayList<>();
+        JSONArray sa = o.optJSONArray("skinIds");
+        if (sa != null) {
+            for (int i = 0; i < sa.length(); i++) {
+                int sid = sa.optInt(i, -1);
+                if (sid > 0 && sid < FunArcadeManager.WIDGET_SKINS.length && !skins.contains(sid)) {
+                    skins.add(sid);
+                }
+            }
+        }
         return new RewardBundle(
                 Math.max(0, o.optInt("coins", 0)),
                 Math.max(0, o.optInt("tickets", 0)),
                 Math.max(0, o.optInt("exp", 0)),
                 Math.max(0, o.optInt("shards", 0)),
                 loots,
-                badges
+                badges,
+                skins
         );
     }
 
@@ -636,7 +739,19 @@ public final class OnlineArcadeManager {
         int totalHits = boss != null ? boss.optInt("totalHits", 0) : 0;
         int defeated = boss != null ? boss.optInt("defeatedCount", 0) : 0;
 
+        int topLimit = obj != null ? obj.optInt("topRewardRankLimit", 5) : 5;
+        int totalWebDmg = obj != null ? obj.optInt("totalWebDamage", 0) : 0;
+        int totalAppDmg = obj != null ? obj.optInt("totalAppDamage", 0) : 0;
+        int myRank = obj != null ? obj.optInt("myRank", 0) : 0;
+        boolean inTop5 = obj != null && (obj.optBoolean("inTop5", false) || (myRank >= 1 && myRank <= Math.max(1, topLimit)));
+        int cutoffDmg = obj != null ? obj.optInt("top5CutoffDamage", 0) : 0;
+        int gapToTop5 = obj != null ? obj.optInt("gapToTop5", 0) : 0;
+
         int myDmg = obj != null ? obj.optInt("myDamage", 0) : 0;
+        int myWebDmg = obj != null ? obj.optInt("myWebDamage", 0) : 0;
+        int myAppDmg = obj != null ? obj.optInt("myAppDamage", 0) : 0;
+        int myWebHitsTotal = obj != null ? obj.optInt("myWebHitsTotal", 0) : 0;
+        int myAppHitsTotal = obj != null ? obj.optInt("myAppHitsTotal", 0) : 0;
         int appHits = obj != null ? obj.optInt("myAppHitsToday", 0) : 0;
         int appLimit = obj != null ? obj.optInt("appDailyLimit", 0) : 0;
         int webDmg = obj != null ? obj.optInt("webDamagePerHit", 50) : 50;
@@ -646,9 +761,6 @@ public final class OnlineArcadeManager {
         int totalHitsUsed = obj != null ? obj.optInt("totalHitsUsed", 0) : 0;
         int availableHits = obj != null ? obj.optInt("availableHits", 0) : 0;
         int maxBurstHits = obj != null ? obj.optInt("maxBurstHits", 100) : 100;
-        if (mode.isEmpty() && obj != null && obj.has("availableHits")) {
-            mode = "quiz_charges";
-        }
         boolean hasPend = obj != null && obj.optBoolean("hasPendingReward", false);
         RewardBundle pend = (obj != null && obj.optJSONObject("pendingReward") != null)
                 ? parseRewardBundle(obj.optJSONObject("pendingReward")) : null;
@@ -659,16 +771,22 @@ public final class OnlineArcadeManager {
             for (int i = 0; i < ta.length(); i++) {
                 JSONObject c = ta.optJSONObject(i);
                 if (c == null) continue;
+                int rank = c.optInt("rank", i + 1);
                 tops.add(new WorldBossContrib(
-                        c.optInt("rank", i + 1),
+                        rank,
                         c.optString("nickname", "勇者"),
-                        c.optInt("totalDamage", 0)
+                        c.optInt("totalDamage", 0),
+                        c.optInt("webDamage", 0),
+                        c.optInt("appDamage", 0),
+                        c.optBoolean("inTop5", rank <= Math.max(1, topLimit))
                 ));
             }
         }
         return new WorldBossResult(ok, msg, hasBossData, mode, tokenExpired,
                 tier, name, maxHp, curHp, totalHits, defeated,
-                myDmg, appHits, appLimit, webDmg, appDmg, petLv,
+                topLimit, totalWebDmg, totalAppDmg, myRank, inTop5, cutoffDmg, gapToTop5,
+                myDmg, myWebDmg, myAppDmg, myWebHitsTotal, myAppHitsTotal,
+                appHits, appLimit, webDmg, appDmg, petLv,
                 totalAnswered, totalHitsUsed, availableHits, maxBurstHits,
                 hasPend, pend, tops);
     }

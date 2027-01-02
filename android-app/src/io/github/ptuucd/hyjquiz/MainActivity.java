@@ -2432,6 +2432,18 @@ public class MainActivity extends Activity {
                 BroadcastNoticeManager.publishPushWakeupAsync(payloadJson);
             });
         }
+
+        @JavascriptInterface
+        public void openWorldBoss() {
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
+                OnlineArcadeSheets.showWorldBossSheet(MainActivity.this, darkModeEnabled, () -> {
+                    if (floatingPetOverlay != null) {
+                        floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                    }
+                });
+            });
+        }
     }
 
     private void syncAdminStateFromWebView() {

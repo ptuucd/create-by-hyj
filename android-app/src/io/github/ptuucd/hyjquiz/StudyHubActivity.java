@@ -1397,20 +1397,26 @@ public class StudyHubActivity extends Activity {
     private void showCustomizePetSheet() {
         if (isFinishing() || isDestroyed()) return;
         final EEPetManager.PetState pet = EEPetManager.getState(this);
-        final int[] bgSel = {pet.appearance.backgroundStyle};     // 0=auto, 1..10=Lv.1-10, 11..15=blind-box, 16..20=Lv.11-15
-        final int[] headSel = {pet.appearance.headStyle};         // 0=auto, 1=none, 2..6/13..15=Lv, 7..12=blind-box
-        final int[] backSel = {pet.appearance.backStyle};         // 0=auto, 1=none, 2..6/13..15=Lv, 7..12=blind-box
+        final int[] bgSel = {pet.appearance.backgroundStyle};     // 0=auto, 1..20
+        final int[] headSel = {pet.appearance.headStyle};         // 0=auto, 1=none, 2..16
+        final int[] backSel = {pet.appearance.backStyle};         // 0=auto, 1=none, 2..17
         final int[] bodySel = {pet.appearance.bodyStyle};         // 0..3
-        final int[] colorSel = {pet.appearance.colorTheme};       // 0..5 free, 6..8=blind-box
+        final int[] colorSel = {pet.appearance.colorTheme};       // 0..8
         final int[] eyeSel = {pet.appearance.eyeStyle};           // 0..3
+        final int[] bgEq = {pet.appearance.backgroundStyle};
+        final int[] headEq = {pet.appearance.headStyle};
+        final int[] backEq = {pet.appearance.backStyle};
+        final int[] bodyEq = {pet.appearance.bodyStyle};
+        final int[] colorEq = {pet.appearance.colorTheme};
+        final int[] eyeEq = {pet.appearance.eyeStyle};
         final int equippedForm = pet.appearance.equippedFormLv;
         final int baseDispLv = pet.effectiveDisplayLevel();
 
-        // 1. Backdrops (0 = auto, 1..10 = Lv.1..10, 11..15 = blind-box, 16..20 = Lv.11..15)
-        int bgCount = EEPetManager.MAX_BACKDROP_ID + 1;
-        String[] bgLabels = new String[bgCount];
-        boolean[] bgUnlocked = new boolean[bgCount];
-        String[] bgLockTag = new String[bgCount];
+        // 0: Backdrops
+        final int bgCount = EEPetManager.MAX_BACKDROP_ID + 1;
+        final String[] bgLabels = new String[bgCount];
+        final boolean[] bgUnlocked = new boolean[bgCount];
+        final String[] bgLockTag = new String[bgCount];
         bgLabels[0] = "⚡ 依等級自動";
         bgUnlocked[0] = true;
         bgLockTag[0] = "";
@@ -1422,10 +1428,10 @@ public class StudyHubActivity extends Activity {
                     : GamificationManager.lockSourceLabelForLoot(GamificationManager.SLOT_BACKDROP, i);
         }
 
-        // 2. Headgear
-        int headCount = EEPetManager.HEAD_STYLE_NAMES.length;
-        boolean[] headUnlocked = new boolean[headCount];
-        String[] headLockTag = new String[headCount];
+        // 1: Headgear
+        final int headCount = EEPetManager.HEAD_STYLE_NAMES.length;
+        final boolean[] headUnlocked = new boolean[headCount];
+        final String[] headLockTag = new String[headCount];
         for (int i = 0; i < headCount; i++) {
             headUnlocked[i] = GamificationManager.isHeadUnlocked(this, i, pet.level);
             int req = EEPetManager.HEAD_UNLOCK_LEVELS[i];
@@ -1434,10 +1440,10 @@ public class StudyHubActivity extends Activity {
                     : ("Lv." + req);
         }
 
-        // 3. Back Gear
-        int backCount = EEPetManager.BACK_STYLE_NAMES.length;
-        boolean[] backUnlocked = new boolean[backCount];
-        String[] backLockTag = new String[backCount];
+        // 2: Back Gear
+        final int backCount = EEPetManager.BACK_STYLE_NAMES.length;
+        final boolean[] backUnlocked = new boolean[backCount];
+        final String[] backLockTag = new String[backCount];
         for (int i = 0; i < backCount; i++) {
             backUnlocked[i] = GamificationManager.isBackUnlocked(this, i, pet.level);
             int req = EEPetManager.BACK_UNLOCK_LEVELS[i];
@@ -1446,17 +1452,51 @@ public class StudyHubActivity extends Activity {
                     : ("Lv." + req);
         }
 
-        // 4. Color Themes (0..5 free, 6..8 blind-box/legacy)
-        int colorCount = EEPetManager.COLOR_THEME_NAMES.length;
-        boolean[] colorUnlocked = new boolean[colorCount];
-        String[] colorLockTag = new String[colorCount];
+        // 3: Body Style (all free)
+        final int bodyCount = EEPetManager.BODY_STYLE_NAMES.length;
+        final boolean[] bodyUnlocked = new boolean[bodyCount];
+        final String[] bodyLockTag = new String[bodyCount];
+        for (int i = 0; i < bodyCount; i++) {
+            bodyUnlocked[i] = true;
+            bodyLockTag[i] = "";
+        }
+
+        // 4: Color Themes (0..5 free, 6..8 blind-box/legacy)
+        final int colorCount = EEPetManager.COLOR_THEME_NAMES.length;
+        final boolean[] colorUnlocked = new boolean[colorCount];
+        final String[] colorLockTag = new String[colorCount];
         for (int i = 0; i < colorCount; i++) {
             colorUnlocked[i] = GamificationManager.isColorThemeUnlocked(this, i);
             colorLockTag[i] = (i <= 5) ? ""
                     : GamificationManager.lockSourceLabelForLoot(GamificationManager.SLOT_COLOR, i);
         }
 
-        Dialog sheet = createBottomSheetDialog();
+        // 5: Eyes (all free)
+        final int eyeCount = EEPetManager.EYE_STYLE_NAMES.length;
+        final boolean[] eyeUnlocked = new boolean[eyeCount];
+        final String[] eyeLockTag = new String[eyeCount];
+        for (int i = 0; i < eyeCount; i++) {
+            eyeUnlocked[i] = true;
+            eyeLockTag[i] = "";
+        }
+
+        final String[] catTitles = {
+                "🌌 舞台背景", "👑 頭飾配件", "⚔️ 背飾／光武",
+                "🛡️ 機體樣態", "🎨 配色主題", "👀 眼部護目鏡"
+        };
+        final String[][] allLabels = {bgLabels, EEPetManager.HEAD_STYLE_NAMES, EEPetManager.BACK_STYLE_NAMES,
+                EEPetManager.BODY_STYLE_NAMES, EEPetManager.COLOR_THEME_NAMES, EEPetManager.EYE_STYLE_NAMES};
+        final boolean[][] allUnlocked = {bgUnlocked, headUnlocked, backUnlocked, bodyUnlocked, colorUnlocked, eyeUnlocked};
+        final String[][] allLockTags = {bgLockTag, headLockTag, backLockTag, bodyLockTag, colorLockTag, eyeLockTag};
+        final int[][] allSel = {bgSel, headSel, backSel, bodySel, colorSel, eyeSel};
+        final int[][] allEq = {bgEq, headEq, backEq, bodyEq, colorEq, eyeEq};
+
+        final Dialog sheet = createBottomSheetDialog();
+        final java.util.HashMap<String, Bitmap> thumbCache = new java.util.HashMap<>();
+        final java.util.ArrayList<ImageView> boundThumbs = new java.util.ArrayList<>();
+        final int[] selectedCat = {-1}; // -1 = Step 1 (category grid), 0..5 = Step 2 (items grid)
+        final boolean[] onlyOwned = {false};
+
         LinearLayout outerRoot = new LinearLayout(this);
         outerRoot.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
@@ -1468,10 +1508,10 @@ public class StudyHubActivity extends Activity {
         }
         outerRoot.setBackground(bg);
 
-        // Fixed Top Header + Live Panoramic Preview Stage
+        // Fixed Top Header + Live Animated Preview Stage
         LinearLayout topArea = new LinearLayout(this);
         topArea.setOrientation(LinearLayout.VERTICAL);
-        topArea.setPadding(dp(20), dp(12), dp(20), dp(10));
+        topArea.setPadding(dp(18), dp(10), dp(18), dp(8));
 
         View handle = new View(this);
         GradientDrawable hBg = new GradientDrawable();
@@ -1480,7 +1520,7 @@ public class StudyHubActivity extends Activity {
         handle.setBackground(hBg);
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4));
         hLp.gravity = Gravity.CENTER_HORIZONTAL;
-        hLp.bottomMargin = dp(10);
+        hLp.bottomMargin = dp(8);
         topArea.addView(handle, hLp);
 
         topArea.addView(createSheetTitle("🎨 自訂舞台背景與專屬配件"));
@@ -1489,11 +1529,11 @@ public class StudyHubActivity extends Activity {
         final EEPetView previewView = new EEPetView(this);
         previewView.setClickable(false);
         previewFrame.addView(previewView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(184)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(182)));
 
         final TextView previewBadge = new TextView(this);
         previewBadge.setTextColor(Color.WHITE);
-        previewBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        previewBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f);
         previewBadge.setTypeface(Typeface.DEFAULT_BOLD);
         previewBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
         FrameLayout.LayoutParams pbLp = new FrameLayout.LayoutParams(
@@ -1503,16 +1543,41 @@ public class StudyHubActivity extends Activity {
         pbLp.topMargin = dp(10);
         previewFrame.addView(previewBadge, pbLp);
 
+        TextView replayBtn = new TextView(this);
+        replayBtn.setText("🎬 動畫預覽");
+        replayBtn.setTextColor(Color.WHITE);
+        replayBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.6f);
+        replayBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        replayBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable rpBg = new GradientDrawable();
+        rpBg.setCornerRadius(dp(999));
+        rpBg.setColor(Color.argb(175, 37, 99, 235));
+        rpBg.setStroke(dp(1), Color.argb(110, 191, 219, 254));
+        replayBtn.setBackground(rpBg);
+        replayBtn.setOnClickListener(v -> previewView.triggerCelebration());
+        FrameLayout.LayoutParams rpLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        rpLp.rightMargin = dp(10);
+        rpLp.bottomMargin = dp(10);
+        previewFrame.addView(replayBtn, rpLp);
+
         topArea.addView(previewFrame, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(184)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(182)));
         outerRoot.addView(topArea);
+
+        final ScrollView scroll = new ScrollView(this);
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(4), dp(18), dp(18));
+        scroll.addView(content);
+        outerRoot.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         final Runnable updatePreview = () -> {
             int previewBgLv = (bgSel[0] == 0) ? EEPetManager.defaultBackdropForLevel(baseDispLv) : bgSel[0];
-            int previewHead = (headSel[0] == 0)
-                    ? EEPetManager.defaultHeadForLevel(baseDispLv) : headSel[0];
-            int previewBack = (backSel[0] == 0)
-                    ? EEPetManager.defaultBackForLevel(baseDispLv) : backSel[0];
+            int previewHead = (headSel[0] == 0) ? EEPetManager.defaultHeadForLevel(baseDispLv) : headSel[0];
+            int previewBack = (backSel[0] == 0) ? EEPetManager.defaultBackForLevel(baseDispLv) : backSel[0];
 
             EEPetManager.PetAppearance draftAp = new EEPetManager.PetAppearance(
                     colorSel[0], bodySel[0], eyeSel[0], 0, equippedForm,
@@ -1526,111 +1591,423 @@ public class StudyHubActivity extends Activity {
                     previewBgLv, previewHead, previewBack);
             previewView.triggerCelebration();
 
-            // Check if any currently previewed item is still locked
             String lockHint = "";
             if (!bgUnlocked[bgSel[0]]) {
-                lockHint = "🔒 預覽中：「" + bgLabels[bgSel[0]] + "」需 " + bgLockTag[bgSel[0]] + " 解鎖";
+                lockHint = "🔒 預覽：「" + bgLabels[bgSel[0]] + "」・" + bgLockTag[bgSel[0]];
             } else if (!headUnlocked[headSel[0]]) {
-                lockHint = "🔒 預覽中：「" + EEPetManager.HEAD_STYLE_NAMES[headSel[0]] + "」需 " + headLockTag[headSel[0]] + " 解鎖";
+                lockHint = "🔒 預覽：「" + EEPetManager.HEAD_STYLE_NAMES[headSel[0]] + "」・" + headLockTag[headSel[0]];
             } else if (!backUnlocked[backSel[0]]) {
-                lockHint = "🔒 預覽中：「" + EEPetManager.BACK_STYLE_NAMES[backSel[0]] + "」需 " + backLockTag[backSel[0]] + " 解鎖";
+                lockHint = "🔒 預覽：「" + EEPetManager.BACK_STYLE_NAMES[backSel[0]] + "」・" + backLockTag[backSel[0]];
             } else if (!colorUnlocked[colorSel[0]]) {
-                lockHint = "🔒 預覽中：「" + EEPetManager.COLOR_THEME_NAMES[colorSel[0]] + "」需 " + colorLockTag[colorSel[0]] + " 解鎖";
+                lockHint = "🔒 預覽：「" + EEPetManager.COLOR_THEME_NAMES[colorSel[0]] + "」・" + colorLockTag[colorSel[0]];
             }
 
             GradientDrawable badgeBg = new GradientDrawable();
             badgeBg.setCornerRadius(dp(999));
             if (!lockHint.isEmpty()) {
-                badgeBg.setColor(Color.argb(208, 180, 83, 9));
-                badgeBg.setStroke(dp(1), Color.argb(145, 253, 224, 71));
+                badgeBg.setColor(Color.argb(215, 180, 83, 9));
+                badgeBg.setStroke(dp(1), Color.argb(150, 253, 224, 71));
                 previewBadge.setText(lockHint);
             } else {
-                badgeBg.setColor(Color.argb(155, 9, 15, 36));
-                badgeBg.setStroke(dp(1), Color.argb(72, 226, 232, 240));
-                previewBadge.setText(EEPetManager.STAGE_BACKDROP_NAMES[previewBgLv - 1]);
+                badgeBg.setColor(Color.argb(160, 9, 15, 36));
+                badgeBg.setStroke(dp(1), Color.argb(80, 226, 232, 240));
+                previewBadge.setText("▶ 動畫預覽中・" + EEPetManager.STAGE_BACKDROP_NAMES[previewBgLv - 1]);
             }
             previewBadge.setBackground(badgeBg);
         };
-        updatePreview.run();
 
-        // Scrollable 6-Axis Option Pickers
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout opts = new LinearLayout(this);
-        opts.setOrientation(LinearLayout.VERTICAL);
-        opts.setPadding(dp(20), dp(6), dp(20), dp(12));
+        final java.util.function.BiFunction<Integer, Integer, Bitmap> getThumb = (cat, itemIdx) -> {
+            int cBg = cat == 0 ? itemIdx : bgEq[0];
+            int cHd = cat == 1 ? itemIdx : headEq[0];
+            int cBk = cat == 2 ? itemIdx : backEq[0];
+            int cBd = cat == 3 ? itemIdx : bodyEq[0];
+            int cCl = cat == 4 ? itemIdx : colorEq[0];
+            int cEy = cat == 5 ? itemIdx : eyeEq[0];
+            String key = cBg + "_" + cHd + "_" + cBk + "_" + cBd + "_" + cCl + "_" + cEy;
+            Bitmap cached = thumbCache.get(key);
+            if (cached != null && !cached.isRecycled()) return cached;
+            try {
+                EEPetManager.PetAppearance ap = new EEPetManager.PetAppearance(
+                        cCl, cBd, cEy, 0, equippedForm, cBg, cHd, cBk);
+                EEPetManager.PetState st = new EEPetManager.PetState(
+                        pet.name, pet.level, pet.stageTitle, pet.totalExp,
+                        pet.currentLevelExp, pet.nextLevelExp, pet.batteryPercent, pet.totalPats,
+                        pet.dailyPatRewardsUsed, pet.dailyQuizExpEarned, ap);
+                Bitmap bmp = EEPetView.renderSnapshot(this, st, darkMode, false, 220, 154);
+                if (bmp != null) {
+                    if (thumbCache.size() > 96) {
+                        java.util.Iterator<java.util.Map.Entry<String, Bitmap>> it = thumbCache.entrySet().iterator();
+                        if (it.hasNext()) {
+                            it.next();
+                            it.remove();
+                        }
+                    }
+                    thumbCache.put(key, bmp);
+                }
+                return bmp;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        };
 
-        opts.addView(createFieldLabel("1. 🌌 舞台背景（升等、盲盒或返場商店解鎖・點擊可預覽）"));
-        opts.addView(createUnlockableChipStrip(bgLabels, bgUnlocked, bgLockTag, bgSel, updatePreview),
-                createMarginLp(0, dp(6), 0, dp(12)));
+        final Runnable clearBoundViews = () -> {
+            for (ImageView iv : boundThumbs) {
+                iv.setImageBitmap(null);
+            }
+            boundThumbs.clear();
+            content.removeAllViews();
+        };
 
-        opts.addView(createFieldLabel("2. 👑 頭飾配件（含🎆 2027 限定與返場・可單獨關掉）"));
-        opts.addView(createUnlockableChipStrip(
-                EEPetManager.HEAD_STYLE_NAMES, headUnlocked, headLockTag, headSel, updatePreview),
-                createMarginLp(0, dp(6), 0, dp(12)));
+        final Runnable[] renderRef = new Runnable[1];
+        renderRef[0] = () -> {
+            clearBoundViews.run();
+            int cat = selectedCat[0];
 
-        opts.addView(createFieldLabel("3. ⚔️ 背飾／光武（含🎆 2027 限定＆SSR 盲盒）"));
-        opts.addView(createUnlockableChipStrip(
-                EEPetManager.BACK_STYLE_NAMES, backUnlocked, backLockTag, backSel, updatePreview),
-                createMarginLp(0, dp(6), 0, dp(12)));
+            if (cat < 0) {
+                // Step 1: 2-column category chooser
+                bgSel[0] = bgEq[0];
+                headSel[0] = headEq[0];
+                backSel[0] = backEq[0];
+                bodySel[0] = bodyEq[0];
+                colorSel[0] = colorEq[0];
+                eyeSel[0] = eyeEq[0];
+                updatePreview.run();
 
-        opts.addView(createFieldLabel("4. 🛡️ 機體樣態"));
-        opts.addView(createOptionChipStrip(EEPetManager.BODY_STYLE_NAMES, bodySel, updatePreview),
-                createMarginLp(0, dp(6), 0, dp(12)));
+                TextView stepHint = new TextView(this);
+                stepHint.setText("第一步：先選擇要更換的分類（點進去預覽圖片與動畫並套用）");
+                stepHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                stepHint.setTextColor(textSecondary());
+                content.addView(stepHint, createMarginLp(0, dp(2), 0, dp(10)));
 
-        opts.addView(createFieldLabel("5. 🎨 配色主題（含幻彩盲盒＆返場限定）"));
-        opts.addView(createUnlockableChipStrip(
-                EEPetManager.COLOR_THEME_NAMES, colorUnlocked, colorLockTag, colorSel, updatePreview),
-                createMarginLp(0, dp(6), 0, dp(12)));
+                for (int i = 0; i < catTitles.length; i += 2) {
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    for (int j = 0; j < 2; j++) {
+                        int cIdx = i + j;
+                        LinearLayout card = new LinearLayout(this);
+                        card.setOrientation(LinearLayout.VERTICAL);
+                        card.setPadding(dp(8), dp(8), dp(8), dp(10));
+                        GradientDrawable cBg = new GradientDrawable();
+                        cBg.setCornerRadius(dp(16));
+                        cBg.setColor(inputBgColor());
+                        cBg.setStroke(dp(1), borderColor());
+                        card.setBackground(cBg);
 
-        opts.addView(createFieldLabel("6. 👀 眼部與護目鏡風格"));
-        opts.addView(createOptionChipStrip(EEPetManager.EYE_STYLE_NAMES, eyeSel, updatePreview),
-                createMarginLp(0, dp(6), 0, dp(8)));
+                        int unlockedCnt = 0;
+                        for (boolean u : allUnlocked[cIdx]) if (u) unlockedCnt++;
 
-        scroll.addView(opts);
-        outerRoot.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                        ImageView iv = new ImageView(this);
+                        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        Bitmap bmp = getThumb.apply(cIdx, allEq[cIdx][0]);
+                        if (bmp != null) iv.setImageBitmap(bmp);
+                        boundThumbs.add(iv);
+                        FrameLayout imgWrap = new FrameLayout(this);
+                        GradientDrawable iwBg = new GradientDrawable();
+                        iwBg.setCornerRadius(dp(11));
+                        iwBg.setColor(Color.parseColor(darkMode ? "#0B1120" : "#E2E8F0"));
+                        imgWrap.setBackground(iwBg);
+                        imgWrap.setClipToOutline(true);
+                        imgWrap.addView(iv, new FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, dp(88)));
+                        TextView cntPill = new TextView(this);
+                        cntPill.setText(unlockedCnt + " / " + allLabels[cIdx].length);
+                        cntPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                        cntPill.setTypeface(Typeface.DEFAULT_BOLD);
+                        cntPill.setTextColor(Color.WHITE);
+                        cntPill.setPadding(dp(7), dp(2), dp(7), dp(2));
+                        GradientDrawable cpBg = new GradientDrawable();
+                        cpBg.setCornerRadius(dp(999));
+                        cpBg.setColor(Color.argb(180, 15, 23, 42));
+                        cntPill.setBackground(cpBg);
+                        FrameLayout.LayoutParams cpLp = new FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                                Gravity.TOP | Gravity.END);
+                        cpLp.topMargin = dp(6);
+                        cpLp.rightMargin = dp(6);
+                        imgWrap.addView(cntPill, cpLp);
+                        card.addView(imgWrap, new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, dp(88)));
 
-        // Footer Save Bar with Level + Blind-Box Unlock Guard
+                        TextView titleTv = new TextView(this);
+                        titleTv.setText(catTitles[cIdx]);
+                        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+                        titleTv.setTextColor(textPrimary());
+                        card.addView(titleTv, createMarginLp(0, dp(7), 0, dp(2)));
+
+                        TextView eqTv = new TextView(this);
+                        String curLabel = allLabels[cIdx][Math.max(0, Math.min(allLabels[cIdx].length - 1, allEq[cIdx][0]))];
+                        eqTv.setText("目前：" + curLabel + "  ›");
+                        eqTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                        eqTv.setTextColor(Color.parseColor(darkMode ? "#93C5FD" : "#2563EB"));
+                        eqTv.setSingleLine(true);
+                        eqTv.setEllipsize(TextUtils.TruncateAt.END);
+                        card.addView(eqTv);
+
+                        final int targetCat = cIdx;
+                        card.setOnClickListener(v -> {
+                            selectedCat[0] = targetCat;
+                            scroll.scrollTo(0, 0);
+                            renderRef[0].run();
+                        });
+
+                        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                        if (j == 0) clp.rightMargin = dp(10);
+                        row.addView(card, clp);
+                    }
+                    content.addView(row, createMarginLp(0, 0, 0, dp(10)));
+                }
+                return;
+            }
+
+            // Step 2: Items inside selected category (owned sorted first; locked show exact source)
+            LinearLayout navRow = new LinearLayout(this);
+            navRow.setOrientation(LinearLayout.HORIZONTAL);
+            navRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView backBtn = new TextView(this);
+            backBtn.setText("← 返回分類");
+            backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+            backBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            backBtn.setTextColor(Color.WHITE);
+            backBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+            GradientDrawable bkBg = new GradientDrawable();
+            bkBg.setCornerRadius(dp(999));
+            bkBg.setColor(Color.parseColor(darkMode ? "#334155" : "#475569"));
+            backBtn.setBackground(bkBg);
+            backBtn.setOnClickListener(v -> {
+                selectedCat[0] = -1;
+                scroll.scrollTo(0, 0);
+                renderRef[0].run();
+            });
+            navRow.addView(backBtn);
+
+            TextView catHeader = new TextView(this);
+            catHeader.setText(catTitles[cat]);
+            catHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            catHeader.setTypeface(Typeface.DEFAULT_BOLD);
+            catHeader.setTextColor(textPrimary());
+            LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            chLp.leftMargin = dp(10);
+            navRow.addView(catHeader, chLp);
+
+            TextView filterBtn = new TextView(this);
+            filterBtn.setText(onlyOwned[0] ? "已篩選：已擁有" : "顯示全部");
+            filterBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            filterBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            filterBtn.setTextColor(onlyOwned[0] ? Color.WHITE : textPrimary());
+            filterBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
+            GradientDrawable flBg = new GradientDrawable();
+            flBg.setCornerRadius(dp(999));
+            flBg.setColor(onlyOwned[0] ? Color.parseColor("#059669") : inputBgColor());
+            flBg.setStroke(dp(1), onlyOwned[0] ? Color.parseColor("#10B981") : borderColor());
+            filterBtn.setBackground(flBg);
+            filterBtn.setOnClickListener(v -> {
+                onlyOwned[0] = !onlyOwned[0];
+                renderRef[0].run();
+            });
+            navRow.addView(filterBtn);
+            content.addView(navRow, createMarginLp(0, dp(2), 0, dp(6)));
+
+            TextView hintTv = new TextView(this);
+            hintTv.setText("點選已擁有物品即可直接套用並播放動畫；點選未擁有物品可預覽並查看取得方式。");
+            hintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+            hintTv.setTextColor(textSecondary());
+            content.addView(hintTv, createMarginLp(0, 0, 0, dp(10)));
+
+            final String[] labels = allLabels[cat];
+            final boolean[] unlocked = allUnlocked[cat];
+            final String[] lockTags = allLockTags[cat];
+            final int[] selArr = allSel[cat];
+            final int[] eqArr = allEq[cat];
+
+            java.util.ArrayList<Integer> ownedList = new java.util.ArrayList<>();
+            java.util.ArrayList<Integer> lockedList = new java.util.ArrayList<>();
+            for (int i = 0; i < labels.length; i++) {
+                if (unlocked[i]) ownedList.add(i);
+                else if (!onlyOwned[0]) lockedList.add(i);
+            }
+            java.util.ArrayList<Integer> ordered = new java.util.ArrayList<>(ownedList);
+            ordered.addAll(lockedList);
+
+            for (int i = 0; i < ordered.size(); i += 2) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                for (int j = 0; j < 2; j++) {
+                    if (i + j >= ordered.size()) {
+                        row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+                        continue;
+                    }
+                    final int itemIdx = ordered.get(i + j);
+                    final boolean isOwned = unlocked[itemIdx];
+                    final boolean isEquipped = (itemIdx == eqArr[0]);
+                    final boolean isPreviewing = (itemIdx == selArr[0]);
+
+                    LinearLayout card = new LinearLayout(this);
+                    card.setOrientation(LinearLayout.VERTICAL);
+                    card.setPadding(dp(7), dp(7), dp(7), dp(9));
+                    GradientDrawable cardBg = new GradientDrawable();
+                    cardBg.setCornerRadius(dp(15));
+                    cardBg.setColor(inputBgColor());
+                    if (isEquipped) {
+                        cardBg.setStroke(dp(2), Color.parseColor("#10B981"));
+                    } else if (isPreviewing) {
+                        cardBg.setStroke(dp(2), Color.parseColor(isOwned ? "#3B82F6" : "#F59E0B"));
+                    } else {
+                        cardBg.setStroke(dp(1), borderColor());
+                    }
+                    card.setBackground(cardBg);
+
+                    FrameLayout thumbWrap = new FrameLayout(this);
+                    ImageView iv = new ImageView(this);
+                    iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    Bitmap bmp = getThumb.apply(cat, itemIdx);
+                    if (bmp != null) iv.setImageBitmap(bmp);
+                    if (!isOwned) iv.setAlpha(0.72f);
+                    boundThumbs.add(iv);
+                    GradientDrawable twBg = new GradientDrawable();
+                    twBg.setCornerRadius(dp(10));
+                    twBg.setColor(Color.parseColor(darkMode ? "#0B1120" : "#E2E8F0"));
+                    thumbWrap.setBackground(twBg);
+                    thumbWrap.setClipToOutline(true);
+                    thumbWrap.addView(iv, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(96)));
+
+                    TextView stateTag = new TextView(this);
+                    GradientDrawable stBg = new GradientDrawable();
+                    stBg.setCornerRadius(dp(999));
+                    if (isEquipped) {
+                        stateTag.setText("✅ 使用中");
+                        stBg.setColor(Color.argb(220, 5, 150, 105));
+                    } else if (isPreviewing) {
+                        stateTag.setText("▶ 動畫預覽中");
+                        stBg.setColor(Color.argb(220, isOwned ? 37 : 217, isOwned ? 99 : 119, isOwned ? 235 : 6));
+                    } else if (!isOwned) {
+                        stateTag.setText("🔒 未擁有");
+                        stBg.setColor(Color.argb(200, 15, 23, 42));
+                    } else {
+                        stateTag.setText("已擁有");
+                        stBg.setColor(Color.argb(165, 15, 23, 42));
+                    }
+                    stateTag.setTextColor(Color.WHITE);
+                    stateTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f);
+                    stateTag.setTypeface(Typeface.DEFAULT_BOLD);
+                    stateTag.setPadding(dp(7), dp(2), dp(7), dp(2));
+                    stateTag.setBackground(stBg);
+                    FrameLayout.LayoutParams stLp = new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Gravity.TOP | Gravity.END);
+                    stLp.topMargin = dp(5);
+                    stLp.rightMargin = dp(5);
+                    thumbWrap.addView(stateTag, stLp);
+                    card.addView(thumbWrap, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(96)));
+
+                    TextView nameTv = new TextView(this);
+                    nameTv.setText(labels[itemIdx]);
+                    nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+                    nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    nameTv.setTextColor(textPrimary());
+                    nameTv.setMaxLines(2);
+                    nameTv.setEllipsize(TextUtils.TruncateAt.END);
+                    card.addView(nameTv, createMarginLp(0, dp(6), 0, dp(5)));
+
+                    TextView actionPill = new TextView(this);
+                    actionPill.setGravity(Gravity.CENTER);
+                    actionPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.6f);
+                    actionPill.setTypeface(Typeface.DEFAULT_BOLD);
+                    actionPill.setPadding(dp(6), dp(5), dp(6), dp(5));
+                    GradientDrawable apBg = new GradientDrawable();
+                    apBg.setCornerRadius(dp(999));
+                    if (isEquipped) {
+                        actionPill.setText("✅ 已套用");
+                        actionPill.setTextColor(Color.parseColor(darkMode ? "#6EE7B7" : "#065F46"));
+                        apBg.setColor(Color.parseColor(darkMode ? "#064E3B" : "#D1FAE5"));
+                    } else if (isOwned) {
+                        actionPill.setText("✨ 點選套用");
+                        actionPill.setTextColor(Color.WHITE);
+                        apBg.setColors(new int[]{Color.parseColor("#2563EB"), Color.parseColor("#4F46E5")});
+                        apBg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+                    } else {
+                        String src = (lockTags[itemIdx] == null || lockTags[itemIdx].isEmpty())
+                                ? "特殊活動" : lockTags[itemIdx];
+                        actionPill.setText("🔒 " + src);
+                        actionPill.setTextColor(Color.parseColor(darkMode ? "#FDE68A" : "#92400E"));
+                        apBg.setColor(Color.parseColor(darkMode ? "#451A03" : "#FEF3C7"));
+                        apBg.setStroke(dp(1), Color.parseColor(darkMode ? "#D97706" : "#FCD34D"));
+                    }
+                    actionPill.setBackground(apBg);
+                    card.addView(actionPill, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                    card.setOnClickListener(v -> {
+                        selArr[0] = itemIdx;
+                        if (isOwned) {
+                            eqArr[0] = itemIdx;
+                            bgSel[0] = bgEq[0];
+                            headSel[0] = headEq[0];
+                            backSel[0] = backEq[0];
+                            bodySel[0] = bodyEq[0];
+                            colorSel[0] = colorEq[0];
+                            eyeSel[0] = eyeEq[0];
+                            EEPetManager.saveAppearance(this, colorEq[0], bodyEq[0], eyeEq[0], 0,
+                                    equippedForm, bgEq[0], headEq[0], backEq[0]);
+                            refreshPetLiveViews(false);
+                            if (petViewRef != null) petViewRef.triggerCelebration();
+                            Toast.makeText(this, "✨ 已套用「" + labels[itemIdx] + "」", Toast.LENGTH_SHORT).show();
+                        } else {
+                            String src = (lockTags[itemIdx] == null || lockTags[itemIdx].isEmpty())
+                                    ? "特殊活動" : lockTags[itemIdx];
+                            Toast.makeText(this,
+                                    "🔒 「" + labels[itemIdx] + "」取得方式：" + src + "（上方已播放動畫預覽）",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                        updatePreview.run();
+                        renderRef[0].run();
+                    });
+
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    if (j == 0) clp.rightMargin = dp(9);
+                    row.addView(card, clp);
+                }
+                content.addView(row, createMarginLp(0, 0, 0, dp(9)));
+            }
+        };
+
+        renderRef[0].run();
+
         LinearLayout footer = new LinearLayout(this);
-        footer.setPadding(dp(20), dp(10), dp(20), dp(16));
-        footer.addView(createSheetButtonRow(sheet, "✨ 套用新外觀", () -> {
-            if (!bgUnlocked[bgSel[0]]) {
-                Toast.makeText(this, "🔒 背景「" + bgLabels[bgSel[0]] + "」需透過 " + bgLockTag[bgSel[0]] + " 解鎖才能裝備！",
-                        Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (!headUnlocked[headSel[0]]) {
-                Toast.makeText(this, "🔒 頭飾「" + EEPetManager.HEAD_STYLE_NAMES[headSel[0]] + "」需透過 " + headLockTag[headSel[0]] + " 解鎖才能裝備！",
-                        Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (!backUnlocked[backSel[0]]) {
-                Toast.makeText(this, "🔒 背飾「" + EEPetManager.BACK_STYLE_NAMES[backSel[0]] + "」需透過 " + backLockTag[backSel[0]] + " 解鎖才能裝備！",
-                        Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (!colorUnlocked[colorSel[0]]) {
-                Toast.makeText(this, "🔒 配色「" + EEPetManager.COLOR_THEME_NAMES[colorSel[0]] + "」需透過 🎁 雷電盲盒 解鎖才能裝備！",
-                        Toast.LENGTH_LONG).show();
-                return;
-            }
-            EEPetManager.saveAppearance(this, colorSel[0], bodySel[0], eyeSel[0], 0,
-                    equippedForm, bgSel[0], headSel[0], backSel[0]);
-            sheet.dismiss();
-            refreshPetLiveViews(false);
-            if (petViewRef != null) {
-                petViewRef.triggerCelebration();
-            }
-            Toast.makeText(this, "🎨 新背景與配件已套用！陪伴寵物與桌面小工具也會同步更新 ⚡", Toast.LENGTH_SHORT).show();
-        }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        footer.setPadding(dp(18), dp(8), dp(18), dp(14));
+        Button doneBtn = new Button(this);
+        doneBtn.setAllCaps(false);
+        doneBtn.setText("完成並關閉");
+        doneBtn.setTextColor(Color.WHITE);
+        doneBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        doneBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        doneBtn.setStateListAnimator(null);
+        GradientDrawable dbBg = new GradientDrawable();
+        dbBg.setCornerRadius(dp(999));
+        dbBg.setColor(Color.parseColor(darkMode ? "#334155" : "#475569"));
+        doneBtn.setBackground(dbBg);
+        doneBtn.setOnClickListener(v -> sheet.dismiss());
+        footer.addView(doneBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
         outerRoot.addView(footer);
+
+        sheet.setOnDismissListener(d -> {
+            clearBoundViews.run();
+            for (Bitmap b : thumbCache.values()) {
+                if (b != null && !b.isRecycled()) b.recycle();
+            }
+            thumbCache.clear();
+        });
 
         sheet.setContentView(BottomSheetDragHelper.wrap(sheet, outerRoot, true));
         Window w = sheet.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setGravity(Gravity.BOTTOM);
-            int maxHeight = Math.round(getResources().getDisplayMetrics().heightPixels * 0.88f);
+            int maxHeight = Math.round(getResources().getDisplayMetrics().heightPixels * 0.90f);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxHeight);
         }
         if (isFinishing() || isDestroyed()) return;

@@ -1667,6 +1667,19 @@ public final class FunArcadeManager {
         return res;
     }
 
+    /** Caller must already hold EEPetManager.STATE_LOCK. Unlocks a widget/wheel skin granted by redeem code. */
+    static boolean unlockWidgetSkinDirectlyLocked(Context ctx, int skinId) {
+        if (ctx == null || skinId <= 0 || skinId >= WIDGET_SKINS.length) return false;
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Set<Integer> ownedSkins = getUnlockedWidgetSkinIdsInternal(prefs);
+        if (ownedSkins.contains(skinId)) return false;
+        ownedSkins.add(skinId);
+        prefs.edit()
+                .putString(KEY_UNLOCKED_WIDGET_SKINS, serializeSkinIds(ownedSkins))
+                .commit();
+        return true;
+    }
+
     // ==================== Date Helpers ====================
 
     private static String todayDateKey() {

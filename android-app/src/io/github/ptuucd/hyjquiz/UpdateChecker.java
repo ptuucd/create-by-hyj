@@ -160,7 +160,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "2.0.3";
+        return "2.0.4";
     }
 
     public static boolean isForceUpdateShowing() {
