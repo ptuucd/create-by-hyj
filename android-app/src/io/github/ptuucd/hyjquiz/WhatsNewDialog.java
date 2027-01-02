@@ -34,6 +34,8 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
+            {"🆕", "#DBEAFE", "更新視窗跨版本差異總覽",
+                    "自動比對目前安裝版本與最新版本，跨版本更新一次列出中間所有新增功能並自動去重，不怕漏看改版內容。"},
             {"🧪", "#E0F2FE", "超頻實驗室＆互動招式庫",
                     "新增暴擊電容／金幣線圈／經驗超導 3 格可升級晶片，以及 5 種電寶點擊電光招式特效。"},
             {"♻️", "#DCFCE7", "盲盒量子碎片熔爐",
@@ -79,7 +81,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 52L;
+        return 53L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {
