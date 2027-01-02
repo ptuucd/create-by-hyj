@@ -40,6 +40,18 @@
     .portal-lb-card { background: var(--card); border: 1px solid #fde047; border-radius: 14px; padding: 16px 20px; margin-bottom: 20px; box-shadow: 0 3px 12px rgba(234,179,8,0.09); }
     .portal-lb-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
     .portal-lb-head h2 { margin: 0; font-size: 17px; color: #0f172a; display: inline-flex; align-items: center; gap: 6px; }
+    .wb-card { background: linear-gradient(135deg, #111116 0%, #2b0c14 100%); border: 1px solid #f59e0b; border-radius: 14px; padding: 16px 20px; margin-bottom: 20px; color: #f8fafc; box-shadow: 0 6px 20px rgba(15,23,42,0.18); }
+    .wb-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .wb-head h2 { margin: 0; font-size: 17.5px; color: #fde68a; display: inline-flex; align-items: center; gap: 6px; }
+    .wb-hp-track { height: 14px; border-radius: 999px; background: rgba(255,255,255,0.14); overflow: hidden; margin: 10px 0 6px; }
+    .wb-hp-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #dc2626 0%, #f59e0b 100%); transition: width 0.35s ease; }
+    .wb-note { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: rgba(245,158,11,0.14); border: 1px solid rgba(250,204,21,0.4); font-size: 12.5px; color: #fef08a; line-height: 1.5; }
+    .wb-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+    .wb-btn-atk { background: linear-gradient(90deg, #dc2626, #ea580c); color: #fff; border: none; border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 700; cursor: pointer; font-family: inherit; }
+    .wb-btn-atk:disabled { opacity: 0.55; cursor: not-allowed; }
+    .wb-btn-dl { background: rgba(255,255,255,0.12); color: #fde68a; border: 1px solid #f59e0b; border-radius: 999px; padding: 7px 14px; font-size: 12.5px; font-weight: 700; text-decoration: none; }
+    .wb-top { margin-top: 8px; font-size: 12px; color: #cbd5e1; display: flex; flex-wrap: wrap; gap: 8px; }
+    .wb-chip { background: rgba(255,255,255,0.08); border-radius: 999px; padding: 2px 10px; }
 
     .container { max-width: 980px; margin: 24px auto 56px; padding: 0 20px; }
     .category-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 22px; align-items: center; }
@@ -205,6 +217,24 @@
         <button type="button" class="cat-btn" style="padding:4px 10px;font-size:12px;" onclick="refreshPortalLeaderboard()">🔄 更新榜單</button>
       </div>
       <div id="portal-leaderboard-body"></div>
+    </section>
+    <section id="portal-world-boss-card" class="wb-card" style="display:none;" aria-label="全服段考世界王共鬥">
+      <div class="wb-head">
+        <h2 id="wb-title">🐉 全服段考世界王共鬥</h2>
+        <button type="button" class="cat-btn" style="padding:4px 10px;font-size:12px;background:#1e293b;color:#f8fafc;border-color:#475569;" onclick="refreshWorldBoss()">🔄 刷新血量</button>
+      </div>
+      <div id="wb-sub" style="font-size:12.5px;color:#cbd5e1;margin-top:4px;">連線中…</div>
+      <div class="wb-hp-track"><div id="wb-hp-fill" class="wb-hp-fill" style="width:100%;"></div></div>
+      <div id="wb-hp-text" style="font-size:12.5px;font-weight:700;color:#fde68a;">HP -- / --</div>
+      <div id="wb-top" class="wb-top"></div>
+      <div class="wb-actions">
+        <button type="button" id="wb-attack-btn" class="wb-btn-atk" onclick="attackWorldBossFromWeb()">⚔️ 網頁支援打王</button>
+        <a href="./download.html" class="wb-btn-dl">📲 下載 Android App 領專屬外觀</a>
+        <span id="wb-my-stat" style="font-size:12px;color:#e2e8f0;"></span>
+      </div>
+      <div id="wb-msg" class="wb-note">
+        ⚠️ <b>網頁版不直接發放獎勵</b>：你在網頁版的攻擊會同步扣除全服世界王血量，並將獎勵<b>綁定至你的帳號</b>；請下載 <b>HYJ 刷題 Android App</b> 登入同帳號，即可領取限定外觀「🐉 世界王霸主聖輪」、限定稱號「全服屠龍者」與電能幣／盲盒券！
+      </div>
     </section>
     <div id="category-bar" class="category-bar"></div>
     <div id="post-container"></div>
@@ -372,6 +402,7 @@
             bookmarkSet = loadBookmarks();
             updateUserAuthButton();
             renderPortalLeaderboard();
+            refreshWorldBoss();
             renderPosts();
           });
           // 背景非阻塞連線 Google Apps Script（計數器 / 排行榜 / 彈窗通知 / 雲端最新狀態）
@@ -382,6 +413,7 @@
           }).then(() => {
             updateUserAuthButton();
             renderPortalLeaderboard();
+            refreshWorldBoss();
           });
         }
       } catch (e) {
@@ -436,6 +468,94 @@
       }
       card.style.display = 'block';
       window.HYJ_SYNC.renderLeaderboardSection(body);
+    }
+
+    function renderWorldBossCard(data) {
+      const card = document.getElementById('portal-world-boss-card');
+      if (!card || !data || !data.boss) return;
+      card.style.display = 'block';
+      const b = data.boss;
+      const pct = Math.max(0, Math.min(100, (b.currentHp / Math.max(1, b.maxHp)) * 100));
+      document.getElementById('wb-title').textContent = `🐉 Lv.${b.tier} ${b.name}`;
+      document.getElementById('wb-sub').textContent = `全服已討伐 ${b.defeatedCount || 0} 次 · 總擊中 ${b.totalHits || 0} 擊`;
+      document.getElementById('wb-hp-fill').style.width = `${pct.toFixed(1)}%`;
+      document.getElementById('wb-hp-text').textContent = `HP ${Number(b.currentHp).toLocaleString()} / ${Number(b.maxHp).toLocaleString()} (${pct.toFixed(1)}%)`;
+
+      const topEl = document.getElementById('wb-top');
+      const top = Array.isArray(data.topContributors) ? data.topContributors.slice(0, 5) : [];
+      topEl.innerHTML = top.length
+        ? top.map(c => `<span class="wb-chip">#${escapeHtml(String(c.rank))} ${escapeHtml(c.nickname)} · ${Number(c.totalDamage).toLocaleString()}</span>`).join('')
+        : '<span class="wb-chip">尚未有人造成傷害，搶下首殺！</span>';
+
+      const myStat = document.getElementById('wb-my-stat');
+      const atkBtn = document.getElementById('wb-attack-btn');
+      const token = (window.HYJ_SYNC && window.HYJ_SYNC.getToken) ? window.HYJ_SYNC.getToken() : '';
+      const limit = Number(data.webDailyLimit) || 5;
+      const used = Number(data.myWebHitsToday) || 0;
+      if (token) {
+        const pendingTag = data.hasPendingReward ? ' · 🎁 有獎勵綁定帳號（請至 App 領取）' : '';
+        myStat.textContent = `我的累計傷害 ${Number(data.myDamage || 0).toLocaleString()} · 今日網頁支援 ${used}/${limit}${pendingTag}`;
+        atkBtn.disabled = used >= limit;
+        atkBtn.textContent = used >= limit ? `今日網頁支援已滿 (${used}/${limit})` : `⚔️ 網頁支援打王 (${used}/${limit})`;
+      } else {
+        myStat.textContent = '登入帳號即可參與全服共鬥（獎勵綁定帳號）';
+        atkBtn.disabled = false;
+        atkBtn.textContent = '👤 登入支援打王';
+      }
+    }
+
+    async function refreshWorldBoss() {
+      const apiUrl = String((siteData && siteData.userSyncApiUrl) || '').trim();
+      const card = document.getElementById('portal-world-boss-card');
+      if (!apiUrl || !card) return;
+      try {
+        const token = (window.HYJ_SYNC && window.HYJ_SYNC.getToken) ? window.HYJ_SYNC.getToken() : '';
+        const res = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'worldBossGetState', token })
+        });
+        const data = await res.json();
+        if (data && data.ok && data.boss) {
+          renderWorldBossCard(data);
+        } else {
+          card.style.display = 'none';
+        }
+      } catch (e) {
+        card.style.display = 'none';
+      }
+    }
+
+    async function attackWorldBossFromWeb() {
+      const apiUrl = String((siteData && siteData.userSyncApiUrl) || '').trim();
+      const token = (window.HYJ_SYNC && window.HYJ_SYNC.getToken) ? window.HYJ_SYNC.getToken() : '';
+      if (!token) {
+        if (window.HYJ_SYNC && window.HYJ_SYNC.openAuthModal) window.HYJ_SYNC.openAuthModal();
+        return;
+      }
+      if (!apiUrl) return;
+      const btn = document.getElementById('wb-attack-btn');
+      const msgEl = document.getElementById('wb-msg');
+      btn.disabled = true;
+      try {
+        const dmg = 12 + Math.floor(Math.random() * 14);
+        const res = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'worldBossAttack', token, source: 'web', damage: dmg })
+        });
+        const data = await res.json();
+        if (data && data.boss) renderWorldBossCard(data);
+        if (data && data.ok) {
+          msgEl.innerHTML = `<b>${escapeHtml(data.message || '攻擊成功！')}</b><br>（網頁版無直接發獎，獎勵已綁定帳號，請至 <a href="./download.html" style="color:#fde68a;text-decoration:underline;">Android App</a> 領取）`;
+        } else {
+          msgEl.textContent = (data && data.error) ? data.error : '暫時無法攻擊世界王，請稍後再試。';
+        }
+      } catch (e) {
+        msgEl.textContent = '連線失敗，請檢查網路後再試。';
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     async function refreshPortalLeaderboard(btnEl) {

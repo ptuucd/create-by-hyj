@@ -14,7 +14,11 @@ const SHEET_NAMES = {
   COUNTERS: 'SiteCounters',
   OWNER_SPACE_POSTS: 'OwnerSpacePosts',
   OWNER_SPACE_CONFIG: 'OwnerSpaceConfig',
-  APP_CLOUD_DATA: 'AppCloudData'
+  APP_CLOUD_DATA: 'AppCloudData',
+  WORLD_BOSS: 'WorldBoss',
+  WORLD_BOSS_CONTRIB: 'WorldBossContrib',
+  REDEEM_CODES: 'RedeemCodes',
+  REDEEM_CLAIMS: 'RedeemClaims'
 };
 
 const GITHUB_OWNER_REPO = 'ptuucd/create-by-hyj';
@@ -91,6 +95,19 @@ function getSchemaMap_() {
       'ownedDecorMask', 'petAppearanceJson',
       'countdownsJson', 'checklistJson', 'examScheduleJson',
       'weeklyTimetableJson', 'stickyNotesJson', 'remindersJson'
+    ],
+    [SHEET_NAMES.WORLD_BOSS]: [
+      'bossId', 'tier', 'name', 'maxHp', 'currentHp', 'totalHits', 'defeatedCount', 'updatedAt'
+    ],
+    [SHEET_NAMES.WORLD_BOSS_CONTRIB]: [
+      'userId', 'nickname', 'totalDamage', 'dailyDate', 'webHitsToday', 'appHitsToday',
+      'lastHitAt', 'pendingRewardJson', 'claimedCount', 'updatedAt'
+    ],
+    [SHEET_NAMES.REDEEM_CODES]: [
+      'code', 'label', 'active', 'expiresAt', 'maxUses', 'usedCount', 'rewardJson', 'createdAt'
+    ],
+    [SHEET_NAMES.REDEEM_CLAIMS]: [
+      'claimKey', 'code', 'userId', 'nickname', 'rewardJson', 'claimedAt'
     ]
   };
 }
@@ -177,7 +194,11 @@ function doGet(e) {
       ownerSpaceSupported: true,
       appCloudSyncSupported: true,
       appCloudSheetEnabled: true,
-      appCloudNoteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES
+      appCloudNoteQuotaBytes: APP_CLOUD_NOTE_QUOTA_BYTES,
+      arcadeOnlineSupported: true,
+      rankingsSupported: true,
+      worldBossSupported: true,
+      redeemCodesSupported: true
     });
   }
   return jsonOut_({ ok: false, error: 'Unsupported GET action' });
@@ -277,6 +298,16 @@ function doPost(e) {
         return jsonOut_(handleAppCloudDownloadNoteImage_(body));
       case 'appCloudDeleteNoteImages':
         return jsonOut_(handleAppCloudDeleteNoteImages_(body));
+      case 'appGetRankings':
+        return jsonOut_(handleAppGetRankings_(body));
+      case 'worldBossGetState':
+        return jsonOut_(handleWorldBossGetState_(body));
+      case 'worldBossAttack':
+        return jsonOut_(handleWorldBossAttack_(body));
+      case 'worldBossClaimReward':
+        return jsonOut_(handleWorldBossClaimReward_(body));
+      case 'redeemCode':
+        return jsonOut_(handleRedeemCode_(body));
       default:
         return jsonOut_({ ok: false, error: '未知的操作類型：' + action });
     }
@@ -4416,4 +4447,541 @@ function handleAppCloudDeleteNoteImages_(body) {
     throw wrapDriveError_(e);
   }
 }
+
+// ================= 12. 全站戰力榜、全服段考世界王共鬥、限時禮包序號 (v9) =================
+
+const WORLD_BOSS_BASE_HP = 1000000;
+const WORLD_BOSS_STEP_HP = 200000;
+const WORLD_BOSS_WEB_DAILY_LIMIT = 5;
+const WORLD_BOSS_APP_DAILY_LIMIT = 15;
+const WORLD_BOSS_WEB_MAX_DMG = 25;
+const WORLD_BOSS_APP_MAX_DMG = 60;
+const WORLD_BOSS_EXCLUSIVE_LOOT = 'back_world_boss_crown';
+const WORLD_BOSS_EXCLUSIVE_BADGE = 'world_boss_slayer';
+
+function todayTaipeiDateKey_() {
+  return Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+}
+
+function safePublicNickname_(raw, fallback) {
+  const s = String(raw || '').replace(/[\r\n\t]+/g, ' ').trim();
+  if (!s || s.indexOf('@') !== -1) return fallback || '電機刷題玩家';
+  return s.slice(0, 20);
+}
+
+function buildPublicNicknameMap_(ss) {
+  const map = {};
+  try {
+    const sh = getSheetSafe_(ss, SHEET_NAMES.USERS);
+    const lastRow = sh.getLastRow();
+    if (lastRow < 2) return map;
+    const rows = sh.getRange(2, 1, lastRow - 1, 3).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const uid = String(rows[i][0] || '').trim();
+      if (!uid) continue;
+      const nick = safePublicNickname_(rows[i][2], '電機刷題玩家');
+      map[uid] = nick;
+    }
+  } catch (e) {}
+  return map;
+}
+
+function resolveUserNickname_(ss, uid) {
+  try {
+    const sh = getSheetSafe_(ss, SHEET_NAMES.USERS);
+    const found = findRowByColumn_(sh, 1, String(uid || '').trim());
+    if (found && found.values && found.values[2]) {
+      return safePublicNickname_(found.values[2], '電機刷題勇者');
+    }
+  } catch (e) {}
+  return '電機刷題勇者';
+}
+
+/** #28 全站 EE 電寶戰力榜＆討伐榜（僅公開暱稱、電寶名稱、等級、經驗、擊殺數；絕不洩漏信箱／Token／隱私資料） */
+function handleAppGetRankings_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const nickMap = buildPublicNicknameMap_(ss);
+  const sh = getSheetSafe_(ss, SHEET_NAMES.APP_CLOUD_DATA);
+  const lastRow = sh.getLastRow();
+  const entries = [];
+  if (lastRow >= 2) {
+    const rows = sh.getRange(2, 1, lastRow - 1, 9).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const uid = String(rows[i][0] || '').trim();
+      if (!uid) continue;
+      const nickname = nickMap[uid] || '電機刷題玩家';
+      const petName = String(rows[i][3] || 'EE 電寶').trim().slice(0, 18) || 'EE 電寶';
+      const petLevel = Math.max(1, Math.min(15, Number(rows[i][4]) || 1));
+      const petExp = Math.max(0, Math.min(9999999, Math.floor(Number(rows[i][5]) || 0)));
+      const bossTotalKills = Math.max(0, Math.min(999999, Math.floor(Number(rows[i][8]) || 0)));
+      entries.push({ nickname, petName, petLevel, petExp, bossTotalKills });
+    }
+  }
+
+  const powerTop = entries.slice()
+    .sort((a, b) => (b.petLevel - a.petLevel) || (b.petExp - a.petExp) || (b.bossTotalKills - a.bossTotalKills))
+    .slice(0, 30)
+    .map((e, idx) => Object.assign({ rank: idx + 1 }, e));
+
+  const bossKillTop = entries.slice()
+    .sort((a, b) => (b.bossTotalKills - a.bossTotalKills) || (b.petLevel - a.petLevel) || (b.petExp - a.petExp))
+    .slice(0, 30)
+    .map((e, idx) => Object.assign({ rank: idx + 1 }, e));
+
+  return {
+    ok: true,
+    updatedAt: Date.now(),
+    totalPlayers: entries.length,
+    powerTop,
+    bossKillTop
+  };
+}
+
+function getOrSeedWorldBossRow_(ss, allowWrite) {
+  const sh = getSheetSafe_(ss, SHEET_NAMES.WORLD_BOSS);
+  if (sh.getLastRow() >= 2) {
+    const row = sh.getRange(2, 1, 1, 8).getValues()[0];
+    const tier = Math.max(1, Math.floor(Number(row[1]) || 1));
+    const maxHp = Math.max(10000, Math.floor(Number(row[3]) || (WORLD_BOSS_BASE_HP + (tier - 1) * WORLD_BOSS_STEP_HP)));
+    const curHp = Math.max(0, Math.min(maxHp, Math.floor(Number(row[4]) || maxHp)));
+    return {
+      sheet: sh,
+      bossId: String(row[0] || ('wb_2027_' + tier)),
+      tier,
+      name: String(row[2] || '2027 段考超巨型世界王'),
+      maxHp,
+      currentHp: curHp,
+      totalHits: Math.max(0, Math.floor(Number(row[5]) || 0)),
+      defeatedCount: Math.max(0, Math.floor(Number(row[6]) || 0)),
+      updatedAt: Number(row[7]) || Date.now()
+    };
+  }
+  const now = Date.now();
+  const seed = {
+    bossId: 'wb_2027_1',
+    tier: 1,
+    name: '2027 段考超巨型世界王',
+    maxHp: WORLD_BOSS_BASE_HP,
+    currentHp: WORLD_BOSS_BASE_HP,
+    totalHits: 0,
+    defeatedCount: 0,
+    updatedAt: now
+  };
+  if (allowWrite) {
+    sh.getRange(2, 1, 1, 8).setValues([[
+      seed.bossId, seed.tier, seed.name, seed.maxHp, seed.currentHp,
+      seed.totalHits, seed.defeatedCount, seed.updatedAt
+    ]]);
+  }
+  seed.sheet = sh;
+  return seed;
+}
+
+function emptyPendingReward_() {
+  return {
+    coins: 0,
+    tickets: 0,
+    exp: 0,
+    shards: 0,
+    lootIds: [],
+    badgeIds: [],
+    queuedParticipationTier: 0,
+    defeatBonusCount: 0
+  };
+}
+
+function parsePendingReward_(raw) {
+  const base = emptyPendingReward_();
+  try {
+    const obj = JSON.parse(String(raw || '{}'));
+    if (obj && typeof obj === 'object') {
+      base.coins = Math.max(0, Math.min(999999, Math.floor(Number(obj.coins) || 0)));
+      base.tickets = Math.max(0, Math.min(999, Math.floor(Number(obj.tickets) || 0)));
+      base.exp = Math.max(0, Math.min(99999, Math.floor(Number(obj.exp) || 0)));
+      base.shards = Math.max(0, Math.min(999, Math.floor(Number(obj.shards) || 0)));
+      base.lootIds = Array.isArray(obj.lootIds) ? obj.lootIds.map(String).filter(Boolean).slice(0, 20) : [];
+      base.badgeIds = Array.isArray(obj.badgeIds) ? obj.badgeIds.map(String).filter(Boolean).slice(0, 20) : [];
+      base.queuedParticipationTier = Math.max(0, Math.floor(Number(obj.queuedParticipationTier) || 0));
+      base.defeatBonusCount = Math.max(0, Math.floor(Number(obj.defeatBonusCount) || 0));
+    }
+  } catch (e) {}
+  return base;
+}
+
+function hasClaimableReward_(pending) {
+  if (!pending) return false;
+  return pending.coins > 0 || pending.tickets > 0 || pending.exp > 0 || pending.shards > 0
+    || (pending.lootIds && pending.lootIds.length > 0)
+    || (pending.badgeIds && pending.badgeIds.length > 0);
+}
+
+function pushUnique_(arr, val) {
+  if (!val) return;
+  if (arr.indexOf(val) === -1) arr.push(val);
+}
+
+function buildWorldBossSnapshot_(ss, boss, viewerUid) {
+  const contribSh = getSheetSafe_(ss, SHEET_NAMES.WORLD_BOSS_CONTRIB);
+  const lastRow = contribSh.getLastRow();
+  const today = todayTaipeiDateKey_();
+  const contribs = [];
+  let myState = {
+    myDamage: 0,
+    myWebHitsToday: 0,
+    myAppHitsToday: 0,
+    pendingReward: null,
+    hasPendingReward: false,
+    claimedCount: 0
+  };
+  if (lastRow >= 2) {
+    const rows = contribSh.getRange(2, 1, lastRow - 1, 10).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const uid = String(rows[i][0] || '').trim();
+      if (!uid) continue;
+      const nick = safePublicNickname_(rows[i][1], '電機刷題勇者');
+      const dmg = Math.max(0, Math.floor(Number(rows[i][2]) || 0));
+      if (dmg > 0) {
+        contribs.push({ nickname: nick, totalDamage: dmg });
+      }
+      if (viewerUid && uid === viewerUid) {
+        const sameDay = String(rows[i][3] || '') === today;
+        const pending = parsePendingReward_(rows[i][7]);
+        const claimable = hasClaimableReward_(pending);
+        myState = {
+          myDamage: dmg,
+          myWebHitsToday: sameDay ? Math.max(0, Math.floor(Number(rows[i][4]) || 0)) : 0,
+          myAppHitsToday: sameDay ? Math.max(0, Math.floor(Number(rows[i][5]) || 0)) : 0,
+          pendingReward: claimable ? {
+            coins: pending.coins,
+            tickets: pending.tickets,
+            exp: pending.exp,
+            shards: pending.shards,
+            lootIds: pending.lootIds,
+            badgeIds: pending.badgeIds,
+            defeatBonusCount: pending.defeatBonusCount
+          } : null,
+          hasPendingReward: claimable,
+          claimedCount: Math.max(0, Math.floor(Number(rows[i][8]) || 0))
+        };
+      }
+    }
+  }
+  const topContributors = contribs
+    .sort((a, b) => b.totalDamage - a.totalDamage)
+    .slice(0, 10)
+    .map((c, idx) => Object.assign({ rank: idx + 1 }, c));
+
+  return {
+    boss: {
+      bossId: boss.bossId,
+      tier: boss.tier,
+      name: boss.name,
+      maxHp: boss.maxHp,
+      currentHp: boss.currentHp,
+      totalHits: boss.totalHits,
+      defeatedCount: boss.defeatedCount,
+      updatedAt: boss.updatedAt
+    },
+    webDailyLimit: WORLD_BOSS_WEB_DAILY_LIMIT,
+    appDailyLimit: WORLD_BOSS_APP_DAILY_LIMIT,
+    exclusiveLootId: WORLD_BOSS_EXCLUSIVE_LOOT,
+    exclusiveBadgeId: WORLD_BOSS_EXCLUSIVE_BADGE,
+    topContributors,
+    myDamage: myState.myDamage,
+    myWebHitsToday: myState.myWebHitsToday,
+    myAppHitsToday: myState.myAppHitsToday,
+    pendingReward: myState.pendingReward,
+    hasPendingReward: myState.hasPendingReward,
+    claimedCount: myState.claimedCount
+  };
+}
+
+/** #29 取得全服世界王狀態（公開可讀；帶 token 可查詢個人傷害與待領取獎勵） */
+function handleWorldBossGetState_(body) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let viewerUid = '';
+  if (body && body.token) {
+    try {
+      const s = verifyToken_(body.token);
+      viewerUid = String(s.uid || '');
+    } catch (e) {}
+  }
+  const sh = getSheetSafe_(ss, SHEET_NAMES.WORLD_BOSS);
+  const boss = (sh.getLastRow() >= 2)
+    ? getOrSeedWorldBossRow_(ss, false)
+    : withLock_(() => getOrSeedWorldBossRow_(ss, true));
+  return Object.assign({ ok: true }, buildWorldBossSnapshot_(ss, boss, viewerUid));
+}
+
+/**
+ * #29 攻擊全服世界王（網頁版與 App 皆可攻擊；網頁版絕對不直接發放獎勵，僅將獎勵綁定帳號供 App 領取）
+ */
+function handleWorldBossAttack_(body) {
+  const session = verifyToken_(body.token);
+  const source = String(body.source || '').trim().toLowerCase() === 'app' ? 'app' : 'web';
+  const rawDmg = Number(body.damage);
+  const dmg = (source === 'app')
+    ? Math.max(10, Math.min(WORLD_BOSS_APP_MAX_DMG, Number.isFinite(rawDmg) ? Math.floor(rawDmg) : 35))
+    : Math.max(5, Math.min(WORLD_BOSS_WEB_MAX_DMG, Number.isFinite(rawDmg) ? Math.floor(rawDmg) : 18));
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const boss = getOrSeedWorldBossRow_(ss, true);
+    const contribSh = getSheetSafe_(ss, SHEET_NAMES.WORLD_BOSS_CONTRIB);
+    const today = todayTaipeiDateKey_();
+    const now = Date.now();
+    const nickname = resolveUserNickname_(ss, session.uid);
+
+    const lastRow = contribSh.getLastRow();
+    let rowIdx = -1;
+    let existing = null;
+    if (lastRow >= 2) {
+      const all = contribSh.getRange(2, 1, lastRow - 1, 10).getValues();
+      for (let i = 0; i < all.length; i++) {
+        if (String(all[i][0] || '').trim() === session.uid) {
+          rowIdx = i + 2;
+          existing = all[i];
+          break;
+        }
+      }
+    }
+
+    const prevDate = existing ? String(existing[3] || '') : '';
+    const sameDay = prevDate === today;
+    let webHits = (existing && sameDay) ? Math.max(0, Math.floor(Number(existing[4]) || 0)) : 0;
+    let appHits = (existing && sameDay) ? Math.max(0, Math.floor(Number(existing[5]) || 0)) : 0;
+
+    if (source === 'web' && webHits >= WORLD_BOSS_WEB_DAILY_LIMIT) {
+      return Object.assign({
+        ok: false,
+        code: 'DAILY_LIMIT_REACHED',
+        error: '今日網頁版支援攻擊次數已達上限（' + WORLD_BOSS_WEB_DAILY_LIMIT + ' 次），下載 Android App 可享每日 ' + WORLD_BOSS_APP_DAILY_LIMIT + ' 次高傷害攻擊並領取專屬獎勵！'
+      }, buildWorldBossSnapshot_(ss, boss, session.uid));
+    }
+    if (source === 'app' && appHits >= WORLD_BOSS_APP_DAILY_LIMIT) {
+      return Object.assign({
+        ok: false,
+        code: 'DAILY_LIMIT_REACHED',
+        error: '今日 App 攻擊次數已達上限（' + WORLD_BOSS_APP_DAILY_LIMIT + ' 次），明天再來繼續轟擊世界王！'
+      }, buildWorldBossSnapshot_(ss, boss, session.uid));
+    }
+
+    if (source === 'web') webHits++;
+    else appHits++;
+
+    const totalDmg = (existing ? Math.max(0, Math.floor(Number(existing[2]) || 0)) : 0) + dmg;
+    const claimedCount = existing ? Math.max(0, Math.floor(Number(existing[8]) || 0)) : 0;
+    const pending = parsePendingReward_(existing ? existing[7] : '');
+
+    // Queue participation reward once per boss tier (account-bound, strictly claimed in Android App!)
+    if (pending.queuedParticipationTier < boss.tier) {
+      pending.coins += 120;
+      pending.tickets += 1;
+      pending.exp += 60;
+      pending.shards += 2;
+      pushUnique_(pending.lootIds, WORLD_BOSS_EXCLUSIVE_LOOT);
+      pushUnique_(pending.badgeIds, WORLD_BOSS_EXCLUSIVE_BADGE);
+      pending.queuedParticipationTier = boss.tier;
+    }
+
+    const rowValues = [
+      session.uid, nickname, totalDmg, today, webHits, appHits, now,
+      JSON.stringify(pending), claimedCount, now
+    ];
+    if (rowIdx > 0) {
+      contribSh.getRange(rowIdx, 1, 1, 10).setValues([rowValues]);
+    } else {
+      contribSh.appendRow(rowValues);
+    }
+
+    boss.currentHp = Math.max(0, boss.currentHp - dmg);
+    boss.totalHits += 1;
+    let defeated = false;
+    if (boss.currentHp <= 0) {
+      defeated = true;
+      boss.defeatedCount += 1;
+      boss.tier += 1;
+      boss.bossId = 'wb_2027_' + boss.tier;
+      boss.maxHp = WORLD_BOSS_BASE_HP + (boss.tier - 1) * WORLD_BOSS_STEP_HP;
+      boss.currentHp = boss.maxHp;
+
+      // Queue defeat bonus reward for every contributor with totalDamage > 0
+      const updatedLast = contribSh.getLastRow();
+      if (updatedLast >= 2) {
+        const range = contribSh.getRange(2, 1, updatedLast - 1, 10);
+        const rows = range.getValues();
+        for (let i = 0; i < rows.length; i++) {
+          const cDmg = Math.max(0, Math.floor(Number(rows[i][2]) || 0));
+          if (cDmg <= 0) continue;
+          const p = parsePendingReward_(rows[i][7]);
+          p.coins += 300;
+          p.tickets += 2;
+          p.exp += 120;
+          p.shards += 4;
+          p.defeatBonusCount += 1;
+          pushUnique_(p.lootIds, WORLD_BOSS_EXCLUSIVE_LOOT);
+          pushUnique_(p.badgeIds, WORLD_BOSS_EXCLUSIVE_BADGE);
+          rows[i][7] = JSON.stringify(p);
+          rows[i][9] = now;
+        }
+        range.setValues(rows);
+      }
+    }
+    boss.updatedAt = now;
+    boss.sheet.getRange(2, 1, 1, 8).setValues([[
+      boss.bossId, boss.tier, boss.name, boss.maxHp, boss.currentHp,
+      boss.totalHits, boss.defeatedCount, boss.updatedAt
+    ]]);
+
+    const snap = buildWorldBossSnapshot_(ss, boss, session.uid);
+    const msg = (source === 'web')
+      ? ('⚔️ 網頁支援命中 -' + dmg + ' HP！' + (defeated ? '🎉 全服合力擊倒世界王！' : '') + ' 網頁版不直接發放獎勵，已綁定你的帳號，請下載 Android App 領取專屬外觀「🐉 世界王霸主聖輪」與電能幣！')
+      : ('⚡ 重擊世界王 -' + dmg + ' HP！' + (defeated ? '🎉 恭喜全服擊倒世界王！討伐獎勵已入待領取區！' : ' 參與獎勵已綁定帳號，可點擊領取！'));
+
+    return Object.assign({
+      ok: true,
+      source,
+      damageApplied: dmg,
+      defeated,
+      rewardsGrantedOnWeb: false,
+      appClaimRequired: source === 'web',
+      message: msg
+    }, snap);
+  });
+}
+
+/** #29 領取帳號綁定世界王獎勵（伺服器嚴格限制僅限 source === 'app'，網頁端一律拒絕） */
+function handleWorldBossClaimReward_(body) {
+  const session = verifyToken_(body.token);
+  const source = String(body.source || '').trim().toLowerCase();
+  if (source !== 'app') {
+    throw new Error('世界王獎勵僅限下載 HYJ 刷題 Android App 後於 App 內領取（網頁版不發放獎勵）！');
+  }
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const contribSh = getSheetSafe_(ss, SHEET_NAMES.WORLD_BOSS_CONTRIB);
+    const found = findRowByColumn_(contribSh, 1, session.uid);
+    if (!found) {
+      return { ok: false, error: '目前沒有待領取的世界王獎勵，快先攻擊世界王累積貢獻吧！' };
+    }
+    const pending = parsePendingReward_(found.values[7]);
+    if (!hasClaimableReward_(pending)) {
+      return { ok: false, error: '所有世界王獎勵都已經領取完畢囉！' };
+    }
+
+    const rewardPayload = {
+      coins: pending.coins,
+      tickets: pending.tickets,
+      exp: pending.exp,
+      shards: pending.shards,
+      lootIds: pending.lootIds.slice(),
+      badgeIds: pending.badgeIds.slice()
+    };
+
+    const nextPending = emptyPendingReward_();
+    nextPending.queuedParticipationTier = pending.queuedParticipationTier;
+    const nextClaimed = Math.max(0, Math.floor(Number(found.values[8]) || 0)) + 1;
+    const now = Date.now();
+    contribSh.getRange(found.rowIndex, 8, 1, 3).setValues([[
+      JSON.stringify(nextPending), nextClaimed, now
+    ]]);
+
+    return {
+      ok: true,
+      claimedCount: nextClaimed,
+      reward: rewardPayload,
+      message: '🎉 成功領取世界王帳號綁定獎勵！'
+    };
+  });
+}
+
+/** #30 限時序號／禮包碼兌換（總管理員於 RedeemCodes 工作表新增即可立即生效） */
+function handleRedeemCode_(body) {
+  const session = verifyToken_(body.token);
+  const code = String(body.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (!code || code.length < 3 || code.length > 40) {
+    throw new Error('請輸入有效的禮包序號');
+  }
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const codesSh = getSheetSafe_(ss, SHEET_NAMES.REDEEM_CODES);
+    const claimsSh = getSheetSafe_(ss, SHEET_NAMES.REDEEM_CLAIMS);
+
+    let codeRowIdx = -1;
+    let codeRow = null;
+    const lastCodeRow = codesSh.getLastRow();
+    if (lastCodeRow >= 2) {
+      const rows = codesSh.getRange(2, 1, lastCodeRow - 1, 8).getValues();
+      for (let i = 0; i < rows.length; i++) {
+        if (String(rows[i][0] || '').trim().toUpperCase() === code) {
+          codeRowIdx = i + 2;
+          codeRow = rows[i];
+          break;
+        }
+      }
+    }
+    if (!codeRow) {
+      return { ok: false, error: '找不到這個禮包序號，請確認是否輸入錯誤！' };
+    }
+
+    const label = String(codeRow[1] || code).trim().slice(0, 60);
+    const activeVal = codeRow[2];
+    const isActive = activeVal === true || String(activeVal).trim().toUpperCase() === 'TRUE' || String(activeVal).trim() === '1';
+    if (!isActive) {
+      return { ok: false, error: '此禮包序號目前已停用或結束活動！' };
+    }
+
+    const rawExp = codeRow[3];
+    if (rawExp !== '' && rawExp !== null && rawExp !== undefined) {
+      const expMs = (rawExp instanceof Date) ? rawExp.getTime() : Date.parse(String(rawExp));
+      if (Number.isFinite(expMs) && Date.now() > expMs) {
+        return { ok: false, error: '此禮包序號已過期囉！' };
+      }
+    }
+
+    const maxUses = Math.max(0, Math.floor(Number(codeRow[4]) || 0));
+    const usedCount = Math.max(0, Math.floor(Number(codeRow[5]) || 0));
+    if (maxUses > 0 && usedCount >= maxUses) {
+      return { ok: false, error: '此禮包序號已被兌換額滿囉！' };
+    }
+
+    const claimKey = code + '::' + session.uid;
+    if (findRowByColumn_(claimsSh, 1, claimKey)) {
+      return { ok: false, error: '你的帳號已經兌換過「' + code + '」囉！' };
+    }
+
+    let rawReward = {};
+    try {
+      const parsed = JSON.parse(String(codeRow[6] || '{}'));
+      if (parsed && typeof parsed === 'object') rawReward = parsed;
+    } catch (e) {
+      return { ok: false, error: '序號獎勵格式異常，請通知總管理員檢查！' };
+    }
+
+    const reward = {
+      coins: Math.max(0, Math.min(50000, Math.floor(Number(rawReward.coins) || 0))),
+      tickets: Math.max(0, Math.min(100, Math.floor(Number(rawReward.tickets) || 0))),
+      exp: Math.max(0, Math.min(50000, Math.floor(Number(rawReward.exp) || 0))),
+      shards: Math.max(0, Math.min(200, Math.floor(Number(rawReward.shards) || 0))),
+      lootIds: Array.isArray(rawReward.lootIds) ? rawReward.lootIds.map(String).filter(Boolean).slice(0, 20) : [],
+      badgeIds: Array.isArray(rawReward.badgeIds) ? rawReward.badgeIds.map(String).filter(Boolean).slice(0, 20) : []
+    };
+
+    const now = Date.now();
+    const nickname = resolveUserNickname_(ss, session.uid);
+    codesSh.getRange(codeRowIdx, 6).setValue(usedCount + 1);
+    claimsSh.appendRow([claimKey, code, session.uid, nickname, JSON.stringify(reward), now]);
+
+    return {
+      ok: true,
+      code,
+      label,
+      reward,
+      message: '🎁 序號「' + label + '」兌換成功！'
+    };
+  });
+}
+
 
