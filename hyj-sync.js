@@ -1605,12 +1605,18 @@
       const res = await callApi({
         action: 'syncActivity',
         token: reqToken,
+        source: isAndroidAppClient() ? 'app' : 'web',
         events,
         timeSlices
       }, { keepalive });
       if (state.sessionEpoch === epoch && res.stats && state.session && state.session.token === reqToken && state.session.user) {
         state.session.user.stats = res.stats;
         safeWriteJson(KEYS.SESSION, state.session);
+      }
+      if (res && res.worldBossDelta && typeof global.dispatchEvent === 'function') {
+        try {
+          global.dispatchEvent(new CustomEvent('hyj:worldboss-delta', { detail: res.worldBossDelta }));
+        } catch (_) {}
       }
     } catch (e) {
       if (state.sessionEpoch === epoch && state.session && state.session.token === reqToken) {
