@@ -198,7 +198,8 @@ function doGet(e) {
       arcadeOnlineSupported: true,
       rankingsSupported: true,
       worldBossSupported: true,
-      redeemCodesSupported: true
+      redeemCodesSupported: true,
+      ownerRedeemAdminSupported: true
     });
   }
   return jsonOut_({ ok: false, error: 'Unsupported GET action' });
@@ -308,6 +309,12 @@ function doPost(e) {
         return jsonOut_(handleWorldBossClaimReward_(body));
       case 'redeemCode':
         return jsonOut_(handleRedeemCode_(body));
+      case 'ownerListRedeemCodes':
+        return jsonOut_(handleOwnerListRedeemCodes_(body));
+      case 'ownerSaveRedeemCode':
+        return jsonOut_(handleOwnerSaveRedeemCode_(body));
+      case 'ownerToggleRedeemCode':
+        return jsonOut_(handleOwnerToggleRedeemCode_(body));
       default:
         return jsonOut_({ ok: false, error: '未知的操作類型：' + action });
     }
@@ -4448,7 +4455,7 @@ function handleAppCloudDeleteNoteImages_(body) {
   }
 }
 
-// ================= 12. 全站戰力榜、全服段考世界王共鬥、限時禮包序號 (v9) =================
+// ================= 12. 全站戰力榜、全服段考世界王共鬥、限時禮包序號 (v11) =================
 
 const WORLD_BOSS_BASE_HP = 1000000;
 const WORLD_BOSS_STEP_HP = 200000;
@@ -4983,5 +4990,162 @@ function handleRedeemCode_(body) {
     };
   });
 }
+
+function sanitizeRedeemReward_(rawReward) {
+  const src = (rawReward && typeof rawReward === 'object') ? rawReward : {};
+  const lootIds = Array.isArray(src.lootIds)
+    ? Array.from(new Set(src.lootIds.map(x => String(x || '').trim()).filter(Boolean))).slice(0, 20)
+    : [];
+  const badgeIds = Array.isArray(src.badgeIds)
+    ? Array.from(new Set(src.badgeIds.map(x => String(x || '').trim()).filter(Boolean))).slice(0, 20)
+    : [];
+  return {
+    coins: Math.max(0, Math.min(50000, Math.floor(Number(src.coins) || 0))),
+    tickets: Math.max(0, Math.min(100, Math.floor(Number(src.tickets) || 0))),
+    exp: Math.max(0, Math.min(50000, Math.floor(Number(src.exp) || 0))),
+    shards: Math.max(0, Math.min(200, Math.floor(Number(src.shards) || 0))),
+    lootIds,
+    badgeIds
+  };
+}
+
+function hasAnyRewardContent_(reward) {
+  if (!reward) return false;
+  return reward.coins > 0 || reward.tickets > 0 || reward.exp > 0 || reward.shards > 0
+    || (reward.lootIds && reward.lootIds.length > 0)
+    || (reward.badgeIds && reward.badgeIds.length > 0);
+}
+
+/** #30 總管理員專用：列出所有已建立禮包序號 */
+function handleOwnerListRedeemCodes_(body) {
+  verifyAdminPermission_(body.token, '', true);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const codesSh = getSheetSafe_(ss, SHEET_NAMES.REDEEM_CODES);
+  const lastRow = codesSh.getLastRow();
+  const codes = [];
+  if (lastRow >= 2) {
+    const rows = codesSh.getRange(2, 1, lastRow - 1, 8).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const code = String(rows[i][0] || '').trim().toUpperCase();
+      if (!code) continue;
+      let reward = { coins: 0, tickets: 0, exp: 0, shards: 0, lootIds: [], badgeIds: [] };
+      try { reward = sanitizeRedeemReward_(JSON.parse(String(rows[i][6] || '{}'))); } catch (e) {}
+      const activeVal = rows[i][2];
+      const active = activeVal === true || String(activeVal).trim().toUpperCase() === 'TRUE' || String(activeVal).trim() === '1';
+      let expStr = '';
+      if (rows[i][3] instanceof Date) {
+        expStr = Utilities.formatDate(rows[i][3], 'Asia/Taipei', 'yyyy-MM-dd');
+      } else if (rows[i][3] !== '' && rows[i][3] !== null && rows[i][3] !== undefined) {
+        expStr = String(rows[i][3]).trim().slice(0, 32);
+      }
+      codes.push({
+        code,
+        label: String(rows[i][1] || code).trim().slice(0, 60),
+        active,
+        expiresAt: expStr,
+        maxUses: Math.max(0, Math.floor(Number(rows[i][4]) || 0)),
+        usedCount: Math.max(0, Math.floor(Number(rows[i][5]) || 0)),
+        reward,
+        createdAt: Number(rows[i][7]) || 0
+      });
+    }
+  }
+  codes.sort((a, b) => b.createdAt - a.createdAt);
+  return { ok: true, codes };
+}
+
+/** #30 總管理員專用：建立或更新禮包序號並指定要發放的道具／貨幣／外觀／稱號 */
+function handleOwnerSaveRedeemCode_(body) {
+  verifyAdminPermission_(body.token, '', true);
+  let code = String(body.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (!code && body.autoGenerate) {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const pick = (n) => {
+      let out = '';
+      for (let i = 0; i < n; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    };
+    code = 'HYJ-' + pick(4) + '-' + pick(4);
+  }
+  if (!code || code.length < 3 || code.length > 40) {
+    throw new Error('序號需為 3～40 碼英數／底線／連字號');
+  }
+  const label = String(body.label || code).trim().slice(0, 60) || code;
+  const active = body.active !== false;
+  const expiresAt = String(body.expiresAt || '').trim().slice(0, 32);
+  if (expiresAt) {
+    const parsedExp = Date.parse(expiresAt);
+    if (!Number.isFinite(parsedExp)) {
+      throw new Error('到期日格式無效，請使用 YYYY-MM-DD（或留白代表永久有效）');
+    }
+  }
+  const maxUses = Math.max(0, Math.min(100000, Math.floor(Number(body.maxUses) || 0)));
+  const reward = sanitizeRedeemReward_(body.reward);
+  if (!hasAnyRewardContent_(reward)) {
+    throw new Error('請至少選擇一項要發放的獎勵（電能幣／盲盒券／碎片／經驗／外觀／稱號）');
+  }
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const codesSh = getSheetSafe_(ss, SHEET_NAMES.REDEEM_CODES);
+    const lastRow = codesSh.getLastRow();
+    let existingIdx = -1;
+    let prevUsed = 0;
+    let prevCreatedAt = Date.now();
+    if (lastRow >= 2) {
+      const rows = codesSh.getRange(2, 1, lastRow - 1, 8).getValues();
+      for (let i = 0; i < rows.length; i++) {
+        if (String(rows[i][0] || '').trim().toUpperCase() === code) {
+          existingIdx = i + 2;
+          prevUsed = Math.max(0, Math.floor(Number(rows[i][5]) || 0));
+          prevCreatedAt = Number(rows[i][7]) || Date.now();
+          break;
+        }
+      }
+    }
+    const rowValues = [code, label, active, expiresAt, maxUses, prevUsed, JSON.stringify(reward), prevCreatedAt];
+    if (existingIdx > 0) {
+      codesSh.getRange(existingIdx, 1, 1, 8).setValues([rowValues]);
+    } else {
+      codesSh.appendRow(rowValues);
+    }
+    return {
+      ok: true,
+      updated: existingIdx > 0,
+      entry: { code, label, active, expiresAt, maxUses, usedCount: prevUsed, reward, createdAt: prevCreatedAt },
+      message: (existingIdx > 0 ? '✅ 已更新禮包序號「' : '🎉 已建立並發布禮包序號「') + code + '」！'
+    };
+  });
+}
+
+/** #30 總管理員專用：停用或重新啟用禮包序號 */
+function handleOwnerToggleRedeemCode_(body) {
+  verifyAdminPermission_(body.token, '', true);
+  const code = String(body.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (!code) throw new Error('缺少序號代碼');
+  const nextActive = Boolean(body.active);
+
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const codesSh = getSheetSafe_(ss, SHEET_NAMES.REDEEM_CODES);
+    const lastRow = codesSh.getLastRow();
+    if (lastRow >= 2) {
+      const rows = codesSh.getRange(2, 1, lastRow - 1, 3).getValues();
+      for (let i = 0; i < rows.length; i++) {
+        if (String(rows[i][0] || '').trim().toUpperCase() === code) {
+          codesSh.getRange(i + 2, 3).setValue(nextActive);
+          return {
+            ok: true,
+            code,
+            active: nextActive,
+            message: nextActive ? ('▶️ 已重新啟用「' + code + '」') : ('⏸ 已停用「' + code + '」')
+          };
+        }
+      }
+    }
+    return { ok: false, error: '找不到這個禮包序號' };
+  });
+}
+
 
 
