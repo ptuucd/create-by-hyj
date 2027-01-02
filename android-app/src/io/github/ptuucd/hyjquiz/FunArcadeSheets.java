@@ -38,6 +38,8 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -58,19 +60,21 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 /**
- * Native Material Glass Bottom Sheets for HYJ Quiz v1.7.1 Fun Arcade:
+ * Native Material Glass Bottom Sheets for HYJ Quiz Fun Arcade:
  * 1. Daily EE Exam Fortune Slip (with lifecycle-safe ShakeDetector + async atomic Poster PNG Share)
- *    & 8-Slice Animated Lucky Spin Wheel (spoiler-free spin, unlocks 4 exclusive Widget Skins!)
- * 2. Pet Snack Shop (Energy Coins -> virtual treats -> EXP + battery + Boss crit buff)
+ *    & 8-Slice Animated Lucky Spin Wheel (spoiler-free spin, unlocks 5 active Widget Skins!)
+ * 2. Energy Coin Shop: Pet Snack Shop + Legacy Limited Shop with pre-purchase live preview
  * 3. Weekly EE Boss Raid Arena (smooth weight-based animated HP bar, daily free ultimate,
- *    overdrive strikes, and verified-admin direct boss attack controls)
+ *    overdrive strikes, and verified head-admin direct boss attack controls)
  * 4. EE Pet Secret Room Decor Studio (live EEPetView preview + 6 toggleable Canvas furniture items)
- * 5. Home Screen Widget Customizer (5 Skins + 12-frame Live Animated Pet toggle + Fortune ticker)
+ * 5. Home Screen Widget Customizer (7 Skins + 12-frame Live Animated Pet toggle + Fortune ticker)
  */
 public final class FunArcadeSheets {
 
     public static final int TAB_FORTUNE = 0;
     public static final int TAB_WHEEL = 1;
+    public static final int SHOP_TAB_SNACKS = 0;
+    public static final int SHOP_TAB_LEGACY = 1;
 
     private static final Map<Activity, Dialog> ACTIVE_SHEETS = new WeakHashMap<>();
 
@@ -796,6 +800,11 @@ public final class FunArcadeSheets {
     // ==================== 2. Pet Snack Shop Sheet ====================
 
     public static void showSnackShopSheet(Activity activity, boolean dark, OnSnackFedListener onFed) {
+        showSnackShopSheet(activity, dark, SHOP_TAB_SNACKS, onFed, null);
+    }
+
+    public static void showSnackShopSheet(Activity activity, boolean dark, int initialTab,
+                                          OnSnackFedListener onFed, Runnable onLegacyUpdated) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         FunArcadeManager.ensureInitialized(activity);
 
@@ -809,8 +818,47 @@ public final class FunArcadeSheets {
 
         LinearLayout headerWrap = new LinearLayout(activity);
         headerWrap.setOrientation(LinearLayout.VERTICAL);
-        headerWrap.addView(createSheetHeader(activity, dark, "🍬 電寶補給小舖",
-                "用刷題與討伐賺來的電能幣請電寶吃點心，快速充能兼升級！", coinPill));
+        headerWrap.addView(createSheetHeader(activity, dark, "🛍️ 電能幣商店・補給＆返場",
+                "購買補給食糧快速充能，或在絕版返場商店先預覽再收藏往期限定！", coinPill));
+
+        // 2-Tab Switcher: Snacks vs Legacy Limited Shop
+        final int[] activeTab = {initialTab == SHOP_TAB_LEGACY ? SHOP_TAB_LEGACY : SHOP_TAB_SNACKS};
+        final String[] activeSeriesFilter = {"ALL"};
+
+        LinearLayout tabBar = new LinearLayout(activity);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setPadding(dp(activity, 4), dp(activity, 4), dp(activity, 4), dp(activity, 4));
+        GradientDrawable tbBg = new GradientDrawable();
+        tbBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F1F5F9"));
+        tbBg.setCornerRadius(dp(activity, 14));
+        tabBar.setBackground(tbBg);
+
+        final Button tabSnacksBtn = new Button(activity);
+        tabSnacksBtn.setAllCaps(false);
+        tabSnacksBtn.setText("🍰 補給食糧");
+        tabSnacksBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tabSnacksBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        tabSnacksBtn.setMinHeight(dp(activity, 38));
+        tabSnacksBtn.setPadding(dp(activity, 8), dp(activity, 6), dp(activity, 8), dp(activity, 6));
+
+        final Button tabLegacyBtn = new Button(activity);
+        tabLegacyBtn.setAllCaps(false);
+        tabLegacyBtn.setText("⏳ 絕版限定返場");
+        tabLegacyBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tabLegacyBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        tabLegacyBtn.setMinHeight(dp(activity, 38));
+        tabLegacyBtn.setPadding(dp(activity, 8), dp(activity, 6), dp(activity, 8), dp(activity, 6));
+
+        tabBar.addView(tabSnacksBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tabBar.addView(tabLegacyBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbLp.leftMargin = dp(activity, 20);
+        tbLp.rightMargin = dp(activity, 20);
+        tbLp.bottomMargin = dp(activity, 8);
+        headerWrap.addView(tabBar, tbLp);
+
         LinearLayout.LayoutParams ssLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ssLp.leftMargin = dp(activity, 20);
@@ -844,100 +892,873 @@ public final class FunArcadeSheets {
         final Runnable[] rebuildRef = new Runnable[1];
         rebuildRef[0] = () -> {
             int coins = FunArcadeManager.getCoins(activity);
-            int remExp = FunArcadeManager.getRemainingDailySnackExp(activity);
-            int freeCandy = FunArcadeManager.getFreeCandyCount(activity);
             coinPill.setText("⚡ " + coins + " 幣");
-            subStatusTv.setText("今日餵食經驗額度剩餘：" + remExp + " / " + FunArcadeManager.MAX_DAILY_SNACK_EXP + " EXP"
-                    + (freeCandy > 0 ? ("  ·  🍬 持有免費歐趴糖 ×" + freeCandy) : ""));
+
+            // Style tab buttons
+            boolean isLegacyTab = (activeTab[0] == SHOP_TAB_LEGACY);
+            GradientDrawable activeTabBg = new GradientDrawable();
+            activeTabBg.setColor(Color.parseColor(isLegacyTab ? "#D97706" : "#2563EB"));
+            activeTabBg.setCornerRadius(dp(activity, 11));
+            GradientDrawable inactiveTabBg = new GradientDrawable();
+            inactiveTabBg.setColor(Color.TRANSPARENT);
+            inactiveTabBg.setCornerRadius(dp(activity, 11));
+
+            tabSnacksBtn.setBackground(!isLegacyTab ? activeTabBg : inactiveTabBg);
+            tabSnacksBtn.setTextColor(!isLegacyTab ? Color.WHITE : Color.parseColor(dark ? "#94A3B8" : "#475569"));
+            tabLegacyBtn.setBackground(isLegacyTab ? activeTabBg : inactiveTabBg);
+            tabLegacyBtn.setTextColor(isLegacyTab ? Color.WHITE : Color.parseColor(dark ? "#94A3B8" : "#475569"));
 
             listContainer.removeAllViews();
-            if (reactionBanner.getVisibility() == View.VISIBLE) {
-                if (reactionBanner.getParent() instanceof ViewGroup) {
-                    ((ViewGroup) reactionBanner.getParent()).removeView(reactionBanner);
+
+            if (!isLegacyTab) {
+                int remExp = FunArcadeManager.getRemainingDailySnackExp(activity);
+                int freeCandy = FunArcadeManager.getFreeCandyCount(activity);
+                subStatusTv.setText("今日餵食經驗額度剩餘：" + remExp + " / " + FunArcadeManager.MAX_DAILY_SNACK_EXP + " EXP"
+                        + (freeCandy > 0 ? ("  ·  🍬 持有免費歐趴糖 ×" + freeCandy) : ""));
+
+                if (reactionBanner.getVisibility() == View.VISIBLE) {
+                    if (reactionBanner.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) reactionBanner.getParent()).removeView(reactionBanner);
+                    }
+                    LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    bLp.bottomMargin = dp(activity, 10);
+                    listContainer.addView(reactionBanner, bLp);
                 }
-                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                bLp.bottomMargin = dp(activity, 10);
-                listContainer.addView(reactionBanner, bLp);
+
+                for (final FunArcadeManager.SnackDef snack : FunArcadeManager.SNACKS) {
+                    LinearLayout card = new LinearLayout(activity);
+                    card.setOrientation(LinearLayout.HORIZONTAL);
+                    card.setGravity(Gravity.CENTER_VERTICAL);
+                    card.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
+                    GradientDrawable cBg = new GradientDrawable();
+                    cBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F8FAFC"));
+                    cBg.setCornerRadius(dp(activity, 16));
+                    cBg.setStroke(dp(activity, 1), Color.parseColor(
+                            snack.grantsBossCrit ? "#F59E0B" : (dark ? "#334155" : "#E2E8F0")));
+                    card.setBackground(cBg);
+
+                    TextView emojiTv = new TextView(activity);
+                    emojiTv.setText(snack.emoji);
+                    emojiTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
+                    emojiTv.setPadding(0, 0, dp(activity, 12), 0);
+                    card.addView(emojiTv);
+
+                    LinearLayout info = new LinearLayout(activity);
+                    info.setOrientation(LinearLayout.VERTICAL);
+                    TextView nameTv = new TextView(activity);
+                    nameTv.setText(snack.name);
+                    nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+                    nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    nameTv.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+                    info.addView(nameTv);
+
+                    TextView descTv = new TextView(activity);
+                    descTv.setText(snack.desc);
+                    descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                    descTv.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
+                    info.addView(descTv);
+                    card.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    boolean canFree = (snack.id == 0 && freeCandy > 0);
+                    boolean affordable = canFree || coins >= snack.coinCost;
+                    Button buyBtn = createCompactPillButton(activity,
+                            canFree ? "免費餵食" : ("⚡ " + snack.coinCost + " 幣"),
+                            canFree ? "#059669" : (affordable ? "#2563EB" : "#64748B"));
+                    buyBtn.setAlpha(affordable ? 1f : 0.6f);
+                    buyBtn.setOnClickListener(v -> {
+                        maybeHaptic(activity, v);
+                        FunArcadeManager.FeedResult res = FunArcadeManager.buyAndFeedSnack(activity, snack.id);
+                        if (!res.success) {
+                            Toast.makeText(activity, res.message, Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (res.leveledUp) {
+                            SoundFxManager.playLevelUp(activity);
+                        } else {
+                            SoundFxManager.playPetPat(activity);
+                        }
+                        lastFedQuote[0] = res.message;
+                        lastFedLevelUp[0] = lastFedLevelUp[0] || res.leveledUp;
+                        reactionBanner.setText(snack.emoji + " " + res.message);
+                        reactionBanner.setVisibility(View.VISIBLE);
+                        rebuildRef[0].run();
+                        if (onFed != null) {
+                            onFed.onSnackFed(res.message, res.leveledUp);
+                        }
+                    });
+                    card.addView(buyBtn);
+
+                    LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    cLp.bottomMargin = dp(activity, 10);
+                    listContainer.addView(card, cLp);
+                }
+                return;
             }
 
-            for (final FunArcadeManager.SnackDef snack : FunArcadeManager.SNACKS) {
-                LinearLayout card = new LinearLayout(activity);
-                card.setOrientation(LinearLayout.HORIZONTAL);
-                card.setGravity(Gravity.CENTER_VERTICAL);
-                card.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
-                GradientDrawable cBg = new GradientDrawable();
-                cBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F8FAFC"));
-                cBg.setCornerRadius(dp(activity, 16));
-                cBg.setStroke(dp(activity, 1), Color.parseColor(
-                        snack.grantsBossCrit ? "#F59E0B" : (dark ? "#334155" : "#E2E8F0")));
-                card.setBackground(cBg);
+            // ===== TAB 2: Legacy Limited Shop (Retired Seasonal Items + Live Preview Before Buying!) =====
+            List<GamificationManager.LootItem> legacyLoots = GamificationManager.getLegacyShopLootItems();
+            List<FunArcadeManager.RoomDecorDef> legacyDecors = FunArcadeManager.getLegacyShopDecors();
+            List<FunArcadeManager.WidgetSkinDef> legacySkins = FunArcadeManager.getLegacyShopWidgetSkins();
 
-                TextView emojiTv = new TextView(activity);
-                emojiTv.setText(snack.emoji);
-                emojiTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
-                emojiTv.setPadding(0, 0, dp(activity, 12), 0);
-                card.addView(emojiTv);
+            // Discover unique series tags dynamically so future seasonal series auto-appear as filters
+            List<String> seriesKeys = new ArrayList<>();
+            seriesKeys.add("ALL");
+            for (GamificationManager.LootItem it : legacyLoots) {
+                if (!it.seriesTag.isEmpty() && !seriesKeys.contains(it.seriesTag)) seriesKeys.add(it.seriesTag);
+            }
+            for (FunArcadeManager.RoomDecorDef d : legacyDecors) {
+                if (!d.seriesTag.isEmpty() && !seriesKeys.contains(d.seriesTag)) seriesKeys.add(d.seriesTag);
+            }
+            for (FunArcadeManager.WidgetSkinDef sk : legacySkins) {
+                if (!sk.seriesTag.isEmpty() && !seriesKeys.contains(sk.seriesTag)) seriesKeys.add(sk.seriesTag);
+            }
 
-                LinearLayout info = new LinearLayout(activity);
-                info.setOrientation(LinearLayout.VERTICAL);
-                TextView nameTv = new TextView(activity);
-                nameTv.setText(snack.name);
-                nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-                nameTv.setTypeface(Typeface.DEFAULT_BOLD);
-                nameTv.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
-                info.addView(nameTv);
+            int totalLegacyCount = legacyLoots.size() + legacyDecors.size() + legacySkins.size();
+            subStatusTv.setText("共 " + totalLegacyCount + " 件往期限定返場・點擊任一商品可先「👀 即時試穿預覽」再決定購買！");
 
-                TextView descTv = new TextView(activity);
-                descTv.setText(snack.desc);
-                descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-                descTv.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
-                info.addView(descTv);
-                card.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                boolean canFree = (snack.id == 0 && freeCandy > 0);
-                boolean affordable = canFree || coins >= snack.coinCost;
-                Button buyBtn = createCompactPillButton(activity,
-                        canFree ? "免費餵食" : ("⚡ " + snack.coinCost + " 幣"),
-                        canFree ? "#059669" : (affordable ? "#2563EB" : "#64748B"));
-                buyBtn.setAlpha(affordable ? 1f : 0.6f);
-                buyBtn.setOnClickListener(v -> {
-                    maybeHaptic(activity, v);
-                    FunArcadeManager.FeedResult res = FunArcadeManager.buyAndFeedSnack(activity, snack.id);
-                    if (!res.success) {
-                        Toast.makeText(activity, res.message, Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    if (res.leveledUp) {
-                        SoundFxManager.playLevelUp(activity);
-                    } else {
-                        SoundFxManager.playPetPat(activity);
-                    }
-                    lastFedQuote[0] = res.message;
-                    lastFedLevelUp[0] = lastFedLevelUp[0] || res.leveledUp;
-                    reactionBanner.setText(snack.emoji + " " + res.message);
-                    reactionBanner.setVisibility(View.VISIBLE);
+            // Series Filter Strip
+            HorizontalScrollView filterScroll = new HorizontalScrollView(activity);
+            filterScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout filterRow = new LinearLayout(activity);
+            filterRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (final String sKey : seriesKeys) {
+                boolean selected = sKey.equals(activeSeriesFilter[0]);
+                String label = "ALL".equals(sKey) ? "✨ 全部系列"
+                        : (GamificationManager.SERIES_XMAS_2026.equals(sKey) ? "🎄 2026 聖誕限定"
+                        : (GamificationManager.SERIES_NY_2027.equals(sKey) ? "🎆 2027 曜黑赤金" : sKey));
+                TextView chip = new TextView(activity);
+                chip.setText(label);
+                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                chip.setTypeface(Typeface.DEFAULT_BOLD);
+                chip.setPadding(dp(activity, 12), dp(activity, 6), dp(activity, 12), dp(activity, 6));
+                GradientDrawable chBg = new GradientDrawable();
+                chBg.setCornerRadius(dp(activity, 99));
+                chBg.setColor(Color.parseColor(selected
+                        ? "#D97706"
+                        : (dark ? "#1E293B" : "#F1F5F9")));
+                chBg.setStroke(dp(activity, 1), Color.parseColor(selected
+                        ? "#F59E0B"
+                        : (dark ? "#334155" : "#CBD5E1")));
+                chip.setBackground(chBg);
+                chip.setTextColor(selected ? Color.WHITE : Color.parseColor(dark ? "#CBD5E1" : "#334155"));
+                chip.setOnClickListener(v -> {
+                    activeSeriesFilter[0] = sKey;
                     rebuildRef[0].run();
-                    if (onFed != null) {
-                        onFed.onSnackFed(res.message, res.leveledUp);
-                    }
                 });
-                card.addView(buyBtn);
+                LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                chLp.rightMargin = dp(activity, 8);
+                filterRow.addView(chip, chLp);
+            }
+            filterScroll.addView(filterRow);
+            LinearLayout.LayoutParams fsLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            fsLp.bottomMargin = dp(activity, 12);
+            listContainer.addView(filterScroll, fsLp);
 
-                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                cLp.bottomMargin = dp(activity, 10);
-                listContainer.addView(card, cLp);
+            final Runnable afterLegacyMutated = () -> {
+                rebuildRef[0].run();
+                if (onLegacyUpdated != null) onLegacyUpdated.run();
+            };
+
+            Set<String> ownedLootIds = GamificationManager.getUnlockedLootIds(activity);
+            Set<Integer> ownedSkinIds = FunArcadeManager.getUnlockedWidgetSkinIds(activity);
+
+            // Section A: Retired Blind-Box Cosmetics (600-1,000 coins)
+            for (final GamificationManager.LootItem item : legacyLoots) {
+                if (!"ALL".equals(activeSeriesFilter[0]) && !activeSeriesFilter[0].equals(item.seriesTag)) continue;
+                boolean owned = ownedLootIds.contains(item.id);
+                LinearLayout card = buildLegacyShopCard(activity, dark,
+                        item.icon,
+                        item.name + "  [" + item.seriesLabel() + "]",
+                        item.slotLabel() + "・" + item.desc,
+                        item.legacyShopPriceCoins,
+                        coins,
+                        owned,
+                        "✨ 裝備",
+                        v -> showLegacyLootPreviewDialog(activity, dark, item, afterLegacyMutated),
+                        v -> {
+                            maybeHaptic(activity, v);
+                            if (owned) {
+                                GamificationManager.equipLootItem(activity, item);
+                                HYJHomeWidgetProvider.requestUpdate(activity);
+                                SoundFxManager.playPetPat(activity);
+                                Toast.makeText(activity, "✨ 已立即裝備「" + item.icon + " " + item.name + "」！", Toast.LENGTH_SHORT).show();
+                                afterLegacyMutated.run();
+                            } else {
+                                showLegacyLootPreviewDialog(activity, dark, item, afterLegacyMutated);
+                            }
+                        });
+                listContainer.addView(card);
+            }
+
+            // Section B: Retired Secret Room Furniture (Neon Xmas Tree 700 coins)
+            for (final FunArcadeManager.RoomDecorDef decor : legacyDecors) {
+                if (!"ALL".equals(activeSeriesFilter[0]) && !activeSeriesFilter[0].equals(decor.seriesTag)) continue;
+                boolean owned = FunArcadeManager.isDecorOwned(activity, decor.bitFlag);
+                boolean equipped = FunArcadeManager.isDecorEquipped(activity, decor.bitFlag);
+                LinearLayout card = buildLegacyShopCard(activity, dark,
+                        decor.emoji,
+                        decor.name + "  [" + decor.seriesLabel() + "]",
+                        "秘密基地家具（" + decor.zoneLabel + "）・" + decor.desc,
+                        decor.legacyShopPriceCoins,
+                        coins,
+                        owned,
+                        equipped ? "✅ 已擺設" : "⬜ 擺出來",
+                        v -> showLegacyDecorPreviewDialog(activity, dark, decor, afterLegacyMutated),
+                        v -> {
+                            maybeHaptic(activity, v);
+                            if (owned) {
+                                boolean nowOn = FunArcadeManager.toggleRoomDecor(activity, decor.bitFlag);
+                                SoundFxManager.playPetPat(activity);
+                                Toast.makeText(activity,
+                                        nowOn ? ("✨ 已擺出「" + decor.name + "」") : ("📦 已收納「" + decor.name + "」"),
+                                        Toast.LENGTH_SHORT).show();
+                                afterLegacyMutated.run();
+                            } else {
+                                showLegacyDecorPreviewDialog(activity, dark, decor, afterLegacyMutated);
+                            }
+                        });
+                listContainer.addView(card);
+            }
+
+            // Section C: Retired Widget Skins (Xmas Polar 900 coins)
+            int selectedSkin = FunArcadeManager.getSelectedWidgetSkin(activity);
+            for (final FunArcadeManager.WidgetSkinDef skin : legacySkins) {
+                if (!"ALL".equals(activeSeriesFilter[0]) && !activeSeriesFilter[0].equals(skin.seriesTag)) continue;
+                boolean owned = ownedSkinIds.contains(skin.id);
+                boolean inUse = owned && (selectedSkin == skin.id);
+                LinearLayout card = buildLegacyShopCard(activity, dark,
+                        skin.emoji,
+                        skin.name + "  [" + skin.seriesLabel() + "]",
+                        "桌面小工具皮膚・" + skin.desc,
+                        skin.legacyShopPriceCoins,
+                        coins,
+                        owned,
+                        inUse ? "✅ 使用中" : "🎨 套用",
+                        v -> showLegacyWidgetSkinPreviewDialog(activity, dark, skin, afterLegacyMutated),
+                        v -> {
+                            maybeHaptic(activity, v);
+                            if (owned) {
+                                if (!inUse) {
+                                    FunArcadeManager.setSelectedWidgetSkin(activity, skin.id);
+                                    SoundFxManager.playGachaOpen(activity, 1);
+                                    Toast.makeText(activity, "🎨 已套用「" + skin.emoji + " " + skin.name + "」桌面皮膚！", Toast.LENGTH_SHORT).show();
+                                    afterLegacyMutated.run();
+                                }
+                            } else {
+                                showLegacyWidgetSkinPreviewDialog(activity, dark, skin, afterLegacyMutated);
+                            }
+                        });
+                listContainer.addView(card);
             }
         };
 
+        tabSnacksBtn.setOnClickListener(v -> {
+            if (activeTab[0] != SHOP_TAB_SNACKS) {
+                maybeHaptic(activity, v);
+                activeTab[0] = SHOP_TAB_SNACKS;
+                rebuildRef[0].run();
+            }
+        });
+        tabLegacyBtn.setOnClickListener(v -> {
+            if (activeTab[0] != SHOP_TAB_LEGACY) {
+                maybeHaptic(activity, v);
+                activeTab[0] = SHOP_TAB_LEGACY;
+                rebuildRef[0].run();
+            }
+        });
+
         rebuildRef[0].run();
-        showSheet(activity, sheet, outerRoot, 0.86f, null, null, () -> {
+        showSheet(activity, sheet, outerRoot, 0.88f, null, null, () -> {
             // Replay happy munch animation on pet stage right after sheet closes so the user sees it!
             if (lastFedQuote[0] != null && onFed != null) {
                 onFed.onSnackFed(lastFedQuote[0], lastFedLevelUp[0]);
             }
         });
+    }
+
+    private static LinearLayout buildLegacyShopCard(Activity activity, boolean dark,
+                                                    String emoji, String title, String desc,
+                                                    int priceCoins, int userCoins, boolean owned,
+                                                    String ownedBtnLabel,
+                                                    View.OnClickListener onPreviewClick,
+                                                    View.OnClickListener onActionClick) {
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
+        GradientDrawable cBg = new GradientDrawable();
+        cBg.setColor(Color.parseColor(dark ? "#1E293B" : "#FFFBEB"));
+        cBg.setCornerRadius(dp(activity, 16));
+        cBg.setStroke(dp(activity, 1), Color.parseColor(
+                owned ? "#10B981" : (dark ? "#92400E" : "#FDE68A")));
+        card.setBackground(cBg);
+
+        LinearLayout topRow = new LinearLayout(activity);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView emojiTv = new TextView(activity);
+        emojiTv.setText(emoji);
+        emojiTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
+        emojiTv.setPadding(0, 0, dp(activity, 10), 0);
+        topRow.addView(emojiTv);
+
+        LinearLayout info = new LinearLayout(activity);
+        info.setOrientation(LinearLayout.VERTICAL);
+        TextView nameTv = new TextView(activity);
+        nameTv.setText(title);
+        nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+        nameTv.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+        info.addView(nameTv);
+
+        TextView descTv = new TextView(activity);
+        descTv.setText(desc);
+        descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        descTv.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#64748B"));
+        info.addView(descTv);
+        topRow.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(topRow);
+
+        LinearLayout btnRow = new LinearLayout(activity);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brLp.topMargin = dp(activity, 10);
+
+        Button previewBtn = createOutlineButton(activity, dark, "👀 預覽試穿");
+        previewBtn.setMinHeight(dp(activity, 36));
+        previewBtn.setPadding(dp(activity, 12), dp(activity, 6), dp(activity, 12), dp(activity, 6));
+        previewBtn.setOnClickListener(onPreviewClick);
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        pvLp.rightMargin = dp(activity, 8);
+        btnRow.addView(previewBtn, pvLp);
+
+        boolean affordable = owned || userCoins >= priceCoins;
+        String actionText = owned ? ownedBtnLabel : ("⚡ " + priceCoins + " 幣購買");
+        String actionHex = owned ? "#059669" : (affordable ? "#D97706" : "#64748B");
+        Button actionBtn = createCompactPillButton(activity, actionText, actionHex);
+        actionBtn.setMinHeight(dp(activity, 36));
+        actionBtn.setAlpha(affordable ? 1f : 0.72f);
+        actionBtn.setOnClickListener(onActionClick);
+        btnRow.addView(actionBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+
+        card.addView(btnRow, brLp);
+        card.setOnClickListener(onPreviewClick);
+
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.bottomMargin = dp(activity, 10);
+        card.setLayoutParams(cLp);
+        return card;
+    }
+
+    /**
+     * Non-destructive live preview & purchase modal for a retired blind-box cosmetic (head / back / backdrop / color).
+     */
+    private static void showLegacyLootPreviewDialog(Activity activity, boolean dark,
+                                                    final GamificationManager.LootItem item,
+                                                    final Runnable onChanged) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || item == null) return;
+        final Dialog dlg = createBottomSheetDialog(activity, dark);
+        LinearLayout root = createSheetRoot(activity, dark);
+
+        final TextView coinPill = createCoinPill(activity, dark);
+        root.addView(createSheetHeader(activity, dark,
+                "👀 購買前試穿預覽",
+                item.icon + " " + item.name + "  [" + item.seriesLabel() + "] · " + item.slotLabel(),
+                coinPill));
+
+        ScrollView scroll = new ScrollView(activity);
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(activity, 20), dp(activity, 4), dp(activity, 20), dp(activity, 20));
+
+        final EEPetView previewView = new EEPetView(activity);
+        previewView.setClickable(false);
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 204));
+        pvLp.bottomMargin = dp(activity, 10);
+        body.addView(previewView, pvLp);
+
+        // Mode toggle: With current outfit vs Spotlight solo item
+        final boolean[] soloMode = {false};
+        LinearLayout modeRow = new LinearLayout(activity);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        final Button mixBtn = createCompactPillButton(activity, "⚡ 搭配目前造型", "#2563EB");
+        final Button soloBtn = createCompactPillButton(activity, "🎯 僅看此配件效果", "#475569");
+        LinearLayout.LayoutParams m1Lp = new LinearLayout.LayoutParams(0, dp(activity, 36), 1f);
+        m1Lp.rightMargin = dp(activity, 8);
+        modeRow.addView(mixBtn, m1Lp);
+        modeRow.addView(soloBtn, new LinearLayout.LayoutParams(0, dp(activity, 36), 1f));
+        LinearLayout.LayoutParams mrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mrLp.bottomMargin = dp(activity, 12);
+        body.addView(modeRow, mrLp);
+
+        TextView descTv = new TextView(activity);
+        descTv.setText(item.desc + "\n💡 此為即時預覽，不會更動你目前的實際穿搭或桌面小工具。");
+        descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+        descTv.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#475569"));
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.bottomMargin = dp(activity, 12);
+        body.addView(descTv, dLp);
+
+        final TextView balanceHintTv = new TextView(activity);
+        balanceHintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        balanceHintTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams bhLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bhLp.bottomMargin = dp(activity, 10);
+        body.addView(balanceHintTv, bhLp);
+
+        final Button buyOrEquipBtn = createPrimaryButton(activity, "", "#D97706");
+        body.addView(buyOrEquipBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 46)));
+
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final Runnable refreshPreview = () -> {
+            EEPetManager.PetState pet = EEPetManager.getState(activity);
+            int dispLv = pet.effectiveDisplayLevel();
+            int bgLv = soloMode[0] ? 1 : pet.effectiveBackdropLevel();
+            int head = soloMode[0] ? 1 : pet.appearance.resolveEffectiveHead(pet.level, dispLv);
+            int back = soloMode[0] ? 1 : pet.appearance.resolveEffectiveBack(pet.level, dispLv);
+            int colorTheme = soloMode[0] ? 0 : pet.appearance.colorTheme;
+
+            switch (item.slotType) {
+                case GamificationManager.SLOT_HEAD:
+                    head = item.styleIndex;
+                    break;
+                case GamificationManager.SLOT_BACK:
+                    back = item.styleIndex;
+                    break;
+                case GamificationManager.SLOT_BACKDROP:
+                    bgLv = item.styleIndex;
+                    break;
+                case GamificationManager.SLOT_COLOR:
+                    colorTheme = item.styleIndex;
+                    break;
+                default:
+                    break;
+            }
+            previewView.setRoomDecorMask(soloMode[0] ? 0 : FunArcadeManager.getEquippedDecorMask(activity));
+            previewView.updateStateForPreview(pet, dark, dispLv, bgLv, head, back, colorTheme);
+
+            GradientDrawable onBg = new GradientDrawable();
+            onBg.setColor(Color.parseColor("#2563EB"));
+            onBg.setCornerRadius(dp(activity, 99));
+            GradientDrawable offBg = new GradientDrawable();
+            offBg.setColor(Color.parseColor(dark ? "#334155" : "#CBD5E1"));
+            offBg.setCornerRadius(dp(activity, 99));
+            mixBtn.setBackground(!soloMode[0] ? onBg : offBg);
+            mixBtn.setTextColor(!soloMode[0] ? Color.WHITE : Color.parseColor(dark ? "#CBD5E1" : "#334155"));
+            soloBtn.setBackground(soloMode[0] ? onBg : offBg);
+            soloBtn.setTextColor(soloMode[0] ? Color.WHITE : Color.parseColor(dark ? "#CBD5E1" : "#334155"));
+
+            int coins = FunArcadeManager.getCoins(activity);
+            coinPill.setText("⚡ " + coins + " 幣");
+            boolean owned = GamificationManager.isLootOwned(activity, item.id);
+            if (owned) {
+                balanceHintTv.setText("✅ 你已擁有此絕版限定造型，可隨時免費裝備！");
+                balanceHintTv.setTextColor(Color.parseColor(dark ? "#6EE7B7" : "#047857"));
+                buyOrEquipBtn.setText("✨ 立即裝備到電寶");
+                buyOrEquipBtn.setEnabled(true);
+                buyOrEquipBtn.setAlpha(1f);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#059669"));
+                bg.setCornerRadius(dp(activity, 14));
+                buyOrEquipBtn.setBackground(bg);
+            } else if (coins >= item.legacyShopPriceCoins) {
+                balanceHintTv.setText("🏷️ 絕版返場價：⚡ " + item.legacyShopPriceCoins + " 幣（目前持有 ⚡ " + coins + " 幣）");
+                balanceHintTv.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#B45309"));
+                buyOrEquipBtn.setText("🛒 確認花費 ⚡ " + item.legacyShopPriceCoins + " 幣購買");
+                buyOrEquipBtn.setEnabled(true);
+                buyOrEquipBtn.setAlpha(1f);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#D97706"));
+                bg.setCornerRadius(dp(activity, 14));
+                buyOrEquipBtn.setBackground(bg);
+            } else {
+                int diff = item.legacyShopPriceCoins - coins;
+                balanceHintTv.setText("🏷️ 絕版返場價：⚡ " + item.legacyShopPriceCoins + " 幣（還差 " + diff + " 幣）");
+                balanceHintTv.setTextColor(Color.parseColor(dark ? "#FCA5A5" : "#DC2626"));
+                buyOrEquipBtn.setText("🔒 電能幣不足（還差 " + diff + " 幣）");
+                buyOrEquipBtn.setEnabled(false);
+                buyOrEquipBtn.setAlpha(0.55f);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#64748B"));
+                bg.setCornerRadius(dp(activity, 14));
+                buyOrEquipBtn.setBackground(bg);
+            }
+        };
+
+        mixBtn.setOnClickListener(v -> {
+            soloMode[0] = false;
+            refreshPreview.run();
+        });
+        soloBtn.setOnClickListener(v -> {
+            soloMode[0] = true;
+            refreshPreview.run();
+        });
+
+        buyOrEquipBtn.setOnClickListener(v -> {
+            maybeHaptic(activity, v);
+            if (GamificationManager.isLootOwned(activity, item.id)) {
+                GamificationManager.equipLootItem(activity, item);
+                HYJHomeWidgetProvider.requestUpdate(activity);
+                SoundFxManager.playPetPat(activity);
+                Toast.makeText(activity, "✨ 已立即裝備「" + item.icon + " " + item.name + "」！", Toast.LENGTH_SHORT).show();
+                if (onChanged != null) onChanged.run();
+                dlg.dismiss();
+                return;
+            }
+            FunArcadeManager.LegacyPurchaseResult res =
+                    FunArcadeManager.purchaseLegacyLimitedLoot(activity, item.id);
+            Toast.makeText(activity, res.message, Toast.LENGTH_LONG).show();
+            if (res.success) {
+                SoundFxManager.playLevelUp(activity);
+                previewView.triggerCelebration();
+                refreshPreview.run();
+                if (onChanged != null) onChanged.run();
+            }
+        });
+
+        refreshPreview.run();
+        showNestedPreviewDialog(activity, dlg, root, 0.82f);
+    }
+
+    /**
+     * Non-destructive live preview & purchase modal for retired Secret Room furniture (e.g., Neon Xmas Tree).
+     */
+    private static void showLegacyDecorPreviewDialog(Activity activity, boolean dark,
+                                                     final FunArcadeManager.RoomDecorDef decor,
+                                                     final Runnable onChanged) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || decor == null) return;
+        final Dialog dlg = createBottomSheetDialog(activity, dark);
+        LinearLayout root = createSheetRoot(activity, dark);
+
+        final TextView coinPill = createCoinPill(activity, dark);
+        root.addView(createSheetHeader(activity, dark,
+                "👀 基地家具實景預覽",
+                decor.emoji + " " + decor.name + "  [" + decor.seriesLabel() + "] · " + decor.zoneLabel,
+                coinPill));
+
+        ScrollView scroll = new ScrollView(activity);
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(activity, 20), dp(activity, 4), dp(activity, 20), dp(activity, 20));
+
+        final EEPetView previewView = new EEPetView(activity);
+        previewView.setClickable(false);
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 204));
+        pvLp.bottomMargin = dp(activity, 12);
+        body.addView(previewView, pvLp);
+
+        TextView descTv = new TextView(activity);
+        descTv.setText(decor.desc + "\n💡 上方已模擬擺放於你目前秘密基地右側前景的效果，購買後將立即解鎖並可自由開關擺設。");
+        descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+        descTv.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#475569"));
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.bottomMargin = dp(activity, 12);
+        body.addView(descTv, dLp);
+
+        final TextView balanceHintTv = new TextView(activity);
+        balanceHintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        balanceHintTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams bhLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bhLp.bottomMargin = dp(activity, 10);
+        body.addView(balanceHintTv, bhLp);
+
+        final Button buyBtn = createPrimaryButton(activity, "", "#D97706");
+        body.addView(buyBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 46)));
+
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final Runnable refreshPreview = () -> {
+            EEPetManager.PetState pet = EEPetManager.getState(activity);
+            previewView.setRoomDecorMask(FunArcadeManager.getEquippedDecorMask(activity) | decor.bitFlag);
+            previewView.updateState(pet, dark);
+
+            int coins = FunArcadeManager.getCoins(activity);
+            coinPill.setText("⚡ " + coins + " 幣");
+            boolean owned = FunArcadeManager.isDecorOwned(activity, decor.bitFlag);
+            boolean equipped = FunArcadeManager.isDecorEquipped(activity, decor.bitFlag);
+            if (owned) {
+                balanceHintTv.setText("✅ 你已擁有此絕版基地家具！");
+                balanceHintTv.setTextColor(Color.parseColor(dark ? "#6EE7B7" : "#047857"));
+                buyBtn.setText(equipped ? "✅ 已擺設於秘密基地（點此收納）" : "✨ 立即擺設於秘密基地");
+                buyBtn.setEnabled(true);
+                buyBtn.setAlpha(1f);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor(equipped ? "#475569" : "#059669"));
+                bg.setCornerRadius(dp(activity, 14));
+                buyBtn.setBackground(bg);
+            } else if (coins >= decor.legacyShopPriceCoins) {
+                balanceHintTv.setText("🏷️ 絕版返場價：⚡ " + decor.legacyShopPriceCoins + " 幣（目前持有 ⚡ " + coins + " 幣）");
+                balanceHintTv.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#B45309"));
+                buyBtn.setText("🛒 確認花費 ⚡ " + decor.legacyShopPriceCoins + " 幣購買並擺設");
+                buyBtn.setEnabled(true);
+                buyBtn.setAlpha(1f);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#D97706"));
+                bg.setCornerRadius(dp(activity, 14));
+                buyBtn.setBackground(bg);
+            } else {
+                int diff = decor.legacyShopPriceCoins - coins;
+                balanceHintTv.setText("🏷️ 絕版返場價：⚡ " + decor.legacyShopPriceCoins + " 幣（還差 " + diff + " 幣）");
+                balanceHintTv.setTextColor(Color.parseColor(dark ? "#FCA5A5" : "#DC2626"));
+                buyBtn.setText("🔒 電能幣不足（還差 " + diff + " 幣）");
+                buyBtn.setEnabled(false);
+                buyBtn.setAlpha(0.55f);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#64748B"));
+                bg.setCornerRadius(dp(activity, 14));
+                buyBtn.setBackground(bg);
+            }
+        };
+
+        buyBtn.setOnClickListener(v -> {
+            maybeHaptic(activity, v);
+            if (FunArcadeManager.isDecorOwned(activity, decor.bitFlag)) {
+                boolean nowOn = FunArcadeManager.toggleRoomDecor(activity, decor.bitFlag);
+                SoundFxManager.playPetPat(activity);
+                Toast.makeText(activity,
+                        nowOn ? ("✨ 已擺出「" + decor.name + "」") : ("📦 已收納「" + decor.name + "」"),
+                        Toast.LENGTH_SHORT).show();
+                refreshPreview.run();
+                if (onChanged != null) onChanged.run();
+                return;
+            }
+            FunArcadeManager.LegacyPurchaseResult res =
+                    FunArcadeManager.purchaseLegacyRoomDecor(activity, decor.bitFlag);
+            Toast.makeText(activity, res.message, Toast.LENGTH_LONG).show();
+            if (res.success) {
+                SoundFxManager.playLevelUp(activity);
+                previewView.triggerCelebration();
+                refreshPreview.run();
+                if (onChanged != null) onChanged.run();
+            }
+        });
+
+        refreshPreview.run();
+        showNestedPreviewDialog(activity, dlg, root, 0.78f);
+    }
+
+    /**
+     * Non-destructive live preview & purchase modal for retired Home Screen Widget skins (e.g., Xmas Polar).
+     * Renders an accurate miniature Home Screen Widget mockup using the real drawable resources + live EEPetView!
+     */
+    private static void showLegacyWidgetSkinPreviewDialog(Activity activity, boolean dark,
+                                                          final FunArcadeManager.WidgetSkinDef skin,
+                                                          final Runnable onChanged) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || skin == null) return;
+        final Dialog dlg = createBottomSheetDialog(activity, dark);
+        LinearLayout root = createSheetRoot(activity, dark);
+
+        final TextView coinPill = createCoinPill(activity, dark);
+        root.addView(createSheetHeader(activity, dark,
+                "👀 桌面小工具皮膚預覽",
+                skin.emoji + " " + skin.name + "  [" + skin.seriesLabel() + "]",
+                coinPill));
+
+        ScrollView scroll = new ScrollView(activity);
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(activity, 20), dp(activity, 6), dp(activity, 20), dp(activity, 20));
+
+        // Faithful miniature Home Screen Widget mockup using actual skin drawables
+        LinearLayout widgetCard = new LinearLayout(activity);
+        widgetCard.setOrientation(LinearLayout.HORIZONTAL);
+        widgetCard.setGravity(Gravity.CENTER_VERTICAL);
+        widgetCard.setPadding(dp(activity, 14), dp(activity, 14), dp(activity, 14), dp(activity, 14));
+        int bgRes = R.drawable.widget_bg_xmas;
+        int innerRes = R.drawable.widget_inner_xmas;
+        int petFrameRes = R.drawable.widget_pet_frame_xmas;
+        String subHex = "#A7F3D0";
+        if (skin.id == FunArcadeManager.WIDGET_SKIN_NY27_OBSIDIAN) {
+            bgRes = R.drawable.widget_bg_ny27_obsidian;
+            innerRes = R.drawable.widget_inner_ny27_obsidian;
+            petFrameRes = R.drawable.widget_pet_frame_ny27_obsidian;
+            subHex = "#FDBA74";
+        } else if (skin.id == FunArcadeManager.WIDGET_SKIN_NY27_LANTERN) {
+            bgRes = R.drawable.widget_bg_ny27_lantern;
+            innerRes = R.drawable.widget_inner_ny27_lantern;
+            petFrameRes = R.drawable.widget_pet_frame_ny27_lantern;
+            subHex = "#FECDD3";
+        }
+        widgetCard.setBackgroundResource(bgRes);
+
+        LinearLayout leftCol = new LinearLayout(activity);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView pill = new TextView(activity);
+        pill.setText("⚡ HYJ 刷題小工具");
+        pill.setTextColor(Color.parseColor("#FEF08A"));
+        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        pill.setTypeface(Typeface.DEFAULT_BOLD);
+        pill.setPadding(dp(activity, 8), dp(activity, 3), dp(activity, 8), dp(activity, 3));
+        pill.setBackgroundResource(R.drawable.widget_pill_amber);
+        LinearLayout.LayoutParams plLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plLp.bottomMargin = dp(activity, 8);
+        leftCol.addView(pill, plLp);
+
+        LinearLayout innerCard = new LinearLayout(activity);
+        innerCard.setOrientation(LinearLayout.VERTICAL);
+        innerCard.setPadding(dp(activity, 10), dp(activity, 8), dp(activity, 10), dp(activity, 8));
+        innerCard.setBackgroundResource(innerRes);
+
+        TextView cdTitle = new TextView(activity);
+        cdTitle.setText("段考衝刺倒數 · 14 天");
+        cdTitle.setTextColor(Color.WHITE);
+        cdTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        cdTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        innerCard.addView(cdTitle);
+
+        TextView cdSub = new TextView(activity);
+        cdSub.setText("❄️ " + skin.name + " 主題實機樣式預覽");
+        cdSub.setTextColor(Color.parseColor(subHex));
+        cdSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        innerCard.addView(cdSub);
+        leftCol.addView(innerCard);
+
+        LinearLayout.LayoutParams lcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lcLp.rightMargin = dp(activity, 12);
+        widgetCard.addView(leftCol, lcLp);
+
+        FrameLayout petBox = new FrameLayout(activity);
+        petBox.setBackgroundResource(petFrameRes);
+        petBox.setPadding(dp(activity, 4), dp(activity, 4), dp(activity, 4), dp(activity, 4));
+        EEPetView miniPet = new EEPetView(activity);
+        miniPet.setClickable(false);
+        miniPet.updateState(EEPetManager.getState(activity), true);
+        petBox.addView(miniPet, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        widgetCard.addView(petBox, new LinearLayout.LayoutParams(dp(activity, 98), dp(activity, 112)));
+
+        LinearLayout.LayoutParams wcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wcLp.bottomMargin = dp(activity, 14);
+        body.addView(widgetCard, wcLp);
+
+        TextView descTv = new TextView(activity);
+        descTv.setText(skin.desc + "\n💡 上方呈現實際套用至 Android 桌面小工具的漸層底色、邊框與內卡質感。");
+        descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+        descTv.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#475569"));
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.bottomMargin = dp(activity, 12);
+        body.addView(descTv, dLp);
+
+        final TextView balanceHintTv = new TextView(activity);
+        balanceHintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        balanceHintTv.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams bhLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bhLp.bottomMargin = dp(activity, 10);
+        body.addView(balanceHintTv, bhLp);
+
+        final Button buyBtn = createPrimaryButton(activity, "", "#D97706");
+        body.addView(buyBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 46)));
+
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final Runnable refreshPreview = () -> {
+            int coins = FunArcadeManager.getCoins(activity);
+            coinPill.setText("⚡ " + coins + " 幣");
+            boolean owned = FunArcadeManager.isWidgetSkinUnlocked(activity, skin.id);
+            boolean inUse = owned && FunArcadeManager.getSelectedWidgetSkin(activity) == skin.id;
+            if (owned) {
+                balanceHintTv.setText(inUse ? "✅ 目前桌面小工具正使用此皮膚！" : "✅ 你已擁有此絕版桌面皮膚，可隨時套用！");
+                balanceHintTv.setTextColor(Color.parseColor(dark ? "#6EE7B7" : "#047857"));
+                buyBtn.setText(inUse ? "✅ 目前使用中" : "🎨 立即套用到桌面小工具");
+                buyBtn.setEnabled(!inUse);
+                buyBtn.setAlpha(inUse ? 0.65f : 1f);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#059669"));
+                bg.setCornerRadius(dp(activity, 14));
+                buyBtn.setBackground(bg);
+            } else if (coins >= skin.legacyShopPriceCoins) {
+                balanceHintTv.setText("🏷️ 絕版返場價：⚡ " + skin.legacyShopPriceCoins + " 幣（目前持有 ⚡ " + coins + " 幣）");
+                balanceHintTv.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#B45309"));
+                buyBtn.setText("🛒 確認花費 ⚡ " + skin.legacyShopPriceCoins + " 幣購買");
+                buyBtn.setEnabled(true);
+                buyBtn.setAlpha(1f);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#D97706"));
+                bg.setCornerRadius(dp(activity, 14));
+                buyBtn.setBackground(bg);
+            } else {
+                int diff = skin.legacyShopPriceCoins - coins;
+                balanceHintTv.setText("🏷️ 絕版返場價：⚡ " + skin.legacyShopPriceCoins + " 幣（還差 " + diff + " 幣）");
+                balanceHintTv.setTextColor(Color.parseColor(dark ? "#FCA5A5" : "#DC2626"));
+                buyBtn.setText("🔒 電能幣不足（還差 " + diff + " 幣）");
+                buyBtn.setEnabled(false);
+                buyBtn.setAlpha(0.55f);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#64748B"));
+                bg.setCornerRadius(dp(activity, 14));
+                buyBtn.setBackground(bg);
+            }
+        };
+
+        buyBtn.setOnClickListener(v -> {
+            maybeHaptic(activity, v);
+            if (FunArcadeManager.isWidgetSkinUnlocked(activity, skin.id)) {
+                FunArcadeManager.setSelectedWidgetSkin(activity, skin.id);
+                SoundFxManager.playGachaOpen(activity, 1);
+                Toast.makeText(activity, "🎨 已套用「" + skin.emoji + " " + skin.name + "」桌面皮膚！", Toast.LENGTH_SHORT).show();
+                refreshPreview.run();
+                if (onChanged != null) onChanged.run();
+                dlg.dismiss();
+                return;
+            }
+            FunArcadeManager.LegacyPurchaseResult res =
+                    FunArcadeManager.purchaseLegacyWidgetSkin(activity, skin.id);
+            Toast.makeText(activity, res.message, Toast.LENGTH_LONG).show();
+            if (res.success) {
+                SoundFxManager.playLevelUp(activity);
+                refreshPreview.run();
+                if (onChanged != null) onChanged.run();
+            }
+        });
+
+        refreshPreview.run();
+        showNestedPreviewDialog(activity, dlg, root, 0.72f);
+    }
+
+    /**
+     * Shows a child preview bottom sheet WITHOUT replacing or dismissing the parent shop sheet in ACTIVE_SHEETS.
+     */
+    private static void showNestedPreviewDialog(Activity activity, Dialog dlg, View content, float maxHeightRatio) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        dlg.setContentView(BottomSheetDragHelper.wrap(dlg, content, true));
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setGravity(Gravity.BOTTOM);
+            int maxH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * maxHeightRatio);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, maxH);
+        }
+        BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, dlg);
+        dlg.show();
     }
 
     // ==================== 3. Weekly EE Boss Raid Arena Sheet ====================
@@ -1308,7 +2129,8 @@ public final class FunArcadeSheets {
                 LinearLayout info = new LinearLayout(activity);
                 info.setOrientation(LinearLayout.VERTICAL);
                 TextView nameTv = new TextView(activity);
-                nameTv.setText(decor.name + " · " + decor.zoneLabel);
+                nameTv.setText(decor.name + " · " + decor.zoneLabel
+                        + (decor.isLegacyShopItem() ? "  [🎄 絕版限定]" : ""));
                 nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
                 nameTv.setTypeface(Typeface.DEFAULT_BOLD);
                 nameTv.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
@@ -1324,8 +2146,13 @@ public final class FunArcadeSheets {
                 String btnLabel;
                 String btnHex;
                 if (!owned) {
-                    btnLabel = "⚡ " + decor.coinCost + " 幣";
-                    btnHex = coins >= decor.coinCost ? "#2563EB" : "#64748B";
+                    if (decor.isLegacyShopItem()) {
+                        btnLabel = "⏳ 返場";
+                        btnHex = "#B45309";
+                    } else {
+                        btnLabel = "⚡ " + decor.coinCost + " 幣";
+                        btnHex = coins >= decor.coinCost ? "#2563EB" : "#64748B";
+                    }
                 } else if (equipped) {
                     btnLabel = "✅ 已擺設";
                     btnHex = "#059669";
@@ -1338,6 +2165,11 @@ public final class FunArcadeSheets {
                 actionBtn.setOnClickListener(v -> {
                     maybeHaptic(activity, v);
                     if (!owned) {
+                        if (decor.isLegacyShopItem()) {
+                            sheet.dismiss();
+                            showSnackShopSheet(activity, dark, SHOP_TAB_LEGACY, null, onUpdated);
+                            return;
+                        }
                         if (FunArcadeManager.buyRoomDecor(activity, decor.bitFlag)) {
                             SoundFxManager.playGachaOpen(activity, 1);
                             previewPet.triggerReaction(EEPetView.REACTION_EAT);
@@ -1438,7 +2270,7 @@ public final class FunArcadeSheets {
                     }));
 
             TextView sectionTv = new TextView(activity);
-            sectionTv.setText("🎨 選擇桌面小工具皮膚（4 款限定款由幸運轉盤抽中解鎖）");
+            sectionTv.setText("🎨 選擇桌面小工具皮膚（5 款轉盤限定含 2027 曜黑赤金＋絕版返場）");
             sectionTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             sectionTv.setTypeface(Typeface.DEFAULT_BOLD);
             sectionTv.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#1D4ED8"));
@@ -1492,14 +2324,20 @@ public final class FunArcadeSheets {
                 info.addView(descTv);
                 card.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                String btnLabel = isSelected ? "✅ 使用中" : (isUnlocked ? "套用" : "🎡 去抽");
-                String btnHex = isSelected ? "#059669" : (isUnlocked ? "#2563EB" : "#D97706");
+                String btnLabel = isSelected ? "✅ 使用中"
+                        : (isUnlocked ? "套用" : (skin.isLegacyShopItem() ? "⏳ 返場" : "🎡 去抽"));
+                String btnHex = isSelected ? "#059669"
+                        : (isUnlocked ? "#2563EB" : (skin.isLegacyShopItem() ? "#B45309" : "#D97706"));
                 Button pickBtn = createCompactPillButton(activity, btnLabel, btnHex);
                 pickBtn.setOnClickListener(v -> {
                     maybeHaptic(activity, v);
                     if (!isUnlocked) {
                         sheet.dismiss();
-                        showFortuneAndWheelSheet(activity, dark, TAB_WHEEL, onUpdated);
+                        if (skin.isLegacyShopItem()) {
+                            showSnackShopSheet(activity, dark, SHOP_TAB_LEGACY, null, onUpdated);
+                        } else {
+                            showFortuneAndWheelSheet(activity, dark, TAB_WHEEL, onUpdated);
+                        }
                         return;
                     }
                     if (!isSelected) {

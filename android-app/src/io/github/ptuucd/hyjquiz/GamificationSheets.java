@@ -25,6 +25,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -252,7 +253,7 @@ public final class GamificationSheets {
 
         // Catalog Header & Container
         TextView catTitle = new TextView(activity);
-        catTitle.setText("📖 盲盒限定圖鑑（共 20 款・點擊已解鎖項目可一鍵裝備）");
+        catTitle.setText("📖 當期盲盒圖鑑（共 " + GamificationManager.getActiveGachaPoolCount() + " 款・含 2027 曜黑赤金限定）");
         catTitle.setTextColor(Color.parseColor(dark ? "#F1F5F9" : "#0F172A"));
         catTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         catTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -276,8 +277,8 @@ public final class GamificationSheets {
         refreshUiRef[0] = () -> {
             boolean isAdmin = EEPetManager.isAdminSession(activity);
             int tickets = GamificationManager.getGachaTickets(activity);
-            int ownedCount = GamificationManager.getUnlockedLootCount(activity);
-            int totalPool = GamificationManager.BLIND_BOX_POOL.length;
+            int ownedCount = GamificationManager.getUnlockedActivePoolCount(activity);
+            int totalPool = GamificationManager.getActiveGachaPoolCount();
 
             GradientDrawable tpBg = new GradientDrawable();
             tpBg.setCornerRadius(dp(activity, 999));
@@ -294,8 +295,8 @@ public final class GamificationSheets {
             }
             ticketPill.setBackground(tpBg);
 
-            collectionSubTv.setText("圖鑑收集進度：" + ownedCount + " / " + totalPool
-                    + (ownedCount >= totalPool ? "（🎉 全圖鑑制霸！）" : "・完成今日全部 3 項任務可領 1 抽！"));
+            collectionSubTv.setText("當期圖鑑進度：" + ownedCount + " / " + totalPool
+                    + (ownedCount >= totalPool ? "（🎉 當期全制霸！）" : "・完成今日全部 3 項任務可領 1 抽！"));
 
             boolean can1 = GamificationManager.canOpenBlindBoxCount(activity, 1);
             boolean can5 = GamificationManager.canOpenBlindBoxCount(activity, 5);
@@ -320,11 +321,16 @@ public final class GamificationSheets {
                 drawHintTv.setText("🔒 抽獎券已用完・完成今日全部 3 項每日任務即可領取 1 抽！");
             }
 
-            // Rebuild catalog items
+            // Rebuild catalog items: Active gacha pool first (18 items)
             catalogBox.removeAllViews();
             Set<String> ownedIds = GamificationManager.getUnlockedLootIds(activity);
+            List<GamificationManager.LootItem> ownedLegacyItems = new ArrayList<>();
             for (GamificationManager.LootItem item : GamificationManager.BLIND_BOX_POOL) {
                 boolean owned = ownedIds.contains(item.id);
+                if (!item.inGachaPool) {
+                    if (owned) ownedLegacyItems.add(item);
+                    continue;
+                }
                 LinearLayout row = new LinearLayout(activity);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
@@ -334,6 +340,9 @@ public final class GamificationSheets {
                 if (owned) {
                     rBg.setColor(dark ? Color.argb(38, 16, 185, 129) : Color.parseColor("#ECFDF5"));
                     rBg.setStroke(dp(activity, 1), dark ? Color.argb(80, 52, 211, 153) : Color.parseColor("#A7F3D0"));
+                } else if (item.rarity == GamificationManager.RARITY_NY27) {
+                    rBg.setColor(dark ? Color.argb(42, 245, 158, 11) : Color.parseColor("#FFFBEB"));
+                    rBg.setStroke(dp(activity, 1), dark ? Color.argb(110, 250, 204, 21) : Color.parseColor("#FCD34D"));
                 } else {
                     rBg.setColor(Color.parseColor(dark ? "#162035" : "#F8FAFC"));
                     rBg.setStroke(dp(activity, 1), Color.parseColor(dark ? "#26334D" : "#E2E8F0"));
@@ -353,7 +362,7 @@ public final class GamificationSheets {
 
                 TextView nm = new TextView(activity);
                 nm.setText(item.name + "  [" + item.rarityLabel() + "]");
-                nm.setTextColor(Color.parseColor(dark ? (owned ? "#F8FAFC" : "#94A3B8") : (owned ? "#0F172A" : "#64748B")));
+                nm.setTextColor(Color.parseColor(dark ? (owned ? "#F8FAFC" : "#CBD5E1") : (owned ? "#0F172A" : "#334155")));
                 nm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                 nm.setTypeface(Typeface.DEFAULT_BOLD);
                 col.addView(nm);
@@ -389,6 +398,117 @@ public final class GamificationSheets {
                 rowLp.bottomMargin = dp(activity, 7);
                 catalogBox.addView(row, rowLp);
             }
+
+            // Owned retired seasonal items remain permanently accessible & equippable here!
+            if (!ownedLegacyItems.isEmpty()) {
+                TextView legTitle = new TextView(activity);
+                legTitle.setText("⏳ 已收藏絕版限定（" + ownedLegacyItems.size() + " 件・點擊即可裝備）");
+                legTitle.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#B45309"));
+                legTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                legTitle.setTypeface(Typeface.DEFAULT_BOLD);
+                LinearLayout.LayoutParams ltLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ltLp.topMargin = dp(activity, 10);
+                ltLp.bottomMargin = dp(activity, 6);
+                catalogBox.addView(legTitle, ltLp);
+
+                for (final GamificationManager.LootItem item : ownedLegacyItems) {
+                    LinearLayout row = new LinearLayout(activity);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+                    GradientDrawable rBg = new GradientDrawable();
+                    rBg.setCornerRadius(dp(activity, 13));
+                    rBg.setColor(dark ? Color.argb(34, 245, 158, 11) : Color.parseColor("#FFFBEB"));
+                    rBg.setStroke(dp(activity, 1), dark ? Color.argb(85, 250, 204, 21) : Color.parseColor("#FDE68A"));
+                    row.setBackground(rBg);
+
+                    TextView iconTv = new TextView(activity);
+                    iconTv.setText(item.icon);
+                    iconTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+                    LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(
+                            dp(activity, 36), ViewGroup.LayoutParams.WRAP_CONTENT);
+                    icLp.rightMargin = dp(activity, 8);
+                    row.addView(iconTv, icLp);
+
+                    LinearLayout col = new LinearLayout(activity);
+                    col.setOrientation(LinearLayout.VERTICAL);
+                    TextView nm = new TextView(activity);
+                    nm.setText(item.name + "  [" + item.rarityLabel() + "]");
+                    nm.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+                    nm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                    nm.setTypeface(Typeface.DEFAULT_BOLD);
+                    col.addView(nm);
+                    TextView ds = new TextView(activity);
+                    ds.setText(item.slotLabel() + "・" + item.desc);
+                    ds.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
+                    ds.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+                    col.addView(ds);
+                    row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    TextView st = new TextView(activity);
+                    st.setText("✨ 裝備");
+                    st.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#B45309"));
+                    st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                    st.setTypeface(Typeface.DEFAULT_BOLD);
+                    row.addView(st);
+
+                    row.setOnClickListener(v -> {
+                        GamificationManager.equipLootItem(activity, item);
+                        HYJHomeWidgetProvider.requestUpdate(activity);
+                        if (onPetUpdated != null) onPetUpdated.run();
+                        Toast.makeText(activity, "✨ 已立即裝備「" + item.icon + " " + item.name + "」！", Toast.LENGTH_SHORT).show();
+                    });
+
+                    LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rowLp.bottomMargin = dp(activity, 7);
+                    catalogBox.addView(row, rowLp);
+                }
+            }
+
+            // Promo entry card to Legacy Limited Shop (preview & buy retired seasonal items with coins)
+            LinearLayout legacyCta = new LinearLayout(activity);
+            legacyCta.setOrientation(LinearLayout.HORIZONTAL);
+            legacyCta.setGravity(Gravity.CENTER_VERTICAL);
+            legacyCta.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
+            GradientDrawable lcBg = new GradientDrawable();
+            lcBg.setCornerRadius(dp(activity, 14));
+            lcBg.setColor(dark ? Color.argb(46, 217, 119, 6) : Color.parseColor("#FFF7ED"));
+            lcBg.setStroke(dp(activity, 1), Color.parseColor(dark ? "#D97706" : "#FDBA74"));
+            legacyCta.setBackground(lcBg);
+
+            LinearLayout lcCol = new LinearLayout(activity);
+            lcCol.setOrientation(LinearLayout.VERTICAL);
+            TextView lcTitle = new TextView(activity);
+            lcTitle.setText("⏳ 錯過往期限定？逛逛「絕版限定返場商店」");
+            lcTitle.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#9A3412"));
+            lcTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
+            lcTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            lcCol.addView(lcTitle);
+            TextView lcSub = new TextView(activity);
+            lcSub.setText("可用電能幣預覽試穿並收藏往期限定造型、家具與桌面皮膚");
+            lcSub.setTextColor(Color.parseColor(dark ? "#FDBA74" : "#C2410C"));
+            lcSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            lcCol.addView(lcSub);
+            legacyCta.addView(lcCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView lcArrow = new TextView(activity);
+            lcArrow.setText("前往 →");
+            lcArrow.setTextColor(Color.parseColor(dark ? "#FEF08A" : "#B45309"));
+            lcArrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            lcArrow.setTypeface(Typeface.DEFAULT_BOLD);
+            legacyCta.addView(lcArrow);
+
+            legacyCta.setOnClickListener(v -> {
+                sheet.dismiss();
+                FunArcadeSheets.showSnackShopSheet(activity, dark,
+                        FunArcadeSheets.SHOP_TAB_LEGACY, null, onPetUpdated);
+            });
+            LinearLayout.LayoutParams lcLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lcLp.topMargin = dp(activity, 8);
+            catalogBox.addView(legacyCta, lcLp);
         };
 
         quickEquipBtn.setOnClickListener(v -> {
@@ -840,7 +960,7 @@ public final class GamificationSheets {
         LinearLayout ghCol = new LinearLayout(activity);
         ghCol.setOrientation(LinearLayout.VERTICAL);
         TextView ghTitle = new TextView(activity);
-        ghTitle.setText("🎁 雷電盲盒（含🎄聖誕限定！）");
+        ghTitle.setText("🎁 雷電盲盒（含🎆 2027 限定！）");
         ghTitle.setTextColor(Color.WHITE);
         ghTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         ghTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -848,8 +968,8 @@ public final class GamificationSheets {
 
         TextView ghSub = new TextView(activity);
         ghSub.setText((isAdmin ? "👑 總管理員無限抽模式" : ("目前擁有 🎟️ " + tickets + " 張抽獎券"))
-                + " · 圖鑑 " + GamificationManager.getUnlockedLootCount(activity)
-                + "/" + GamificationManager.BLIND_BOX_POOL.length);
+                + " · 當期圖鑑 " + GamificationManager.getUnlockedActivePoolCount(activity)
+                + "/" + GamificationManager.getActiveGachaPoolCount());
         ghSub.setTextColor(Color.parseColor("#FDE68A"));
         ghSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
         ghCol.addView(ghSub);

@@ -89,12 +89,14 @@ public final class FunArcadeManager {
     public static final int DECOR_GAMING_CHAIR = 1 << 5;  // bit 5: Center-back RGB cyber throne chair
     private static final int VALID_DECOR_MASK = 0x3F;
 
-    // 5 Home Screen Widget Skins (0 = default free; 1..4 = unlocked from Daily Lucky Spin Wheel!)
+    // 7 Home Screen Widget Skins (0 = default free; 1,3,4,5,6 = active Daily Lucky Spin Wheel; 2 = retired Xmas Legacy Shop)
     public static final int WIDGET_SKIN_CYBER = 0;
     public static final int WIDGET_SKIN_DAYLIGHT = 1;
     public static final int WIDGET_SKIN_XMAS = 2;
     public static final int WIDGET_SKIN_SAKURA = 3;
     public static final int WIDGET_SKIN_GOLD = 4;
+    public static final int WIDGET_SKIN_NY27_OBSIDIAN = 5;
+    public static final int WIDGET_SKIN_NY27_LANTERN = 6;
 
     private static final Random RANDOM = new Random();
 
@@ -293,14 +295,35 @@ public final class FunArcadeManager {
         public final String zoneLabel;
         public final String desc;
         public final int coinCost;
+        public final boolean inPermanentShop;
+        public final String seriesTag;
+        public final int legacyShopPriceCoins;
 
         RoomDecorDef(int bitFlag, String emoji, String name, String zoneLabel, String desc, int coinCost) {
+            this(bitFlag, emoji, name, zoneLabel, desc, coinCost, true, "", 0);
+        }
+
+        RoomDecorDef(int bitFlag, String emoji, String name, String zoneLabel, String desc, int coinCost,
+                     boolean inPermanentShop, String seriesTag, int legacyShopPriceCoins) {
             this.bitFlag = bitFlag;
             this.emoji = emoji;
             this.name = name;
             this.zoneLabel = zoneLabel;
             this.desc = desc;
             this.coinCost = coinCost;
+            this.inPermanentShop = inPermanentShop;
+            this.seriesTag = seriesTag != null ? seriesTag : "";
+            this.legacyShopPriceCoins = Math.max(0, legacyShopPriceCoins);
+        }
+
+        public boolean isLegacyShopItem() {
+            return !inPermanentShop && legacyShopPriceCoins > 0;
+        }
+
+        public String seriesLabel() {
+            if (GamificationManager.SERIES_XMAS_2026.equals(seriesTag)) return "🎄 2026 聖誕限定";
+            if (GamificationManager.SERIES_NY_2027.equals(seriesTag)) return "🎆 2027 曜黑赤金";
+            return "";
         }
     }
 
@@ -312,9 +335,18 @@ public final class FunArcadeManager {
         public final String previewHex;
         public final String desc;
         public final boolean wheelExclusive;
+        public final boolean inWheelPool;
+        public final String seriesTag;
+        public final int legacyShopPriceCoins;
 
         WidgetSkinDef(int id, String emoji, String name, String rarityLabel,
                       String previewHex, String desc, boolean wheelExclusive) {
+            this(id, emoji, name, rarityLabel, previewHex, desc, wheelExclusive, wheelExclusive, "", 0);
+        }
+
+        WidgetSkinDef(int id, String emoji, String name, String rarityLabel,
+                      String previewHex, String desc, boolean wheelExclusive,
+                      boolean inWheelPool, String seriesTag, int legacyShopPriceCoins) {
             this.id = id;
             this.emoji = emoji;
             this.name = name;
@@ -322,6 +354,33 @@ public final class FunArcadeManager {
             this.previewHex = previewHex;
             this.desc = desc;
             this.wheelExclusive = wheelExclusive;
+            this.inWheelPool = inWheelPool;
+            this.seriesTag = seriesTag != null ? seriesTag : "";
+            this.legacyShopPriceCoins = Math.max(0, legacyShopPriceCoins);
+        }
+
+        public boolean isLegacyShopItem() {
+            return !inWheelPool && legacyShopPriceCoins > 0;
+        }
+
+        public String seriesLabel() {
+            if (GamificationManager.SERIES_XMAS_2026.equals(seriesTag)) return "🎄 2026 聖誕限定";
+            if (GamificationManager.SERIES_NY_2027.equals(seriesTag)) return "🎆 2027 曜黑赤金";
+            return "";
+        }
+    }
+
+    public static final class LegacyPurchaseResult {
+        public final boolean success;
+        public final boolean alreadyOwned;
+        public final int remainingCoins;
+        public final String message;
+
+        LegacyPurchaseResult(boolean success, boolean alreadyOwned, int remainingCoins, String message) {
+            this.success = success;
+            this.alreadyOwned = alreadyOwned;
+            this.remainingCoins = remainingCoins;
+            this.message = message != null ? message : "";
         }
     }
 
@@ -417,7 +476,8 @@ public final class FunArcadeManager {
             new RoomDecorDef(DECOR_NEON_SIGN, "💡", "EE 霓虹閃電招牌", "右上舞台牆",
                     "掛上專屬賽博霓虹「EE」發光招牌，會跟著節奏閃爍呼吸。", 55),
             new RoomDecorDef(DECOR_XMAS_TREE, "🎄", "霓虹聖誕小樹", "右側前景",
-                    "擺上閃爍彩燈與頂部金星的聖誕小樹，陪你溫馨刷題。", 65),
+                    "擺上閃爍彩燈與頂部金星的聖誕小樹，陪你溫馨刷題。", 700,
+                    false, GamificationManager.SERIES_XMAS_2026, 700),
             new RoomDecorDef(DECOR_TROPHY_SHELF, "🏆", "學霸金盃展示架", "左上榮譽架",
                     "掛上閃亮金盃與星芒獎牌架，展示你的學霸戰績！", 70),
             new RoomDecorDef(DECOR_ENERGY_CRYSTAL, "💎", "超導能量水晶柱", "左側能量塔",
@@ -431,12 +491,19 @@ public final class FunArcadeManager {
                     "經典深空靛藍毛玻璃風格，耐看百搭。", false),
             new WidgetSkinDef(WIDGET_SKIN_DAYLIGHT, "☀️", "晨曦純白", "R 轉盤限定", "#F8FAFC",
                     "清爽霜白玻璃質感搭配高對比電藍字色。", true),
-            new WidgetSkinDef(WIDGET_SKIN_XMAS, "❄️", "聖誕極地", "SR 轉盤限定", "#064E3B",
-                    "松林極地翡翠綠＋冰晶雪夜微光邊框。", true),
+            new WidgetSkinDef(WIDGET_SKIN_XMAS, "❄️", "聖誕極地", "🎄 絕版聖誕", "#064E3B",
+                    "松林極地翡翠綠＋冰晶雪夜微光邊框。", true,
+                    false, GamificationManager.SERIES_XMAS_2026, 900),
             new WidgetSkinDef(WIDGET_SKIN_SAKURA, "🌸", "櫻花極光", "SR 轉盤限定", "#4C1D95",
                     "夢幻紫粉極光漸層玻璃，溫柔又吸睛。", true),
             new WidgetSkinDef(WIDGET_SKIN_GOLD, "👑", "黑金電競", "SSR 轉盤限定", "#18181B",
-                    "曜石黑底＋流金尊爵光框，學霸專屬霸氣配色！", true)
+                    "曜石黑底＋流金尊爵光框，學霸專屬霸氣配色！", true),
+            new WidgetSkinDef(WIDGET_SKIN_NY27_OBSIDIAN, "🎆", "曜黑赤金跨年", "🎆 SR 2027 限定", "#121218",
+                    "深曜黑玻璃底＋細金邊框與微弱跨年煙火光暈！", true,
+                    true, GamificationManager.SERIES_NY_2027, 0),
+            new WidgetSkinDef(WIDGET_SKIN_NY27_LANTERN, "🏮", "赤金流光殿", "🎆 SSR 2027 限定", "#2B0C14",
+                    "緋紅曜黑漸層＋暖金星芒流光邊框，2027 跨年霸主限定！", true,
+                    true, GamificationManager.SERIES_NY_2027, 0)
     };
 
     private FunArcadeManager() {
@@ -733,6 +800,21 @@ public final class FunArcadeManager {
     }
 
     /**
+     * Pure-JVM testable Lucky Wheel skin picker: strictly draws from active inWheelPool skins only
+     * (never returns retired seasonal skins such as WIDGET_SKIN_XMAS).
+     */
+    static WidgetSkinDef pickLockedWheelSkin(Set<Integer> ownedSkins, Random rng) {
+        List<WidgetSkinDef> locked = new ArrayList<>();
+        for (WidgetSkinDef sk : WIDGET_SKINS) {
+            if (sk.wheelExclusive && sk.inWheelPool && (ownedSkins == null || !ownedSkins.contains(sk.id))) {
+                locked.add(sk);
+            }
+        }
+        if (locked.isEmpty()) return null;
+        return locked.get(rng.nextInt(locked.size()));
+    }
+
+    /**
      * Atomically rolls & grants today's Lucky Spin Wheel prize (1 free spin/day; unlimited for verified admin).
      */
     public static WheelSpinResult spinLuckyWheel(Context ctx) {
@@ -768,14 +850,8 @@ public final class FunArcadeManager {
             switch (sliceIdx) {
                 case 0: {
                     Set<Integer> ownedSkins = getUnlockedWidgetSkinIdsInternal(prefs);
-                    List<WidgetSkinDef> locked = new ArrayList<>();
-                    for (WidgetSkinDef sk : WIDGET_SKINS) {
-                        if (sk.wheelExclusive && !ownedSkins.contains(sk.id)) {
-                            locked.add(sk);
-                        }
-                    }
-                    if (!locked.isEmpty()) {
-                        WidgetSkinDef won = locked.get(RANDOM.nextInt(locked.size()));
+                    WidgetSkinDef won = pickLockedWheelSkin(ownedSkins, RANDOM);
+                    if (won != null) {
                         ownedSkins.add(won.id);
                         updatedSkinsJson = serializeSkinIds(ownedSkins);
                         unlockedSkin = won.id;
@@ -785,7 +861,7 @@ public final class FunArcadeManager {
                     } else {
                         coinsDelta = 80;
                         expDelta = 35;
-                        headline = "🌟 全皮膚已集滿！自動轉換豪華回饋";
+                        headline = "🌟 當期轉盤皮膚已集滿！自動轉換豪華回饋";
                         detail = "獲得 +80 ⚡ 電能幣 ＋ 35 EXP！";
                     }
                     break;
@@ -793,7 +869,7 @@ public final class FunArcadeManager {
                 case 1:
                     coinsDelta = 25;
                     headline = "⚡ 獲得 +25 電能幣！";
-                    detail = "可到寵物補給小舖買點心或存起來裝潢秘密基地！";
+                    detail = "可到寵物補給小舖買點心或到絕版返場商店兌換限定道具！";
                     break;
                 case 2:
                     expDelta = 25;
@@ -804,7 +880,7 @@ public final class FunArcadeManager {
                 case 3:
                     ticketsDelta = 1;
                     headline = "🎁 恭喜獲得閃電盲盒抽獎券 ×1！";
-                    detail = "立刻去閃電盲盒抽 20 款限定配件與背景吧！";
+                    detail = "立刻去閃電盲盒抽 18 款當期限定與常駐配件背景吧！";
                     break;
                 case 4:
                     freeCandyDelta = 1;
@@ -1410,6 +1486,152 @@ public final class FunArcadeManager {
     public static WidgetSkinDef findWidgetSkin(int skinId) {
         if (skinId < 0 || skinId >= WIDGET_SKINS.length) return WIDGET_SKINS[0];
         return WIDGET_SKINS[skinId];
+    }
+
+    // ==================== 7. Legacy Limited Shop (Retired Seasonal Items) ====================
+
+    public static List<RoomDecorDef> getLegacyShopDecors() {
+        List<RoomDecorDef> out = new ArrayList<>();
+        for (RoomDecorDef d : ROOM_DECORS) {
+            if (d.isLegacyShopItem()) out.add(d);
+        }
+        return out;
+    }
+
+    public static List<WidgetSkinDef> getLegacyShopWidgetSkins() {
+        List<WidgetSkinDef> out = new ArrayList<>();
+        for (WidgetSkinDef sk : WIDGET_SKINS) {
+            if (sk.isLegacyShopItem()) out.add(sk);
+        }
+        return out;
+    }
+
+    /**
+     * Pure-JVM testable balance & ownership guard for Legacy Limited Shop purchases.
+     * Returns: 0 = ok to deduct, 1 = already owned, 2 = insufficient coins, -1 = invalid price.
+     */
+    static int evaluateLegacyPurchase(boolean alreadyOwned, int currentCoins, int priceCoins) {
+        if (priceCoins <= 0) return -1;
+        if (alreadyOwned) return 1;
+        if (currentCoins < priceCoins) return 2;
+        return 0;
+    }
+
+    public static LegacyPurchaseResult purchaseLegacyLimitedLoot(Context ctx, String lootId) {
+        GamificationManager.LootItem target = GamificationManager.findLootById(lootId);
+        if (ctx == null || target == null || !target.isLegacyShopItem()) {
+            return new LegacyPurchaseResult(false, false, getCoins(ctx), "此項目目前無法透過返場商店購買");
+        }
+        LegacyPurchaseResult res;
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int coins = Math.max(0, prefs.getInt(KEY_COINS, 0));
+            boolean alreadyOwned = GamificationManager.isLootOwned(ctx, target.id);
+            int check = evaluateLegacyPurchase(alreadyOwned, coins, target.legacyShopPriceCoins);
+            if (check == 1) {
+                return new LegacyPurchaseResult(false, true, coins, "你已擁有「" + target.name + "」，可直接裝備！");
+            }
+            if (check == 2) {
+                return new LegacyPurchaseResult(false, false, coins,
+                        "電能幣不足（還差 " + (target.legacyShopPriceCoins - coins) + " 幣）");
+            }
+            if (check != 0) {
+                return new LegacyPurchaseResult(false, false, coins, "商品價格設定異常");
+            }
+            int nextCoins = coins - target.legacyShopPriceCoins;
+            if (!GamificationManager.unlockLootItemDirectlyLocked(ctx, target.id)) {
+                return new LegacyPurchaseResult(false, true, coins, "你已擁有「" + target.name + "」，可直接裝備！");
+            }
+            prefs.edit().putInt(KEY_COINS, nextCoins).apply();
+            GamificationManager.evaluateAndUnlockAchievements(ctx);
+            res = new LegacyPurchaseResult(true, false, nextCoins,
+                    "🎉 已收藏絕版限定「" + target.icon + " " + target.name + "」！");
+        }
+        HYJHomeWidgetProvider.requestUpdate(ctx);
+        CloudSyncManager.scheduleAutoUpload(ctx);
+        return res;
+    }
+
+    public static LegacyPurchaseResult purchaseLegacyRoomDecor(Context ctx, int bitFlag) {
+        RoomDecorDef target = findDecorByBit(bitFlag);
+        if (ctx == null || target == null || !target.isLegacyShopItem()) {
+            return new LegacyPurchaseResult(false, false, getCoins(ctx), "此家具目前無法透過返場商店購買");
+        }
+        LegacyPurchaseResult res;
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int coins = Math.max(0, prefs.getInt(KEY_COINS, 0));
+            int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0) & VALID_DECOR_MASK;
+            boolean alreadyOwned = (owned & bitFlag) != 0;
+            int check = evaluateLegacyPurchase(alreadyOwned, coins, target.legacyShopPriceCoins);
+            if (check == 1) {
+                return new LegacyPurchaseResult(false, true, coins, "你已擁有「" + target.name + "」，可直接擺設！");
+            }
+            if (check == 2) {
+                return new LegacyPurchaseResult(false, false, coins,
+                        "電能幣不足（還差 " + (target.legacyShopPriceCoins - coins) + " 幣）");
+            }
+            if (check != 0) {
+                return new LegacyPurchaseResult(false, false, coins, "商品價格設定異常");
+            }
+            int nextCoins = coins - target.legacyShopPriceCoins;
+            int nextOwned = (owned | bitFlag) & VALID_DECOR_MASK;
+            int nextEquipped = ((prefs.getInt(KEY_EQUIPPED_DECOR_MASK, 0) & owned) | bitFlag) & VALID_DECOR_MASK;
+            prefs.edit()
+                    .putInt(KEY_COINS, nextCoins)
+                    .putInt(KEY_OWNED_DECOR_MASK, nextOwned)
+                    .putInt(KEY_EQUIPPED_DECOR_MASK, nextEquipped)
+                    .apply();
+            GamificationManager.evaluateAndUnlockAchievements(ctx);
+            res = new LegacyPurchaseResult(true, false, nextCoins,
+                    "🎉 已收藏並擺設絕版家具「" + target.emoji + " " + target.name + "」！");
+        }
+        HYJHomeWidgetProvider.requestUpdate(ctx);
+        CloudSyncManager.scheduleAutoUpload(ctx);
+        return res;
+    }
+
+    public static LegacyPurchaseResult purchaseLegacyWidgetSkin(Context ctx, int skinId) {
+        if (ctx == null || skinId < 0 || skinId >= WIDGET_SKINS.length) {
+            return new LegacyPurchaseResult(false, false, getCoins(ctx), "找不到指定桌面皮膚");
+        }
+        WidgetSkinDef target = WIDGET_SKINS[skinId];
+        if (!target.isLegacyShopItem()) {
+            return new LegacyPurchaseResult(false, false, getCoins(ctx), "此皮膚目前無法透過返場商店購買");
+        }
+        LegacyPurchaseResult res;
+        synchronized (EEPetManager.STATE_LOCK) {
+            ensureInitialized(ctx);
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int coins = Math.max(0, prefs.getInt(KEY_COINS, 0));
+            Set<Integer> ownedSkins = getUnlockedWidgetSkinIdsInternal(prefs);
+            boolean alreadyOwned = ownedSkins.contains(skinId);
+            int check = evaluateLegacyPurchase(alreadyOwned, coins, target.legacyShopPriceCoins);
+            if (check == 1) {
+                return new LegacyPurchaseResult(false, true, coins, "你已擁有「" + target.name + "」，可直接套用！");
+            }
+            if (check == 2) {
+                return new LegacyPurchaseResult(false, false, coins,
+                        "電能幣不足（還差 " + (target.legacyShopPriceCoins - coins) + " 幣）");
+            }
+            if (check != 0) {
+                return new LegacyPurchaseResult(false, false, coins, "商品價格設定異常");
+            }
+            int nextCoins = coins - target.legacyShopPriceCoins;
+            ownedSkins.add(skinId);
+            prefs.edit()
+                    .putInt(KEY_COINS, nextCoins)
+                    .putString(KEY_UNLOCKED_WIDGET_SKINS, serializeSkinIds(ownedSkins))
+                    .apply();
+            GamificationManager.evaluateAndUnlockAchievements(ctx);
+            res = new LegacyPurchaseResult(true, false, nextCoins,
+                    "🎉 已收藏絕版桌面皮膚「" + target.emoji + " " + target.name + "」！");
+        }
+        HYJHomeWidgetProvider.requestUpdate(ctx);
+        CloudSyncManager.scheduleAutoUpload(ctx);
+        return res;
     }
 
     // ==================== Date Helpers ====================

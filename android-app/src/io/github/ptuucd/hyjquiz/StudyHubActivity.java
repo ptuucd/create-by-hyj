@@ -1029,8 +1029,8 @@ public class StudyHubActivity extends Activity {
             String questHint = claimable > 0 ? (" · ✨ " + claimable + " 項任務可領") : "";
             petGamificationSubTv.setText(ticketText + questHint
                     + " · 🏆 成就 " + badgeCnt + "/" + GamificationManager.BADGES.length
-                    + " · 🎁 圖鑑 " + GamificationManager.getUnlockedLootCount(this)
-                    + "/" + GamificationManager.BLIND_BOX_POOL.length);
+                    + " · 🎁 圖鑑 " + GamificationManager.getUnlockedActivePoolCount(this)
+                    + "/" + GamificationManager.getActiveGachaPoolCount());
         }
         if (petStageTv != null) {
             String baseText = "Lv." + pet.level + "  " + pet.stageTitle
@@ -1162,15 +1162,15 @@ public class StudyHubActivity extends Activity {
         r1Lp.rightMargin = dp(6);
         row1.addView(fortuneWheelBtn, r1Lp);
 
-        Button snackBtn = createSmallChipButton("🍬 補給小舖", false);
+        Button snackBtn = createSmallChipButton("🛍️ 商店＆返場", false);
         snackBtn.setOnClickListener(v -> FunArcadeSheets.showSnackShopSheet(
-                this, darkMode, (petQuote, leveledUp) -> {
+                this, darkMode, FunArcadeSheets.SHOP_TAB_SNACKS, (petQuote, leveledUp) -> {
                     lastPetQuote = petQuote;
                     if (petViewRef != null) {
                         petViewRef.triggerReaction(EEPetView.REACTION_EAT);
                     }
                     refreshPetLiveViews(true);
-                }));
+                }, () -> refreshPetLiveViews(false)));
         row1.addView(snackBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         card.addView(row1, createMarginLp(0, 0, 0, dp(7)));
 
@@ -1385,36 +1385,42 @@ public class StudyHubActivity extends Activity {
             bgLabels[i] = EEPetManager.STAGE_BACKDROP_NAMES[i - 1];
             bgUnlocked[i] = GamificationManager.isBackdropUnlocked(this, i, pet.level);
             int reqBgLv = EEPetManager.backdropUnlockLevel(i);
-            bgLockTag[i] = (reqBgLv > 0) ? ("Lv." + reqBgLv) : "🎁 盲盒";
+            bgLockTag[i] = (reqBgLv > 0) ? ("Lv." + reqBgLv)
+                    : GamificationManager.lockSourceLabelForLoot(GamificationManager.SLOT_BACKDROP, i);
         }
 
-        // 2. Headgear (0..9)
+        // 2. Headgear
         int headCount = EEPetManager.HEAD_STYLE_NAMES.length;
         boolean[] headUnlocked = new boolean[headCount];
         String[] headLockTag = new String[headCount];
         for (int i = 0; i < headCount; i++) {
             headUnlocked[i] = GamificationManager.isHeadUnlocked(this, i, pet.level);
             int req = EEPetManager.HEAD_UNLOCK_LEVELS[i];
-            headLockTag[i] = (req < 0) ? "🎁 盲盒" : ("Lv." + req);
+            headLockTag[i] = (req < 0)
+                    ? GamificationManager.lockSourceLabelForLoot(GamificationManager.SLOT_HEAD, i)
+                    : ("Lv." + req);
         }
 
-        // 3. Back Gear (0..9)
+        // 3. Back Gear
         int backCount = EEPetManager.BACK_STYLE_NAMES.length;
         boolean[] backUnlocked = new boolean[backCount];
         String[] backLockTag = new String[backCount];
         for (int i = 0; i < backCount; i++) {
             backUnlocked[i] = GamificationManager.isBackUnlocked(this, i, pet.level);
             int req = EEPetManager.BACK_UNLOCK_LEVELS[i];
-            backLockTag[i] = (req < 0) ? "🎁 盲盒" : ("Lv." + req);
+            backLockTag[i] = (req < 0)
+                    ? GamificationManager.lockSourceLabelForLoot(GamificationManager.SLOT_BACK, i)
+                    : ("Lv." + req);
         }
 
-        // 4. Color Themes (0..5 free, 6..7 blind-box)
+        // 4. Color Themes (0..5 free, 6..8 blind-box/legacy)
         int colorCount = EEPetManager.COLOR_THEME_NAMES.length;
         boolean[] colorUnlocked = new boolean[colorCount];
         String[] colorLockTag = new String[colorCount];
         for (int i = 0; i < colorCount; i++) {
             colorUnlocked[i] = GamificationManager.isColorThemeUnlocked(this, i);
-            colorLockTag[i] = (i <= 5) ? "" : "🎁 盲盒";
+            colorLockTag[i] = (i <= 5) ? ""
+                    : GamificationManager.lockSourceLabelForLoot(GamificationManager.SLOT_COLOR, i);
         }
 
         Dialog sheet = createBottomSheetDialog();
@@ -1520,16 +1526,16 @@ public class StudyHubActivity extends Activity {
         opts.setOrientation(LinearLayout.VERTICAL);
         opts.setPadding(dp(20), dp(6), dp(20), dp(12));
 
-        opts.addView(createFieldLabel("1. 🌌 舞台背景（升等或雷電盲盒解鎖・點擊可預覽）"));
+        opts.addView(createFieldLabel("1. 🌌 舞台背景（升等、盲盒或返場商店解鎖・點擊可預覽）"));
         opts.addView(createUnlockableChipStrip(bgLabels, bgUnlocked, bgLockTag, bgSel, updatePreview),
                 createMarginLp(0, dp(6), 0, dp(12)));
 
-        opts.addView(createFieldLabel("2. 👑 頭飾配件（含🎄聖誕限定・可單獨關掉）"));
+        opts.addView(createFieldLabel("2. 👑 頭飾配件（含🎆 2027 限定與返場・可單獨關掉）"));
         opts.addView(createUnlockableChipStrip(
                 EEPetManager.HEAD_STYLE_NAMES, headUnlocked, headLockTag, headSel, updatePreview),
                 createMarginLp(0, dp(6), 0, dp(12)));
 
-        opts.addView(createFieldLabel("3. ⚔️ 背飾／光武（含🎄聖誕＆SSR 盲盒限定）"));
+        opts.addView(createFieldLabel("3. ⚔️ 背飾／光武（含🎆 2027 限定＆SSR 盲盒）"));
         opts.addView(createUnlockableChipStrip(
                 EEPetManager.BACK_STYLE_NAMES, backUnlocked, backLockTag, backSel, updatePreview),
                 createMarginLp(0, dp(6), 0, dp(12)));
@@ -1538,7 +1544,7 @@ public class StudyHubActivity extends Activity {
         opts.addView(createOptionChipStrip(EEPetManager.BODY_STYLE_NAMES, bodySel, updatePreview),
                 createMarginLp(0, dp(6), 0, dp(12)));
 
-        opts.addView(createFieldLabel("5. 🎨 配色主題（含🎄聖誕＆幻彩盲盒限定）"));
+        opts.addView(createFieldLabel("5. 🎨 配色主題（含幻彩盲盒＆返場限定）"));
         opts.addView(createUnlockableChipStrip(
                 EEPetManager.COLOR_THEME_NAMES, colorUnlocked, colorLockTag, colorSel, updatePreview),
                 createMarginLp(0, dp(6), 0, dp(12)));

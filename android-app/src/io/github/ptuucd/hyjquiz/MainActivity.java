@@ -610,7 +610,7 @@ public class MainActivity extends Activity {
                         captureCurrentQuizToPhotoVault(true);
                     });
             addQuickToolItem(root, "🎁 每日小任務與雷電盲盒",
-                    "領取任務抽獎券、開箱聖誕＆賽博限定造型與成就稱號",
+                    "領取任務抽獎券、開箱 2027 曜黑赤金＆賽博限定造型與成就稱號",
                     dark, v -> {
                         sheet.dismiss();
                         GamificationSheets.showQuestsAndBadgesSheet(
@@ -621,7 +621,7 @@ public class MainActivity extends Activity {
                                 });
                     });
             addQuickToolItem(root, "🏮 每日考運靈籤＆幸運轉盤",
-                    "搖一搖抽今日電神靈籤、轉盤抽 4 款限定桌面皮膚！",
+                    "搖一搖抽今日電神靈籤、轉盤抽 5 款限定桌面皮膚！",
                     dark, v -> {
                         sheet.dismiss();
                         FunArcadeSheets.showFortuneAndWheelSheet(
@@ -967,7 +967,7 @@ public class MainActivity extends Activity {
             int claimableNow = GamificationManager.countClaimableQuestRewards(this);
             String gamifySub = (isAdminNow ? "👑 無限抽模式" : ("🎟️ 剩 " + ticketsNow + " 抽"))
                     + (claimableNow > 0 ? (" · ✨ " + claimableNow + " 項任務可領") : "")
-                    + " · 含🎄聖誕限定造型與 14 枚成就徽章";
+                    + " · 含🎆 2027 曜黑赤金限定造型與 " + GamificationManager.BADGES.length + " 枚成就徽章";
             addQuickToolItem(root, "🎁 每日小任務・⚡ 雷電盲盒・🏆 成就牆", gamifySub, dark, v -> {
                 sheet.dismiss();
                 GamificationSheets.showQuestsAndBadgesSheet(

@@ -57,7 +57,7 @@ public final class EEPetManager {
     private static final String LEGACY_KEY_ADMIN_LABEL = "pet_admin_session_label";
 
     public static final int MAX_LEVEL = 15;
-    public static final int MAX_BACKDROP_ID = 20; // 1..10 Lv.1-10, 11..15 blind-box exclusive, 16..20 Lv.11-15
+    public static final int MAX_BACKDROP_ID = 21; // 1..10 Lv.1-10, 11..15 blind-box/legacy, 16..20 Lv.11-15, 21 2027 limited
     public static final int MAX_BONUS_CHARGE = 62;
     public static final long PAT_REWARD_COOLDOWN_MS = 30_000L;
     public static final int MAX_DAILY_PAT_REWARDS = 5;
@@ -129,7 +129,8 @@ public final class EEPetManager {
             "🌀 時空裂隙門",
             "⚡ 蒼穹雷霆塔",
             "🌌 黑洞奇點海",
-            "👑 永恆神域天穹"
+            "👑 永恆神域天穹",
+            "🌃 跨年極光煙火城"
     };
 
     public static final String[] STAGE_TRAITS = {
@@ -194,7 +195,7 @@ public final class EEPetManager {
             "😎 酷炫墨鏡"
     };
 
-    // Headpieces: 0=Auto, 1=None, 2..6=Lv.2-9, 7..12=Blind-Box (-1), 13..15=Lv.11/13/15
+    // Headpieces: 0=Auto, 1=None, 2..6=Lv.2-9, 7..12=Blind-Box/Legacy (-1), 13..15=Lv.11/13/15, 16=2027 Limited (-1)
     public static final String[] HEAD_STYLE_NAMES = {
             "⚡ 依等級自動",
             "🚫 無頭飾",
@@ -211,11 +212,12 @@ public final class EEPetManager {
             "👒 雷霆武士斗笠",
             "🌟 星耀冠冕",
             "⚡ 聖王雙雷角",
-            "👑 創世星神冠"
+            "👑 創世星神冠",
+            "🎆 2027 星火脈衝冠"
     };
-    public static final int[] HEAD_UNLOCK_LEVELS = {1, 1, 2, 3, 6, 7, 9, -1, -1, -1, -1, -1, -1, 11, 13, 15};
+    public static final int[] HEAD_UNLOCK_LEVELS = {1, 1, 2, 3, 6, 7, 9, -1, -1, -1, -1, -1, -1, 11, 13, 15, -1};
 
-    // Back Gear / Weapons: 0=Auto, 1=None, 2..6=Lv.4-10, 7..12=Blind-Box (-1), 13..15=Lv.12/14/15
+    // Back Gear / Weapons: 0=Auto, 1=None, 2..6=Lv.4-10, 7..12=Blind-Box/Legacy (-1), 13..15=Lv.12/14/15, 16=2027 Limited (-1)
     public static final String[] BACK_STYLE_NAMES = {
             "⚡ 依等級自動",
             "🚫 無背飾",
@@ -232,9 +234,10 @@ public final class EEPetManager {
             "🪽 熾天使六光翼",
             "🌀 時空光環陣",
             "🌌 星環神翼矩陣",
-            "✨ 創世十二光輪"
+            "✨ 創世十二光輪",
+            "💥 曜金星火光輪"
     };
-    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10, -1, -1, -1, -1, -1, -1, 12, 14, 15};
+    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10, -1, -1, -1, -1, -1, -1, 12, 14, 15, -1};
 
     public static final String[] ACCESSORY_STYLE_NAMES = {
             "⚡ 依等級自動",
@@ -292,16 +295,16 @@ public final class EEPetManager {
     private EEPetManager() {
     }
 
-    /** Maps evolution level (1..15) to its scenic backdrop ID (1..10, 16..20; keeping 11..15 blind-box). */
+    /** Maps evolution level (1..15) to its scenic backdrop ID (1..10, 16..20; keeping 11..15 & 21 blind-box/limited). */
     public static int defaultBackdropForLevel(int lv) {
         int c = clamp(lv, 1, MAX_LEVEL);
         return c <= 10 ? c : (c + 5);
     }
 
-    /** Returns required pet level for a backdrop ID (1..10 -> 1..10, 16..20 -> 11..15), or -1 for blind-box (11..15). */
+    /** Returns required pet level for a backdrop ID (1..10 -> 1..10, 16..20 -> 11..15), or -1 for blind-box/limited (11..15, 21). */
     public static int backdropUnlockLevel(int backdropId) {
         if (backdropId >= 1 && backdropId <= 10) return backdropId;
-        if (backdropId >= 16 && backdropId <= MAX_BACKDROP_ID) return backdropId - 5;
+        if (backdropId >= 16 && backdropId <= 20) return backdropId - 5;
         return -1;
     }
 

@@ -277,6 +277,10 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
                 return Color.parseColor("#471B66");
             case FunArcadeManager.WIDGET_SKIN_GOLD:
                 return Color.parseColor("#181510");
+            case FunArcadeManager.WIDGET_SKIN_NY27_OBSIDIAN:
+                return Color.parseColor("#120F16");
+            case FunArcadeManager.WIDGET_SKIN_NY27_LANTERN:
+                return Color.parseColor("#2A0B12");
             default:
                 return Color.parseColor("#121F44");
         }
@@ -333,7 +337,7 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
             } catch (Throwable ignored) {
             }
 
-            // 0. Apply Selected Widget Skin (5 themes)
+            // 0. Apply Selected Widget Skin (7 themes)
             boolean isLightSkin = (skinId == FunArcadeManager.WIDGET_SKIN_DAYLIGHT);
             int rootBgRes = R.drawable.widget_bg_card;
             int innerBgRes = R.drawable.widget_inner_glass;
@@ -394,6 +398,24 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
                     fortuneTextColor = Color.parseColor("#FACC15");
                     btnGachaColor = Color.parseColor("#FACC15");
                     btnRemColor = Color.parseColor("#FEF08A");
+                    break;
+                case FunArcadeManager.WIDGET_SKIN_NY27_OBSIDIAN:
+                    rootBgRes = R.drawable.widget_bg_ny27_obsidian;
+                    innerBgRes = R.drawable.widget_inner_ny27_obsidian;
+                    petFrameBgRes = R.drawable.widget_pet_frame_ny27_obsidian;
+                    subTextColor = Color.parseColor("#FDBA74");
+                    fortuneTextColor = Color.parseColor("#FDE047");
+                    btnGachaColor = Color.parseColor("#FDE047");
+                    btnRemColor = Color.parseColor("#FCA5A5");
+                    break;
+                case FunArcadeManager.WIDGET_SKIN_NY27_LANTERN:
+                    rootBgRes = R.drawable.widget_bg_ny27_lantern;
+                    innerBgRes = R.drawable.widget_inner_ny27_lantern;
+                    petFrameBgRes = R.drawable.widget_pet_frame_ny27_lantern;
+                    subTextColor = Color.parseColor("#FECDD3");
+                    fortuneTextColor = Color.parseColor("#FEF08A");
+                    btnGachaColor = Color.parseColor("#FACC15");
+                    btnRemColor = Color.parseColor("#FDE68A");
                     break;
                 default:
                     break;

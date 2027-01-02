@@ -67,6 +67,11 @@ public final class GamificationManager {
     public static final int RARITY_SR = 1;
     public static final int RARITY_SSR = 2;
     public static final int RARITY_XMAS = 3;
+    public static final int RARITY_NY27 = 4;
+
+    // Limited series identifiers
+    public static final String SERIES_XMAS_2026 = "2026_xmas";
+    public static final String SERIES_NY_2027 = "2027_ny";
 
     // Daily quest type identifiers
     public static final String Q_ANSWERS = "q_answers";
@@ -83,11 +88,19 @@ public final class GamificationManager {
         public final String icon;
         public final String name;
         public final String desc;
-        public final int slotType;   // SLOT_HEAD / SLOT_BACK / SLOT_BACKDROP / SLOT_COLOR
-        public final int styleIndex; // Index inside EEPetManager arrays (1-based for backdrop, exact index for head/back/color)
-        public final int rarity;     // RARITY_SR / RARITY_SSR / RARITY_XMAS
+        public final int slotType;            // SLOT_HEAD / SLOT_BACK / SLOT_BACKDROP / SLOT_COLOR
+        public final int styleIndex;          // Index inside EEPetManager arrays (1-based for backdrop, exact index for head/back/color)
+        public final int rarity;              // RARITY_SR / RARITY_SSR / RARITY_XMAS / RARITY_NY27
+        public final boolean inGachaPool;     // true = currently pullable in blind box; false = retired
+        public final String seriesTag;        // "" for permanent; SERIES_* for seasonal limited editions
+        public final int legacyShopPriceCoins; // > 0 = buyable in Legacy Limited Shop with energy coins
 
         LootItem(String id, String icon, String name, String desc, int slotType, int styleIndex, int rarity) {
+            this(id, icon, name, desc, slotType, styleIndex, rarity, true, "", 0);
+        }
+
+        LootItem(String id, String icon, String name, String desc, int slotType, int styleIndex, int rarity,
+                 boolean inGachaPool, String seriesTag, int legacyShopPriceCoins) {
             this.id = id;
             this.icon = icon;
             this.name = name;
@@ -95,15 +108,30 @@ public final class GamificationManager {
             this.slotType = slotType;
             this.styleIndex = styleIndex;
             this.rarity = rarity;
+            this.inGachaPool = inGachaPool;
+            this.seriesTag = seriesTag != null ? seriesTag : "";
+            this.legacyShopPriceCoins = Math.max(0, legacyShopPriceCoins);
+        }
+
+        public boolean isLegacyShopItem() {
+            return !inGachaPool && legacyShopPriceCoins > 0;
+        }
+
+        public String seriesLabel() {
+            if (SERIES_XMAS_2026.equals(seriesTag)) return "🎄 2026 聖誕限定";
+            if (SERIES_NY_2027.equals(seriesTag)) return "🎆 2027 曜黑赤金";
+            return "";
         }
 
         public String rarityLabel() {
-            if (rarity == RARITY_XMAS) return "🎄 聖誕限定";
+            if (rarity == RARITY_NY27) return "🎆 2027 限定";
+            if (rarity == RARITY_XMAS) return "🎄 絕版聖誕";
             if (rarity == RARITY_SSR) return "🌟 SSR 傳說";
             return "⚡ SR 史詩";
         }
 
         public String rarityColorHex() {
+            if (rarity == RARITY_NY27) return "#F59E0B";
             if (rarity == RARITY_XMAS) return "#EF4444";
             if (rarity == RARITY_SSR) return "#F59E0B";
             return "#8B5CF6";
@@ -126,19 +154,27 @@ public final class GamificationManager {
     }
 
     public static final LootItem[] BLIND_BOX_POOL = {
-            // 5 Christmas Limited items
-            new LootItem("head_santa", "🎅", "聖誕雷電帽", "絨毛聖誕紅帽搭配發光閃電球，滿滿節日電能！",
-                    SLOT_HEAD, 7, RARITY_XMAS),
-            new LootItem("head_reindeer", "🦌", "極光馴鹿角", "閃耀極光能量的賽博馴鹿角與星芒飾件",
-                    SLOT_HEAD, 8, RARITY_XMAS),
-            new LootItem("back_xmas_aura", "🎄", "聖誕星願光環", "環繞飄浮雪花結晶與暖金星辰的節日光輪",
-                    SLOT_BACK, 7, RARITY_XMAS),
-            new LootItem("bg_xmas_aurora", "❄️", "極光聖誕雪夜", "極光星空下飄著細雪與閃亮聖誕樹的夢幻舞台",
-                    SLOT_BACKDROP, 11, RARITY_XMAS),
-            new LootItem("color_xmas_gold", "🎄", "聖誕暖紅金", "節日緋紅絨布搭配雪白光澤與閃耀暖金配色",
-                    SLOT_COLOR, 6, RARITY_XMAS),
+            // 3 Active 2027 Obsidian-Gold Limited items (inGachaPool = true)
+            new LootItem("head_ny27_visor", "🎆", "2027 星火脈衝冠", "曜黑流金賽博頭冠與頂端躍動金色煙火電弧！",
+                    SLOT_HEAD, 16, RARITY_NY27, true, SERIES_NY_2027, 0),
+            new LootItem("back_ny27_wheel", "💥", "曜金星火光輪", "雙層黑金機械齒輪與脈衝煙火放射光環",
+                    SLOT_BACK, 16, RARITY_NY27, true, SERIES_NY_2027, 0),
+            new LootItem("bg_ny27_skyline", "🌃", "跨年極光煙火城", "深黑都市天際線與動態升空金紅電子煙火舞台",
+                    SLOT_BACKDROP, 21, RARITY_NY27, true, SERIES_NY_2027, 0),
 
-            // 6 Cyber SR/SSR Blind-Box Exclusives
+            // 5 Retired 2026 Christmas Limited items (removed from gacha; preserved for owners; buyable in Legacy Shop 600-1000 coins)
+            new LootItem("head_santa", "🎅", "聖誕雷電帽", "絨毛聖誕紅帽搭配發光閃電球，滿滿節日電能！",
+                    SLOT_HEAD, 7, RARITY_XMAS, false, SERIES_XMAS_2026, 600),
+            new LootItem("head_reindeer", "🦌", "極光馴鹿角", "閃耀極光能量的賽博馴鹿角與星芒飾件",
+                    SLOT_HEAD, 8, RARITY_XMAS, false, SERIES_XMAS_2026, 600),
+            new LootItem("back_xmas_aura", "🎄", "聖誕星願光環", "環繞飄浮雪花結晶與暖金星辰的節日光輪",
+                    SLOT_BACK, 7, RARITY_XMAS, false, SERIES_XMAS_2026, 850),
+            new LootItem("bg_xmas_aurora", "❄️", "極光聖誕雪夜", "極光星空下飄著細雪與閃亮聖誕樹的夢幻舞台",
+                    SLOT_BACKDROP, 11, RARITY_XMAS, false, SERIES_XMAS_2026, 1000),
+            new LootItem("color_xmas_gold", "🎄", "聖誕暖紅金", "節日緋紅絨布搭配雪白光澤與閃耀暖金配色",
+                    SLOT_COLOR, 6, RARITY_XMAS, false, SERIES_XMAS_2026, 700),
+
+            // 6 Permanent Cyber SR/SSR Blind-Box Exclusives
             new LootItem("head_holo_visor", "🕶️", "全息電音冠", "懸浮於頭頂的賽博霓虹聲波全息冠冕",
                     SLOT_HEAD, 9, RARITY_SR),
             new LootItem("back_plasma_wings", "🦋", "量子電漿蝶翼", "半透明幻彩能量的雙層量子電漿光翼",
@@ -152,7 +188,7 @@ public final class GamificationManager {
             new LootItem("color_holo_prism", "🌈", "幻彩全息霓虹", "賽博電光青、霓虹洋紅與極光金混搭配色",
                     SLOT_COLOR, 7, RARITY_SSR),
 
-            // 9 New Cyber & Mythic Blind-Box Exclusives (Total = 20 items!)
+            // 9 Permanent Cyber & Mythic Blind-Box Exclusives (Active gacha = 18 items; Total catalog = 23 items)
             new LootItem("head_wizard", "🧙", "星辰法師帽", "深藍星穹尖頂法師帽與閃耀魔力尖端",
                     SLOT_HEAD, 10, RARITY_SR),
             new LootItem("head_fox_ears", "🦊", "賽博九尾耳", "高冷黑金賽博狐耳搭配浮游靈火光球",
@@ -364,9 +400,47 @@ public final class GamificationManager {
     }
 
     /**
+     * Returns all blind-box items currently active in the gacha pool (15 permanent + 3 active 2027 limited = 18).
+     */
+    public static List<LootItem> getActiveGachaPool() {
+        List<LootItem> out = new ArrayList<>();
+        for (LootItem item : BLIND_BOX_POOL) {
+            if (item.inGachaPool) out.add(item);
+        }
+        return out;
+    }
+
+    /**
+     * Returns all retired seasonal blind-box items now sold in the Legacy Limited Shop (5 Xmas items, 600-1000 coins).
+     */
+    public static List<LootItem> getLegacyShopLootItems() {
+        List<LootItem> out = new ArrayList<>();
+        for (LootItem item : BLIND_BOX_POOL) {
+            if (item.isLegacyShopItem()) out.add(item);
+        }
+        return out;
+    }
+
+    public static LootItem findLootById(String lootId) {
+        if (lootId == null) return null;
+        for (LootItem item : BLIND_BOX_POOL) {
+            if (item.id.equals(lootId)) return item;
+        }
+        return null;
+    }
+
+    public static String lockSourceLabelForLoot(int slotType, int styleIndex) {
+        LootItem loot = findLootBySlotAndStyle(slotType, styleIndex);
+        if (loot != null && loot.isLegacyShopItem()) {
+            return "⏳ 返場商店";
+        }
+        return "🎁 盲盒";
+    }
+
+    /**
      * Pure-JVM testable gacha roll:
      * - 40% chance: Miss / Consolation (OUTCOME_MISS)
-     * - 60% chance: Weighted draw from the FULL 20-item pool (SR highest, Christmas medium, SSR rarest).
+     * - 60% chance: Weighted draw strictly from active inGachaPool items (never retired seasonal items!).
      *   If already owned -> OUTCOME_DUPLICATE; otherwise -> OUTCOME_NEW_ITEM.
      */
     static GachaRoll rollGachaOutcome(Set<String> ownedIds, Random rng) {
@@ -375,13 +449,20 @@ public final class GamificationManager {
             return new GachaRoll(OUTCOME_MISS, null, msg);
         }
         int totalWeight = 0;
+        LootItem fallback = null;
         for (LootItem item : BLIND_BOX_POOL) {
+            if (!item.inGachaPool) continue;
             totalWeight += weightForLoot(item);
+            fallback = item;
+        }
+        if (fallback == null) {
+            return new GachaRoll(OUTCOME_MISS, null, MISS_HEADLINES[0]);
         }
         int roll = rng.nextInt(Math.max(1, totalWeight));
         int acc = 0;
-        LootItem picked = BLIND_BOX_POOL[BLIND_BOX_POOL.length - 1];
+        LootItem picked = fallback;
         for (LootItem item : BLIND_BOX_POOL) {
+            if (!item.inGachaPool) continue;
             acc += weightForLoot(item);
             if (roll < acc) {
                 picked = item;
@@ -416,6 +497,7 @@ public final class GamificationManager {
 
     static int rarityRank(LootItem item) {
         if (item == null) return 0;
+        if (item.rarity == RARITY_NY27) return 4;
         if (item.rarity == RARITY_SSR) return 3;
         if (item.rarity == RARITY_XMAS) return 2;
         return 1;
@@ -423,6 +505,7 @@ public final class GamificationManager {
 
     private static int weightForLoot(LootItem item) {
         if (item.rarity == RARITY_SR) return 30;
+        if (item.rarity == RARITY_NY27) return 18;
         if (item.rarity == RARITY_XMAS) return 18;
         return 12; // RARITY_SSR (rarest!)
     }
@@ -891,6 +974,38 @@ public final class GamificationManager {
     public static boolean isLootOwned(Context ctx, String lootId) {
         if (ctx == null || lootId == null) return false;
         return getUnlockedLootIds(ctx).contains(lootId);
+    }
+
+    public static int getActiveGachaPoolCount() {
+        int count = 0;
+        for (LootItem item : BLIND_BOX_POOL) {
+            if (item.inGachaPool) count++;
+        }
+        return count;
+    }
+
+    public static int getUnlockedActivePoolCount(Context ctx) {
+        Set<String> owned = getUnlockedLootIds(ctx);
+        int count = 0;
+        for (LootItem item : BLIND_BOX_POOL) {
+            if (item.inGachaPool && owned.contains(item.id)) count++;
+        }
+        return count;
+    }
+
+    /**
+     * Atomically grants a loot item directly (caller must already hold EEPetManager.STATE_LOCK).
+     * Returns true if newly added, false if already owned or invalid.
+     */
+    static boolean unlockLootItemDirectlyLocked(Context ctx, String lootId) {
+        if (ctx == null || lootId == null || findLootById(lootId) == null) return false;
+        ensureInitialized(ctx);
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Set<String> owned = loadStringSet(prefs, KEY_UNLOCKED_LOOT_JSON);
+        if (owned.contains(lootId)) return false;
+        owned.add(lootId);
+        prefs.edit().putString(KEY_UNLOCKED_LOOT_JSON, toJsonArrayString(owned)).apply();
+        return true;
     }
 
     public static boolean isBackdropUnlocked(Context ctx, int backdropId, int petLevel) {

@@ -81,7 +81,8 @@ public class EEPetView extends View {
             {0xFF06162E, 0xFF0F2F54, 0xFF261E54}, // 17: 🌀 時空裂隙門 (Lv.12)
             {0xFF090F26, 0xFF17274E, 0xFF243B6B}, // 18: ⚡ 蒼穹雷霆塔 (Lv.13)
             {0xFF04030D, 0xFF130B2E, 0xFF291342}, // 19: 🌌 黑洞奇點海 (Lv.14)
-            {0xFF0D0B1E, 0xFF221A3D, 0xFF423118}  // 20: 👑 永恆神域天穹 (Lv.15)
+            {0xFF0D0B1E, 0xFF221A3D, 0xFF423118}, // 20: 👑 永恆神域天穹 (Lv.15)
+            {0xFF07070D, 0xFF140C18, 0xFF281214}  // 21: 🌃 跨年極光煙火城 (2027 Limited)
     };
 
     private static final float[] SPARK_ANGLES = {
@@ -427,6 +428,14 @@ public class EEPetView extends View {
     public void updateStateForPreview(EEPetManager.PetState state, boolean dark,
                                       int displayLevel, int stageBackdropLevel,
                                       int resolvedHeadGear, int resolvedBackGear) {
+        updateStateForPreview(state, dark, displayLevel, stageBackdropLevel,
+                resolvedHeadGear, resolvedBackGear, -1);
+    }
+
+    public void updateStateForPreview(EEPetManager.PetState state, boolean dark,
+                                      int displayLevel, int stageBackdropLevel,
+                                      int resolvedHeadGear, int resolvedBackGear,
+                                      int overrideColorTheme) {
         if (state != null) {
             this.batteryPercent = state.batteryPercent;
             if (state.appearance != null) {
@@ -434,6 +443,9 @@ public class EEPetView extends View {
                 this.bodyStyle = state.appearance.bodyStyle;
                 this.eyeStyle = state.appearance.eyeStyle;
             }
+        }
+        if (overrideColorTheme >= 0) {
+            this.colorTheme = Math.max(0, Math.min(THEMES.length - 1, overrideColorTheme));
         }
         this.level = Math.max(1, Math.min(EEPetManager.MAX_LEVEL, displayLevel));
         this.backdropLevel = Math.max(1, Math.min(EEPetManager.MAX_BACKDROP_ID, stageBackdropLevel));
@@ -667,6 +679,16 @@ public class EEPetView extends View {
                 bgAccentPaint2.setShader(new RadialGradient(
                         cx, h * 0.90f, w * 0.56f,
                         new int[]{0x58FDE047, 0x24EF4444, 0x00EF4444},
+                        new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+            } else if (backdropLevel == 21) {
+                // 🌃 2027 Obsidian-Gold Fireworks Skyline — warm gold zenith burst glow + crimson city haze
+                bgAccentPaint.setShader(new RadialGradient(
+                        cx, h * 0.22f, w * 0.62f,
+                        new int[]{0x58FDE047, 0x24F59E0B, 0x00F59E0B},
+                        new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+                bgAccentPaint2.setShader(new RadialGradient(
+                        cx, h * 0.90f, w * 0.58f,
+                        new int[]{0x58EF4444, 0x24B91C1C, 0x00B91C1C},
                         new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
             } else {
                 // Clean soft central spotlight for all other backdrops (including Lv.11-14 backdrops 16..19)
@@ -931,9 +953,9 @@ public class EEPetView extends View {
         // 3f. High-Contrast Expressive Face & Eyes
         drawFace(canvas, cx, top, bw, bh, th[0], th[2]);
 
-        // 3g. Front-hugging Headgear (Headphones / V-Fin Crest / Santa Hat / Wizard Hat / Samurai Kasa / Lv.11-15 Crowns & Sovereign Horns)
+        // 3g. Front-hugging Headgear (Headphones / V-Fin Crest / Santa Hat / Wizard Hat / Samurai Kasa / Lv.11-15 / 2027 Limited)
         if (headGear == 2 || headGear == 4 || headGear == 7 || headGear == 10 || headGear == 12
-                || headGear == 13 || headGear == 14 || headGear == 15) {
+                || headGear == 13 || headGear == 14 || headGear == 15 || headGear == 16) {
             drawHeadGear(canvas, cx, top, left, right, bw, bh, capH, unit, th[0], th[2]);
         }
 
@@ -1089,9 +1111,84 @@ public class EEPetView extends View {
             case 20:
                 drawBackdropEternalDomain(c, w, h, cx);
                 break;
+            case 21:
+                drawBackdropNy27Skyline(c, w, h, cx);
+                break;
             default:
                 drawBackdropGenesisSanctuary(c, w, h, cx);
                 break;
+        }
+    }
+
+    // 21: 🌃 跨年極光煙火城 (2027 Obsidian-Gold Limited) — Dark obsidian skyline + golden-crimson fireworks
+    private void drawBackdropNy27Skyline(Canvas c, int w, int h, float cx) {
+        c.drawRect(0f, 0f, w, h, bgAccentPaint);
+        c.drawRect(0f, 0f, w, h, bgAccentPaint2);
+        drawTwinklingStars(c, w, h, 10, 0.52f, 0xFFFEF08A, 195);
+
+        // 3 animated electronic gold-crimson fireworks (exact integer phase cycle -> seamless 12-frame loop)
+        float normPhase = (float) ((phase / (Math.PI * 2.0)) % 1.0);
+        float[][] bursts = {
+                {0.22f, 0.24f, 0.00f, 0.16f},
+                {0.78f, 0.22f, 0.33f, 0.17f},
+                {0.50f, 0.16f, 0.66f, 0.14f}
+        };
+        for (int b = 0; b < bursts.length; b++) {
+            float t = (normPhase + bursts[b][2]) % 1.0f;
+            float fx = w * bursts[b][0];
+            float fy = h * bursts[b][1];
+            float maxR = Math.min(w, h) * bursts[b][3];
+            float expand = (float) Math.sin(t * Math.PI);
+            if (expand <= 0.05f) continue;
+            int alpha = (int) (220f * expand);
+            float rCur = maxR * (0.28f + 0.72f * t);
+            bgStrokePaint.setStrokeWidth(dpf(1.35f));
+            for (int k = 0; k < 10; k++) {
+                double ang = k * (Math.PI * 2.0 / 10.0) + b * 0.35;
+                float x0 = fx + (float) Math.cos(ang) * (rCur * 0.38f);
+                float y0 = fy + (float) Math.sin(ang) * (rCur * 0.38f);
+                float x1 = fx + (float) Math.cos(ang) * rCur;
+                float y1 = fy + (float) Math.sin(ang) * rCur;
+                bgStrokePaint.setColor((k + b) % 2 == 0
+                        ? Color.argb(alpha, 253, 224, 71)
+                        : Color.argb(alpha, 251, 113, 133));
+                c.drawLine(x0, y0, x1, y1, bgStrokePaint);
+                bgDetailPaint.setColor(Color.argb(alpha, 254, 249, 195));
+                c.drawCircle(x1, y1, dpf(1.3f), bgDetailPaint);
+            }
+            bgDetailPaint.setColor(Color.argb((int) (130f * expand), 251, 191, 36));
+            c.drawCircle(fx, fy, rCur * 0.22f, bgDetailPaint);
+        }
+
+        // Matte obsidian skyline silhouette with crisp gold/crimson roof lines & warm windows
+        for (int i = 0; i < SKYLINE.length; i++) {
+            float bx = SKYLINE[i][0] * w;
+            float bw = SKYLINE[i][1] * w;
+            float bh = SKYLINE[i][2] * h;
+            float top = h - bh;
+            bgDetailPaint.setColor(i % 2 == 0 ? 0xFF0A0A10 : 0xFF14101A);
+            c.drawRect(bx, top, bx + bw, h, bgDetailPaint);
+
+            bgDetailPaint.setColor(i % 2 == 0 ? Color.argb(175, 250, 204, 21) : Color.argb(150, 239, 68, 68));
+            c.drawRect(bx, top, bx + bw, top + dpf(1.6f), bgDetailPaint);
+
+            float winW = dpf(3.0f);
+            float winH = dpf(2.0f);
+            float colStep = Math.max(dpf(7f), bw * 0.30f);
+            float rowStep = dpf(9f);
+            int idx = 0;
+            for (float wy = top + dpf(7f); wy < h - dpf(8f); wy += rowStep) {
+                for (float wx = bx + dpf(4f); wx < bx + bw - dpf(5f); wx += colStep) {
+                    if ((i + idx) % 3 != 0) {
+                        int winA = 140 + (int) (60 * Math.sin(phase * 2f + i * 1.1f + idx));
+                        bgDetailPaint.setColor(idx % 3 == 0
+                                ? Color.argb(winA, 251, 113, 133)
+                                : Color.argb(winA, 253, 224, 71));
+                        c.drawRect(wx, wy, wx + winW, wy + winH, bgDetailPaint);
+                    }
+                    idx++;
+                }
+            }
         }
     }
 
@@ -1942,8 +2039,61 @@ public class EEPetView extends View {
             case 15: // ✨ 創世十二光輪 (Lv.15)
                 drawGenesisTwelveWheel(c, cx, cy, bw, bh, unit);
                 break;
+            case 16: // 💥 曜金星火光輪 (2027 Limited)
+                drawNy27StarfireWheel(c, cx, cy, bw, bh, unit);
+                break;
             default:
                 break;
+        }
+    }
+
+    // 16: 💥 曜金星火光輪 (2027 Obsidian-Gold Limited) — Dual counter-rotating obsidian-gold gear rings + starfire rays
+    private void drawNy27StarfireWheel(Canvas c, float cx, float cy, float bw, float bh, float unit) {
+        float rOuter = Math.max(bw, bh) * 0.80f;
+        float rInner = Math.max(bw, bh) * 0.60f;
+        float pulse = 0.70f + 0.30f * (float) Math.sin(phase * 2f);
+
+        // Outer obsidian-gold precision gear ring
+        wingStrokePaint.setColor(0xE018181B);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(5.2f), unit * 0.042f));
+        c.drawCircle(cx, cy, rOuter, wingStrokePaint);
+        wingStrokePaint.setColor(0xE6F59E0B);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.8f), unit * 0.015f));
+        c.drawCircle(cx, cy, rOuter, wingStrokePaint);
+
+        // Inner crimson-gold energy ring
+        wingStrokePaint.setColor(Color.argb((int) (205 * pulse), 239, 68, 68));
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
+        c.drawCircle(cx, cy, rInner, wingStrokePaint);
+
+        // 8 rotating mechanical gear teeth & golden starfire sparks (8-fold symmetric -> phase/4 seamless loop)
+        sparkPaint.setStrokeWidth(Math.max(dpf(1.6f), unit * 0.013f));
+        for (int i = 0; i < 8; i++) {
+            double ang = (i * Math.PI / 4.0) + phase / 4.0;
+            float cos = (float) Math.cos(ang);
+            float sin = (float) Math.sin(ang);
+            float x1 = cx + cos * (rInner * 0.96f);
+            float y1 = cy + sin * (rInner * 0.96f);
+            float x2 = cx + cos * (rOuter * 1.15f);
+            float y2 = cy + sin * (rOuter * 1.15f);
+            sparkPaint.setColor(i % 2 == 0 ? 0xFFFDE047 : 0xFFFB7185);
+            c.drawLine(x1, y1, x2, y2, sparkPaint);
+
+            float nx = cx + cos * rOuter;
+            float ny = cy + sin * rOuter;
+            armorPaint.setColor(0xFF111116);
+            c.drawCircle(nx, ny, Math.max(dpf(3.8f), unit * 0.028f), armorPaint);
+            armorPaint.setColor(i % 2 == 0 ? 0xFFFACC15 : 0xFFEF4444);
+            c.drawCircle(nx, ny, Math.max(dpf(2.1f), unit * 0.016f), armorPaint);
+        }
+
+        // Counter-rotating inner 4-point crimson-gold spark nodes
+        for (int i = 0; i < 4; i++) {
+            double ang = (i * Math.PI / 2.0) - phase / 2.0 + Math.PI / 4.0;
+            float sx = cx + (float) Math.cos(ang) * (rOuter * 1.07f);
+            float sy = cy + (float) Math.sin(ang) * (rOuter * 1.07f);
+            orbPaint.setColor(Color.argb((int) (220 * pulse), 254, 240, 138));
+            drawFourPointStar(c, sx, sy, unit * 0.026f * pulse, orbPaint);
         }
     }
 
@@ -2614,9 +2764,59 @@ public class EEPetView extends View {
             case 15: // 👑 創世星神冠 (Lv.15)
                 drawGenesisStarCrown(c, cx, top, bw, bh, capH, unit);
                 break;
+            case 16: // 🎆 2027 星火脈衝冠 (2027 Limited)
+                drawNy27PulseVisorCrown(c, cx, top, bw, bh, unit);
+                break;
             default:
                 break;
         }
+    }
+
+    // 16: 🎆 2027 星火脈衝冠 (2027 Obsidian-Gold Limited) — Matte obsidian cyber tiara + liquid gold rim + pulsing starfire arc
+    private void drawNy27PulseVisorCrown(Canvas c, float cx, float top, float bw, float bh, float unit) {
+        float y = top - bh * 0.11f + (float) Math.sin(phase * 2f) * dpf(1.6f);
+        float wHalf = bw * 0.36f;
+        // Obsidian angular cyber crown silhouette
+        crownPath.reset();
+        crownPath.moveTo(cx - wHalf, y + bh * 0.09f);
+        crownPath.lineTo(cx - wHalf * 0.86f, y - bh * 0.10f);
+        crownPath.lineTo(cx - wHalf * 0.38f, y - bh * 0.01f);
+        crownPath.lineTo(cx, y - bh * 0.22f);
+        crownPath.lineTo(cx + wHalf * 0.38f, y - bh * 0.01f);
+        crownPath.lineTo(cx + wHalf * 0.86f, y - bh * 0.10f);
+        crownPath.lineTo(cx + wHalf, y + bh * 0.09f);
+        crownPath.close();
+        armorPaint.setColor(0xFF121218);
+        c.drawPath(crownPath, armorPaint);
+
+        // Liquid-gold beveled trim
+        wingStrokePaint.setColor(0xFFFACC15);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.6f), unit * 0.013f));
+        c.drawPath(crownPath, wingStrokePaint);
+
+        // Crimson-gold center core gem
+        float gemR = Math.max(dpf(2.8f), bw * 0.068f);
+        armorPaint.setColor(0xFFEF4444);
+        c.drawCircle(cx, y - bh * 0.06f, gemR, armorPaint);
+        armorPaint.setColor(0xFFFEF08A);
+        c.drawCircle(cx, y - bh * 0.06f, gemR * 0.45f, armorPaint);
+
+        // Pulsing golden starfire micro-sparks radiating above apex (exact integer phase multiplier = seamless loop)
+        float pulse = 0.55f + 0.45f * (float) Math.sin(phase * 3f);
+        float apexY = y - bh * 0.26f;
+        sparkPaint.setStrokeWidth(Math.max(dpf(1.3f), unit * 0.010f));
+        for (int i = -2; i <= 2; i++) {
+            float ang = (float) (-Math.PI * 0.5 + i * 0.34f);
+            float rIn = unit * 0.025f;
+            float rOut = unit * (0.062f + (i == 0 ? 0.022f : 0f)) * (0.82f + 0.28f * pulse);
+            sparkPaint.setColor((i % 2 == 0)
+                    ? Color.argb((int) (235 * pulse), 253, 224, 71)
+                    : Color.argb((int) (215 * pulse), 248, 113, 113));
+            c.drawLine(cx + (float) Math.cos(ang) * rIn, apexY + (float) Math.sin(ang) * rIn,
+                    cx + (float) Math.cos(ang) * rOut, apexY + (float) Math.sin(ang) * rOut, sparkPaint);
+        }
+        orbPaint.setColor(Color.argb((int) (220 * pulse), 254, 240, 138));
+        drawFourPointStar(c, cx, apexY - unit * 0.025f, unit * 0.026f * pulse, orbPaint);
     }
 
     // 13: 🌟 星耀冠冕 (Lv.11) — Floating golden-pink stellar tiara with 3 glowing star gems

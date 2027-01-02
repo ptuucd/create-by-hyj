@@ -75,7 +75,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 49L;
+        return 50L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {
