@@ -228,12 +228,18 @@
       <div id="wb-hp-text" style="font-size:12.5px;font-weight:700;color:#fde68a;">HP -- / --</div>
       <div id="wb-top" class="wb-top"></div>
       <div class="wb-actions">
-        <button type="button" id="wb-attack-btn" class="wb-btn-atk" onclick="attackWorldBossFromWeb()">⚔️ 網頁支援打王</button>
+        <button type="button" id="wb-attack-btn" class="wb-btn-atk" onclick="attackWorldBossFromWeb(1)">⚔️ 網頁支援打王</button>
+        <button type="button" id="wb-burst-btn" class="wb-btn-atk" style="display:none;background:linear-gradient(135deg,#b45309,#d97706);" onclick="attackWorldBossBurstFromWeb()">⚡ 全部連擊</button>
         <a href="./download.html" class="wb-btn-dl">📲 下載 Android App 領專屬外觀</a>
         <span id="wb-my-stat" style="font-size:12px;color:#e2e8f0;"></span>
       </div>
+      <div id="wb-feedback" class="wb-note" style="display:none;margin-top:8px;border-color:rgba(250,204,21,0.5);background:rgba(120,53,15,0.28);"></div>
       <div id="wb-msg" class="wb-note">
-        ⚠️ <b>網頁版不直接發放獎勵</b>：你在網頁版的攻擊會同步扣除全服世界王血量，並將獎勵<b>綁定至你的帳號</b>；請下載 <b>HYJ 刷題 Android App</b> 登入同帳號，即可領取限定外觀「🐉 世界王霸主聖輪」、限定稱號「全服屠龍者」與電能幣／盲盒券！
+        📖 <b>活動規則（無每日次數限制）</b><br>
+        • <b>答題即可攻擊</b>：每答 <b>1 題</b> 自動累積 <b>1 次</b> 攻擊機會（網頁與 App 依帳號答題數共用）。<br>
+        • <b>傷害計算</b>：網頁版每擊固定 <b>50 HP</b>；<b>Android App 版依 EE 電寶等級加成</b>（<code>50 + (等級 - 1) × 10</code>，Lv.15 每擊 <b>190 HP</b>）。<br>
+        • <b>全服血條與升階</b>：Lv.1 為 <b>100,000 HP</b>，每討伐 1 次升階並增加 <b>20,000 HP</b>；當階有參與攻擊的玩家皆可獲得討伐 bonus（+300 幣／+2 盲盒券／+120 EXP／+4 碎片）。<br>
+        • ⚠️ <b>網頁版不直接發放獎勵</b>：獎勵會<b>綁定至你的帳號</b>，請下載 <a href="./download.html" style="color:#fde68a;text-decoration:underline;">HYJ 刷題 Android App</a> 登入同帳號領取限定外觀「🐉 世界王霸主聖輪」與稱號「全服屠龍者」！
       </div>
     </section>
     <div id="category-bar" class="category-bar"></div>
@@ -470,91 +476,183 @@
       window.HYJ_SYNC.renderLeaderboardSection(body);
     }
 
+    let lastWorldBossData = null;
+    let wbRefreshSeq = 0;
+
+    function syncWorldBossButtons(data) {
+      const atkBtn = document.getElementById('wb-attack-btn');
+      const burstBtn = document.getElementById('wb-burst-btn');
+      if (!atkBtn) return;
+      const token = (window.HYJ_SYNC && window.HYJ_SYNC.getToken) ? window.HYJ_SYNC.getToken() : '';
+      if (!token) {
+        atkBtn.disabled = false;
+        atkBtn.textContent = '👤 登入支援打王';
+        if (burstBtn) burstBtn.style.display = 'none';
+        return;
+      }
+      if (data && data.tokenExpired) {
+        atkBtn.disabled = false;
+        atkBtn.textContent = '🔑 登入已過期，請重新登入';
+        if (burstBtn) burstBtn.style.display = 'none';
+        return;
+      }
+      const isQuizChargeMode = Boolean(data && (data.mode === 'quiz_charges' || typeof data.availableHits === 'number'));
+      if (isQuizChargeMode) {
+        const avail = Math.max(0, Math.floor(Number(data.availableHits) || 0));
+        const dmg = Math.max(1, Math.floor(Number(data.webDamagePerHit) || 50));
+        const maxBurst = Math.max(1, Math.floor(Number(data.maxBurstHits) || 100));
+        atkBtn.disabled = avail <= 0;
+        atkBtn.textContent = avail > 0
+          ? `⚔️ 支援打王 -${dmg} HP（可用 ${avail} 次）`
+          : '📚 先去答題累積次數（0）';
+        if (burstBtn) {
+          if (avail >= 2) {
+            const burstCount = Math.min(avail, maxBurst);
+            burstBtn.style.display = 'inline-flex';
+            burstBtn.disabled = false;
+            burstBtn.dataset.count = String(burstCount);
+            burstBtn.textContent = `⚡ 連擊 ×${burstCount}（-${(burstCount * dmg).toLocaleString()} HP）`;
+          } else {
+            burstBtn.style.display = 'none';
+          }
+        }
+      } else {
+        // Fallback compatibility while backend is still on v11
+        const limit = Math.max(1, Number(data && data.webDailyLimit) || 5);
+        const used = Math.max(0, Number(data && data.myWebHitsToday) || 0);
+        atkBtn.disabled = used >= limit;
+        atkBtn.textContent = used >= limit ? `今日網頁支援已滿 (${used}/${limit})` : `⚔️ 網頁支援打王 (${used}/${limit})`;
+        if (burstBtn) burstBtn.style.display = 'none';
+      }
+    }
+
+    function showWbFeedback(html, isError) {
+      const fb = document.getElementById('wb-feedback');
+      if (!fb) return;
+      fb.style.display = 'block';
+      fb.style.borderColor = isError ? 'rgba(248,113,113,0.6)' : 'rgba(250,204,21,0.5)';
+      fb.style.background = isError ? 'rgba(127,29,29,0.32)' : 'rgba(120,53,15,0.28)';
+      fb.innerHTML = html;
+    }
+
     function renderWorldBossCard(data) {
       const card = document.getElementById('portal-world-boss-card');
       if (!card || !data || !data.boss) return;
+      lastWorldBossData = data;
       card.style.display = 'block';
       const b = data.boss;
-      const pct = Math.max(0, Math.min(100, (b.currentHp / Math.max(1, b.maxHp)) * 100));
-      document.getElementById('wb-title').textContent = `🐉 Lv.${b.tier} ${b.name}`;
-      document.getElementById('wb-sub').textContent = `全服已討伐 ${b.defeatedCount || 0} 次 · 總擊中 ${b.totalHits || 0} 擊`;
+      const curHp = Number.isFinite(Number(b.currentHp)) ? Math.max(0, Number(b.currentHp)) : 0;
+      const maxHp = Number.isFinite(Number(b.maxHp)) ? Math.max(1, Number(b.maxHp)) : 100000;
+      const pct = Math.max(0, Math.min(100, (curHp / maxHp) * 100));
+      document.getElementById('wb-title').textContent = `🐉 Lv.${Math.max(1, Number(b.tier) || 1)} ${b.name || '2027 段考超巨型世界王'}`;
+      document.getElementById('wb-sub').textContent = `全服已討伐 ${Math.max(0, Number(b.defeatedCount) || 0)} 次 · 總擊中 ${Math.max(0, Number(b.totalHits) || 0)} 擊`;
       document.getElementById('wb-hp-fill').style.width = `${pct.toFixed(1)}%`;
-      document.getElementById('wb-hp-text').textContent = `HP ${Number(b.currentHp).toLocaleString()} / ${Number(b.maxHp).toLocaleString()} (${pct.toFixed(1)}%)`;
+      document.getElementById('wb-hp-text').textContent = `HP ${curHp.toLocaleString()} / ${maxHp.toLocaleString()} (${pct.toFixed(1)}%)`;
 
       const topEl = document.getElementById('wb-top');
       const top = Array.isArray(data.topContributors) ? data.topContributors.slice(0, 5) : [];
       topEl.innerHTML = top.length
-        ? top.map(c => `<span class="wb-chip">#${escapeHtml(String(c.rank))} ${escapeHtml(c.nickname)} · ${Number(c.totalDamage).toLocaleString()}</span>`).join('')
+        ? top.map(c => `<span class="wb-chip">#${escapeHtml(String(c.rank))} ${escapeHtml(c.nickname)} · ${(Number(c.totalDamage) || 0).toLocaleString()}</span>`).join('')
         : '<span class="wb-chip">尚未有人造成傷害，搶下首殺！</span>';
 
       const myStat = document.getElementById('wb-my-stat');
-      const atkBtn = document.getElementById('wb-attack-btn');
       const token = (window.HYJ_SYNC && window.HYJ_SYNC.getToken) ? window.HYJ_SYNC.getToken() : '';
-      const limit = Number(data.webDailyLimit) || 5;
-      const used = Number(data.myWebHitsToday) || 0;
-      if (token) {
+      const isQuizChargeMode = Boolean(data.mode === 'quiz_charges' || typeof data.availableHits === 'number');
+      if (!token) {
+        myStat.textContent = '登入帳號即可參與全服共鬥（答題累積攻擊次數，獎勵綁定帳號）';
+      } else if (data.tokenExpired) {
+        myStat.textContent = '登入憑證已過期，請重新登入以同步你的攻擊次數與傷害';
+      } else if (isQuizChargeMode) {
+        const avail = Math.max(0, Math.floor(Number(data.availableHits) || 0));
+        const answered = Math.max(0, Math.floor(Number(data.totalAnswered) || 0));
+        const used = Math.max(0, Math.floor(Number(data.totalHitsUsed) || 0));
         const pendingTag = data.hasPendingReward ? ' · 🎁 有獎勵綁定帳號（請至 App 領取）' : '';
-        myStat.textContent = `我的累計傷害 ${Number(data.myDamage || 0).toLocaleString()} · 今日網頁支援 ${used}/${limit}${pendingTag}`;
-        atkBtn.disabled = used >= limit;
-        atkBtn.textContent = used >= limit ? `今日網頁支援已滿 (${used}/${limit})` : `⚔️ 網頁支援打王 (${used}/${limit})`;
+        myStat.textContent = `我的累計傷害 ${(Number(data.myDamage) || 0).toLocaleString()} · 可用 ${avail} 次（答題 ${answered} / 已打 ${used}）${pendingTag}`;
       } else {
-        myStat.textContent = '登入帳號即可參與全服共鬥（獎勵綁定帳號）';
-        atkBtn.disabled = false;
-        atkBtn.textContent = '👤 登入支援打王';
+        const limit = Math.max(1, Number(data.webDailyLimit) || 5);
+        const used = Math.max(0, Number(data.myWebHitsToday) || 0);
+        const pendingTag = data.hasPendingReward ? ' · 🎁 有獎勵綁定帳號（請至 App 領取）' : '';
+        myStat.textContent = `我的累計傷害 ${(Number(data.myDamage) || 0).toLocaleString()} · 今日網頁支援 ${used}/${limit}${pendingTag}`;
       }
+      syncWorldBossButtons(data);
     }
 
     async function refreshWorldBoss() {
       const apiUrl = String((siteData && siteData.userSyncApiUrl) || '').trim();
       const card = document.getElementById('portal-world-boss-card');
       if (!apiUrl || !card) return;
+      const mySeq = ++wbRefreshSeq;
       try {
+        if (window.HYJ_SYNC && typeof window.HYJ_SYNC.flushActivity === 'function') {
+          try { await window.HYJ_SYNC.flushActivity(false); } catch (_) {}
+        }
         const token = (window.HYJ_SYNC && window.HYJ_SYNC.getToken) ? window.HYJ_SYNC.getToken() : '';
         const res = await fetch(apiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ action: 'worldBossGetState', token })
         });
+        if (mySeq !== wbRefreshSeq) return;
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
+        if (mySeq !== wbRefreshSeq) return;
         if (data && data.ok && data.boss) {
           renderWorldBossCard(data);
-        } else {
+        } else if (!lastWorldBossData) {
           card.style.display = 'none';
+        } else {
+          showWbFeedback(escapeHtml((data && data.error) || '暫時無法刷新世界王狀態，請稍後再試。'), true);
         }
       } catch (e) {
-        card.style.display = 'none';
+        if (mySeq !== wbRefreshSeq) return;
+        if (!lastWorldBossData) {
+          card.style.display = 'none';
+        } else {
+          showWbFeedback('連線失敗，顯示上次血量，請點「🔄 刷新血量」重試。', true);
+        }
       }
     }
 
-    async function attackWorldBossFromWeb() {
+    function attackWorldBossBurstFromWeb() {
+      const burstBtn = document.getElementById('wb-burst-btn');
+      const count = Math.max(1, Math.min(100, Number(burstBtn && burstBtn.dataset.count) || 1));
+      attackWorldBossFromWeb(count);
+    }
+
+    async function attackWorldBossFromWeb(hitCount) {
       const apiUrl = String((siteData && siteData.userSyncApiUrl) || '').trim();
       const token = (window.HYJ_SYNC && window.HYJ_SYNC.getToken) ? window.HYJ_SYNC.getToken() : '';
-      if (!token) {
+      if (!token || (lastWorldBossData && lastWorldBossData.tokenExpired)) {
         if (window.HYJ_SYNC && window.HYJ_SYNC.openAuthModal) window.HYJ_SYNC.openAuthModal();
         return;
       }
       if (!apiUrl) return;
       const btn = document.getElementById('wb-attack-btn');
-      const msgEl = document.getElementById('wb-msg');
+      const burstBtn = document.getElementById('wb-burst-btn');
       btn.disabled = true;
+      if (burstBtn) burstBtn.disabled = true;
+      const count = Math.max(1, Math.min(100, Math.floor(Number(hitCount) || 1)));
       try {
-        const dmg = 12 + Math.floor(Math.random() * 14);
         const res = await fetch(apiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'worldBossAttack', token, source: 'web', damage: dmg })
+          body: JSON.stringify({ action: 'worldBossAttack', token, source: 'web', count })
         });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
         if (data && data.boss) renderWorldBossCard(data);
         if (data && data.ok) {
-          msgEl.innerHTML = `<b>${escapeHtml(data.message || '攻擊成功！')}</b><br>（網頁版無直接發獎，獎勵已綁定帳號，請至 <a href="./download.html" style="color:#fde68a;text-decoration:underline;">Android App</a> 領取）`;
+          const noWebRewardNote = (data.rewardsGrantedOnWeb === false)
+            ? '（網頁版無直接發獎，獎勵已綁定帳號，請至 <a href="./download.html" style="color:#fde68a;text-decoration:underline;">Android App</a> 領取）'
+            : '（獎勵已綁定帳號，請至 Android App 領取）';
+          showWbFeedback(`<b>${escapeHtml(data.message || '攻擊成功！')}</b><br>${noWebRewardNote}`, false);
         } else {
-          msgEl.textContent = (data && data.error) ? data.error : '暫時無法攻擊世界王，請稍後再試。';
+          showWbFeedback(escapeHtml((data && data.error) ? data.error : '暫時無法攻擊世界王，請稍後再試。'), true);
         }
       } catch (e) {
-        msgEl.textContent = '連線失敗，請檢查網路後再試。';
+        showWbFeedback('連線失敗，請檢查網路後再試。', true);
       } finally {
-        btn.disabled = false;
+        syncWorldBossButtons(lastWorldBossData);
       }
     }
 
