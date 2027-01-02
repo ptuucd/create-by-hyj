@@ -174,7 +174,7 @@ public final class OnlineArcadeManager {
     private static String friendlyGasError(String raw) {
         if (raw == null || raw.trim().isEmpty()) return "連線失敗，請稍後再試";
         if (raw.contains("未知的操作類型")) {
-            return "此功能需等待總管理員更新後端至 v9 後啟用";
+            return "此功能需等待總管理員更新後端至 v11 後啟用";
         }
         return raw;
     }
@@ -347,6 +347,212 @@ public final class OnlineArcadeManager {
         }
         HYJHomeWidgetProvider.requestUpdate(ctx);
         CloudSyncManager.scheduleAutoUpload(ctx);
+    }
+
+    // ==================== #30 Owner-Only Redeem Code Management ====================
+
+    public static final class OwnerRedeemCodeEntry {
+        public final String code;
+        public final String label;
+        public final boolean active;
+        public final String expiresAt;
+        public final int maxUses;
+        public final int usedCount;
+        public final RewardBundle reward;
+        public final long createdAt;
+
+        OwnerRedeemCodeEntry(String code, String label, boolean active, String expiresAt,
+                             int maxUses, int usedCount, RewardBundle reward, long createdAt) {
+            this.code = code;
+            this.label = label;
+            this.active = active;
+            this.expiresAt = expiresAt;
+            this.maxUses = maxUses;
+            this.usedCount = usedCount;
+            this.reward = reward;
+            this.createdAt = createdAt;
+        }
+    }
+
+    public static final class OwnerCodesListResult {
+        public final boolean ok;
+        public final String message;
+        public final List<OwnerRedeemCodeEntry> codes;
+
+        OwnerCodesListResult(boolean ok, String message, List<OwnerRedeemCodeEntry> codes) {
+            this.ok = ok;
+            this.message = message;
+            this.codes = codes;
+        }
+    }
+
+    public static final class OwnerSaveResult {
+        public final boolean ok;
+        public final String message;
+        public final OwnerRedeemCodeEntry entry;
+
+        OwnerSaveResult(boolean ok, String message, OwnerRedeemCodeEntry entry) {
+            this.ok = ok;
+            this.message = message;
+            this.entry = entry;
+        }
+    }
+
+    private static String resolveOwnerToken(Context ctx) {
+        String ownerJwt = BroadcastNoticeManager.getOwnerJwt(ctx);
+        if (ownerJwt != null && !ownerJwt.trim().isEmpty()) {
+            return ownerJwt.trim();
+        }
+        String userTok = BroadcastNoticeManager.getUserToken(ctx);
+        return userTok != null ? userTok.trim() : "";
+    }
+
+    public static void ownerListRedeemCodesAsync(Context ctx, final Callback<OwnerCodesListResult> cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        IO.execute(() -> {
+            OwnerCodesListResult out;
+            try {
+                if (!EEPetManager.isAdminSession(appCtx)) {
+                    out = new OwnerCodesListResult(false, "僅限總管理員使用此功能", new ArrayList<>());
+                } else {
+                    String token = resolveOwnerToken(appCtx);
+                    if (token.isEmpty()) {
+                        out = new OwnerCodesListResult(false, "請先登入總管理員帳號（或於 admin.html 解鎖主密碼）", new ArrayList<>());
+                    } else {
+                        String apiUrl = BroadcastNoticeManager.getSyncApiUrl(appCtx);
+                        JSONObject req = new JSONObject();
+                        req.put("action", "ownerListRedeemCodes");
+                        req.put("token", token);
+                        String resp = BroadcastNoticeManager.postJsonToGas(apiUrl, req.toString(), 12000, 20000);
+                        JSONObject obj = new JSONObject(resp != null ? resp : "{}");
+                        if (!obj.optBoolean("ok", false)) {
+                            out = new OwnerCodesListResult(false, friendlyGasError(obj.optString("error")), new ArrayList<>());
+                        } else {
+                            List<OwnerRedeemCodeEntry> list = new ArrayList<>();
+                            JSONArray arr = obj.optJSONArray("codes");
+                            if (arr != null) {
+                                for (int i = 0; i < arr.length(); i++) {
+                                    OwnerRedeemCodeEntry e = parseOwnerEntry(arr.optJSONObject(i));
+                                    if (e != null) list.add(e);
+                                }
+                            }
+                            out = new OwnerCodesListResult(true, "", list);
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                out = new OwnerCodesListResult(false, "讀取序號清單失敗，請確認網路連線", new ArrayList<>());
+            }
+            final OwnerCodesListResult fin = out;
+            MAIN.post(() -> cb.onResult(fin));
+        });
+    }
+
+    public static void ownerSaveRedeemCodeAsync(Context ctx, final String rawCode, final boolean autoGenerate,
+                                                final String label, final String expiresAt, final int maxUses,
+                                                final int coins, final int tickets, final int exp, final int shards,
+                                                final List<String> lootIds, final List<String> badgeIds,
+                                                final Callback<OwnerSaveResult> cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        IO.execute(() -> {
+            OwnerSaveResult out;
+            try {
+                if (!EEPetManager.isAdminSession(appCtx)) {
+                    out = new OwnerSaveResult(false, "僅限總管理員製作序號", null);
+                } else {
+                    String token = resolveOwnerToken(appCtx);
+                    if (token.isEmpty()) {
+                        out = new OwnerSaveResult(false, "缺少總管理員憑證，請先登入總管理員帳號", null);
+                    } else {
+                        String apiUrl = BroadcastNoticeManager.getSyncApiUrl(appCtx);
+                        JSONObject reward = new JSONObject();
+                        reward.put("coins", Math.max(0, coins));
+                        reward.put("tickets", Math.max(0, tickets));
+                        reward.put("exp", Math.max(0, exp));
+                        reward.put("shards", Math.max(0, shards));
+                        JSONArray la = new JSONArray();
+                        if (lootIds != null) for (String id : lootIds) la.put(id);
+                        JSONArray ba = new JSONArray();
+                        if (badgeIds != null) for (String id : badgeIds) ba.put(id);
+                        reward.put("lootIds", la);
+                        reward.put("badgeIds", ba);
+
+                        JSONObject req = new JSONObject();
+                        req.put("action", "ownerSaveRedeemCode");
+                        req.put("token", token);
+                        req.put("code", rawCode != null ? rawCode.trim().toUpperCase() : "");
+                        req.put("autoGenerate", autoGenerate);
+                        req.put("label", label != null ? label.trim() : "");
+                        req.put("active", true);
+                        req.put("expiresAt", expiresAt != null ? expiresAt.trim() : "");
+                        req.put("maxUses", Math.max(0, maxUses));
+                        req.put("reward", reward);
+
+                        String resp = BroadcastNoticeManager.postJsonToGas(apiUrl, req.toString(), 12000, 25000);
+                        JSONObject obj = new JSONObject(resp != null ? resp : "{}");
+                        if (!obj.optBoolean("ok", false)) {
+                            out = new OwnerSaveResult(false, friendlyGasError(obj.optString("error")), null);
+                        } else {
+                            out = new OwnerSaveResult(true, obj.optString("message", "已建立序號！"),
+                                    parseOwnerEntry(obj.optJSONObject("entry")));
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                out = new OwnerSaveResult(false, "建立序號失敗，請確認網路連線", null);
+            }
+            final OwnerSaveResult fin = out;
+            MAIN.post(() -> cb.onResult(fin));
+        });
+    }
+
+    public static void ownerToggleRedeemCodeAsync(Context ctx, final String code, final boolean nextActive,
+                                                  final Callback<ClaimResult> cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        IO.execute(() -> {
+            ClaimResult out;
+            try {
+                if (!EEPetManager.isAdminSession(appCtx)) {
+                    out = new ClaimResult(false, "僅限總管理員操作", null);
+                } else {
+                    String token = resolveOwnerToken(appCtx);
+                    if (token.isEmpty()) {
+                        out = new ClaimResult(false, "缺少總管理員憑證", null);
+                    } else {
+                        String apiUrl = BroadcastNoticeManager.getSyncApiUrl(appCtx);
+                        JSONObject req = new JSONObject();
+                        req.put("action", "ownerToggleRedeemCode");
+                        req.put("token", token);
+                        req.put("code", code != null ? code.trim().toUpperCase() : "");
+                        req.put("active", nextActive);
+                        String resp = BroadcastNoticeManager.postJsonToGas(apiUrl, req.toString(), 12000, 20000);
+                        JSONObject obj = new JSONObject(resp != null ? resp : "{}");
+                        out = new ClaimResult(obj.optBoolean("ok", false),
+                                obj.optBoolean("ok", false) ? obj.optString("message", "已更新狀態")
+                                        : friendlyGasError(obj.optString("error")),
+                                null);
+                    }
+                }
+            } catch (Throwable t) {
+                out = new ClaimResult(false, "更新序號狀態失敗", null);
+            }
+            final ClaimResult fin = out;
+            MAIN.post(() -> cb.onResult(fin));
+        });
+    }
+
+    private static OwnerRedeemCodeEntry parseOwnerEntry(JSONObject o) {
+        if (o == null) return null;
+        return new OwnerRedeemCodeEntry(
+                o.optString("code", ""),
+                o.optString("label", ""),
+                o.optBoolean("active", true),
+                o.optString("expiresAt", ""),
+                o.optInt("maxUses", 0),
+                o.optInt("usedCount", 0),
+                parseRewardBundle(o.optJSONObject("reward")),
+                o.optLong("createdAt", 0L)
+        );
     }
 
     private static List<RankingEntry> parseRankList(JSONArray arr) {

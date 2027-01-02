@@ -60,6 +60,7 @@ public final class BroadcastNoticeManager {
     private static final String PREFS_NAME = "hyj_broadcast_prefs";
     private static final String KEY_API_URL = "sync_api_url";
     private static final String KEY_USER_TOKEN = "sync_user_token";
+    private static final String KEY_OWNER_JWT = "sync_owner_jwt";
     private static final String KEY_DELIVERED_IDS = "delivered_notice_ids_json";
     private static final String KEY_CONFIRMED_IDS = "confirmed_notice_ids_json";
     private static final String KEY_PERM_PROMPT_ASKED = "notif_perm_prompt_asked_v1";
@@ -252,6 +253,26 @@ public final class BroadcastNoticeManager {
         try {
             return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .getString(KEY_USER_TOKEN, "");
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public static synchronized void saveOwnerJwt(Context context, String ownerJwt) {
+        if (context == null) return;
+        String clean = ownerJwt == null ? "" : ownerJwt.trim();
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (clean.isEmpty()) {
+            prefs.edit().remove(KEY_OWNER_JWT).apply();
+        } else {
+            prefs.edit().putString(KEY_OWNER_JWT, clean).apply();
+        }
+    }
+
+    static String getOwnerJwt(Context context) {
+        try {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_OWNER_JWT, "");
         } catch (Throwable ignored) {
             return "";
         }
@@ -613,7 +634,7 @@ public final class BroadcastNoticeManager {
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
-                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/2.0.0");
+                conn.setRequestProperty("User-Agent", "HYJ-Quiz-Android-Push/2.0.1");
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(bytes);

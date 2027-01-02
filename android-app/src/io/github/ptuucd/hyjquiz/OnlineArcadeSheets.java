@@ -483,12 +483,461 @@ public final class OnlineArcadeSheets {
         btnRow.addView(redeemBtn, new LinearLayout.LayoutParams(0, dp(activity, 44), 1f));
         card.addView(btnRow, brLp);
 
+        if (EEPetManager.isAdminSession(activity)) {
+            Button ownerMgrBtn = makeFullButton(activity, "👑 總管理員：製作／管理禮包序號", "#0F766E");
+            LinearLayout.LayoutParams omLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 42));
+            omLp.topMargin = dp(activity, 10);
+            ownerMgrBtn.setOnClickListener(v -> {
+                dlg.dismiss();
+                showOwnerRedeemManagerSheet(activity, dark, onUpdated);
+            });
+            card.addView(ownerMgrBtn, omLp);
+        }
+
         dlg.setContentView(card);
         if (dlg.getWindow() != null) {
             int w = (int) (activity.getResources().getDisplayMetrics().widthPixels * 0.90f);
             dlg.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         dlg.show();
+    }
+
+    /**
+     * #30 Strictly Owner-Only Redeem Code Creator & Manager Sheet:
+     * Pick exact rewards (coins, tickets, shards, EXP, any of 24 cosmetics, any of 16 badges/titles),
+     * generate or customize code, set expiry & max uses, copy code, and toggle active/inactive.
+     */
+    public static void showOwnerRedeemManagerSheet(final Activity activity, final boolean dark,
+                                                   final Runnable onUpdated) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (!EEPetManager.isAdminSession(activity)) {
+            Toast.makeText(activity, "此功能僅限總管理員使用", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Dialog sheet = makeBottomSheet(activity, dark);
+        LinearLayout root = makeRoot(activity, dark);
+        root.addView(makeHandle(activity, dark));
+        root.addView(makeHeader(activity, dark, "👑 總管理員：製作／管理禮包序號",
+                "直接選擇要發放的貨幣、盲盒券、碎片、經驗、限定外觀與稱號並立即生效"));
+
+        final int[] activeTab = {0}; // 0=create, 1=list
+        LinearLayout tabBar = new LinearLayout(activity);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setPadding(dp(activity, 4), dp(activity, 4), dp(activity, 4), dp(activity, 4));
+        GradientDrawable tbBg = new GradientDrawable();
+        tbBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F1F5F9"));
+        tbBg.setCornerRadius(dp(activity, 14));
+        tabBar.setBackground(tbBg);
+
+        final Button tCreate = makeTabBtn(activity, "➕ 製作新序號");
+        final Button tList = makeTabBtn(activity, "📋 已發布清單");
+        tabBar.addView(tCreate, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tabBar.addView(tList, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbLp.leftMargin = dp(activity, 20);
+        tbLp.rightMargin = dp(activity, 20);
+        tbLp.bottomMargin = dp(activity, 8);
+        root.addView(tabBar, tbLp);
+
+        final ScrollView createScroll = new ScrollView(activity);
+        final LinearLayout createBody = new LinearLayout(activity);
+        createBody.setOrientation(LinearLayout.VERTICAL);
+        createBody.setPadding(dp(activity, 20), dp(activity, 4), dp(activity, 20), dp(activity, 24));
+        createScroll.addView(createBody);
+
+        final ScrollView listScroll = new ScrollView(activity);
+        final LinearLayout listBody = new LinearLayout(activity);
+        listBody.setOrientation(LinearLayout.VERTICAL);
+        listBody.setPadding(dp(activity, 20), dp(activity, 4), dp(activity, 20), dp(activity, 24));
+        listScroll.addView(listBody);
+
+        root.addView(createScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(listScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // ---- Build Create Form ----
+        createBody.addView(makeFieldLabel(activity, dark, "序號代碼（3～40 碼英數／留白按隨機產生）"));
+        LinearLayout codeRow = new LinearLayout(activity);
+        codeRow.setOrientation(LinearLayout.HORIZONTAL);
+        codeRow.setGravity(Gravity.CENTER_VERTICAL);
+        final EditText codeInput = makeStyledInput(activity, dark, "例如：HYJ2027FREE",
+                android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        LinearLayout.LayoutParams ciLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ciLp.rightMargin = dp(activity, 8);
+        codeRow.addView(codeInput, ciLp);
+        Button genBtn = makeMiniBtn(activity, "🎲 隨機", "#0284C7");
+        genBtn.setOnClickListener(v -> codeInput.setText(generateRandomRedeemCode()));
+        codeRow.addView(genBtn);
+        createBody.addView(codeRow);
+
+        createBody.addView(makeFieldLabel(activity, dark, "禮包顯示名稱"));
+        final EditText labelInput = makeStyledInput(activity, dark, "例如：段考衝刺加油禮包",
+                android.text.InputType.TYPE_CLASS_TEXT);
+        createBody.addView(labelInput);
+
+        LinearLayout metaRow = new LinearLayout(activity);
+        metaRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout maxCol = new LinearLayout(activity);
+        maxCol.setOrientation(LinearLayout.VERTICAL);
+        maxCol.addView(makeFieldLabel(activity, dark, "最多兌換次數 (0=不限)"));
+        final EditText maxUsesInput = makeStyledInput(activity, dark, "0",
+                android.text.InputType.TYPE_CLASS_NUMBER);
+        maxUsesInput.setText("0");
+        maxCol.addView(maxUsesInput);
+        LinearLayout.LayoutParams mcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mcLp.rightMargin = dp(activity, 8);
+        metaRow.addView(maxCol, mcLp);
+
+        LinearLayout expCol = new LinearLayout(activity);
+        expCol.setOrientation(LinearLayout.VERTICAL);
+        expCol.addView(makeFieldLabel(activity, dark, "到期日 (空白=永久)"));
+        final EditText expiresInput = makeStyledInput(activity, dark, "YYYY-MM-DD",
+                android.text.InputType.TYPE_CLASS_TEXT);
+        expCol.addView(expiresInput);
+        metaRow.addView(expCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        createBody.addView(metaRow);
+
+        // Numeric Reward Selectors + Quick Preset Buttons
+        final EditText coinsInput = addNumberRewardRow(activity, dark, createBody, "⚡ 電能幣", new int[]{100, 300, 1000});
+        final EditText ticketsInput = addNumberRewardRow(activity, dark, createBody, "🎟️ 盲盒抽獎券", new int[]{1, 5, 10});
+        final EditText shardsInput = addNumberRewardRow(activity, dark, createBody, "♻️ 量子碎片", new int[]{5, 10, 15});
+        final EditText expInput = addNumberRewardRow(activity, dark, createBody, "🧬 電寶經驗 EXP", new int[]{100, 300, 1000});
+
+        // Multi-select Cosmetics (All 24 items)
+        final java.util.Set<String> selectedLoots = new java.util.LinkedHashSet<>();
+        createBody.addView(makeFieldLabel(activity, dark, "🎨 勾選要附贈的外觀／限定造型（可複選）"));
+        final TextView lootCountTv = new TextView(activity);
+        lootCountTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+        lootCountTv.setTextColor(Color.parseColor("#F59E0B"));
+        lootCountTv.setText("已選 0 件外觀");
+        createBody.addView(lootCountTv);
+
+        LinearLayout lootGrid = new LinearLayout(activity);
+        lootGrid.setOrientation(LinearLayout.VERTICAL);
+        for (final GamificationManager.LootItem item : GamificationManager.BLIND_BOX_POOL) {
+            final android.widget.CheckBox cb = new android.widget.CheckBox(activity);
+            String tag = !item.seriesLabel().isEmpty() ? (" [" + item.seriesLabel() + "]") : (" [" + item.rarityLabel() + "]");
+            cb.setText(item.icon + " " + item.name + tag);
+            cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+            cb.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#1E293B"));
+            cb.setOnCheckedChangeListener((btn, checked) -> {
+                if (checked) selectedLoots.add(item.id);
+                else selectedLoots.remove(item.id);
+                lootCountTv.setText("已選 " + selectedLoots.size() + " 件外觀");
+            });
+            lootGrid.addView(cb);
+        }
+        LinearLayout lootWrap = wrapSectionBox(activity, dark, lootGrid);
+        createBody.addView(lootWrap);
+
+        // Multi-select Badges / Titles (All 16 badges)
+        final java.util.Set<String> selectedBadges = new java.util.LinkedHashSet<>();
+        createBody.addView(makeFieldLabel(activity, dark, "🏆 勾選要附贈的成就／稱號（可複選）"));
+        final TextView badgeCountTv = new TextView(activity);
+        badgeCountTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+        badgeCountTv.setTextColor(Color.parseColor("#38BDF8"));
+        badgeCountTv.setText("已選 0 個稱號");
+        createBody.addView(badgeCountTv);
+
+        LinearLayout badgeGrid = new LinearLayout(activity);
+        badgeGrid.setOrientation(LinearLayout.VERTICAL);
+        for (final GamificationManager.BadgeDef b : GamificationManager.BADGES) {
+            final android.widget.CheckBox cb = new android.widget.CheckBox(activity);
+            cb.setText(b.icon + " " + b.name + "（稱號：" + b.titleReward + "）");
+            cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+            cb.setTextColor(Color.parseColor(dark ? "#E2E8F0" : "#1E293B"));
+            cb.setOnCheckedChangeListener((btn, checked) -> {
+                if (checked) selectedBadges.add(b.id);
+                else selectedBadges.remove(b.id);
+                badgeCountTv.setText("已選 " + selectedBadges.size() + " 個稱號");
+            });
+            badgeGrid.addView(cb);
+        }
+        createBody.addView(wrapSectionBox(activity, dark, badgeGrid));
+
+        final TextView createStatusTv = new TextView(activity);
+        createStatusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+        createStatusTv.setPadding(0, dp(activity, 8), 0, dp(activity, 8));
+        createStatusTv.setVisibility(View.GONE);
+        createBody.addView(createStatusTv);
+
+        final Button publishBtn = makeFullButton(activity, "🚀 立即發布禮包序號", "#059669");
+        LinearLayout.LayoutParams pubLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 48));
+        pubLp.topMargin = dp(activity, 10);
+        createBody.addView(publishBtn, pubLp);
+
+        // ---- Tab Switch + List Loader ----
+        final Runnable loadList = () -> {
+            listBody.removeAllViews();
+            listBody.addView(makeHintText(activity, dark, "⏳ 正在讀取已發布序號…"));
+            OnlineArcadeManager.ownerListRedeemCodesAsync(activity, res -> {
+                if (activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) return;
+                listBody.removeAllViews();
+                if (!res.ok) {
+                    listBody.addView(makeHintText(activity, dark, "⚠️ " + res.message));
+                    return;
+                }
+                if (res.codes.isEmpty()) {
+                    listBody.addView(makeHintText(activity, dark, "目前尚未建立任何禮包序號，快切到「➕ 製作新序號」建立第一組吧！"));
+                    return;
+                }
+                for (final OnlineArcadeManager.OwnerRedeemCodeEntry entry : res.codes) {
+                    LinearLayout row = new LinearLayout(activity);
+                    row.setOrientation(LinearLayout.VERTICAL);
+                    row.setPadding(dp(activity, 13), dp(activity, 11), dp(activity, 13), dp(activity, 11));
+                    GradientDrawable rBg = new GradientDrawable();
+                    rBg.setCornerRadius(dp(activity, 14));
+                    rBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F8FAFC"));
+                    rBg.setStroke(dp(activity, 1), Color.parseColor(
+                            entry.active ? "#10B981" : (dark ? "#475569" : "#CBD5E1")));
+                    row.setBackground(rBg);
+
+                    TextView head = new TextView(activity);
+                    head.setText((entry.active ? "🟢 " : "⏸ ") + entry.code + "  ·  " + entry.label);
+                    head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                    head.setTypeface(Typeface.DEFAULT_BOLD);
+                    head.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+                    row.addView(head);
+
+                    TextView meta = new TextView(activity);
+                    String capTxt = entry.maxUses > 0 ? (entry.usedCount + "/" + entry.maxUses) : (entry.usedCount + "/不限");
+                    String expTxt = entry.expiresAt.isEmpty() ? "永久有效" : ("到期 " + entry.expiresAt);
+                    meta.setText("已領 " + capTxt + "  ·  " + expTxt + "\n獎勵：" + entry.reward.describeShort());
+                    meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.6f);
+                    meta.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#475569"));
+                    row.addView(meta);
+
+                    LinearLayout actions = new LinearLayout(activity);
+                    actions.setOrientation(LinearLayout.HORIZONTAL);
+                    LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    actLp.topMargin = dp(activity, 8);
+
+                    Button copyBtn = makeMiniBtn(activity, "📋 複製序號", "#0284C7");
+                    copyBtn.setOnClickListener(v -> copyToClipboard(activity, entry.code));
+                    LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    cpLp.rightMargin = dp(activity, 8);
+                    actions.addView(copyBtn, cpLp);
+
+                    final Button toggleBtn = makeMiniBtn(activity,
+                            entry.active ? "⏸ 停用序號" : "▶️ 重新啟用",
+                            entry.active ? "#DC2626" : "#059669");
+                    toggleBtn.setOnClickListener(v -> {
+                        toggleBtn.setEnabled(false);
+                        OnlineArcadeManager.ownerToggleRedeemCodeAsync(activity, entry.code, !entry.active, tr -> {
+                            if (activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) return;
+                            Toast.makeText(activity, tr.message, Toast.LENGTH_SHORT).show();
+                            if (tr.ok) {
+                                listBody.postDelayed(() -> {
+                                    if (sheet.isShowing()) {
+                                        tList.performClick();
+                                    }
+                                }, 120L);
+                            } else {
+                                toggleBtn.setEnabled(true);
+                            }
+                        });
+                    });
+                    actions.addView(toggleBtn);
+                    row.addView(actions, actLp);
+
+                    LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rLp.bottomMargin = dp(activity, 9);
+                    listBody.addView(row, rLp);
+                }
+            });
+        };
+
+        final Runnable applyTab = () -> {
+            boolean isCreate = activeTab[0] == 0;
+            GradientDrawable onBg = new GradientDrawable();
+            onBg.setColor(Color.parseColor(isCreate ? "#0F766E" : "#0284C7"));
+            onBg.setCornerRadius(dp(activity, 11));
+            GradientDrawable offBg = new GradientDrawable();
+            offBg.setColor(Color.TRANSPARENT);
+            tCreate.setBackground(isCreate ? onBg : offBg);
+            tCreate.setTextColor(isCreate ? Color.WHITE : Color.parseColor(dark ? "#94A3B8" : "#475569"));
+            tList.setBackground(!isCreate ? onBg : offBg);
+            tList.setTextColor(!isCreate ? Color.WHITE : Color.parseColor(dark ? "#94A3B8" : "#475569"));
+            createScroll.setVisibility(isCreate ? View.VISIBLE : View.GONE);
+            listScroll.setVisibility(!isCreate ? View.VISIBLE : View.GONE);
+            if (!isCreate) loadList.run();
+        };
+
+        publishBtn.setOnClickListener(v -> {
+            int coins = parseNonNegInt(coinsInput);
+            int tickets = parseNonNegInt(ticketsInput);
+            int shards = parseNonNegInt(shardsInput);
+            int exp = parseNonNegInt(expInput);
+            int maxUses = parseNonNegInt(maxUsesInput);
+            String rawCode = codeInput.getText().toString().trim().toUpperCase();
+            boolean autoGen = rawCode.isEmpty();
+            String label = labelInput.getText().toString().trim();
+            String expiresAt = expiresInput.getText().toString().trim();
+
+            if (coins == 0 && tickets == 0 && shards == 0 && exp == 0
+                    && selectedLoots.isEmpty() && selectedBadges.isEmpty()) {
+                Toast.makeText(activity, "請至少選擇一項要發放的獎勵！", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            publishBtn.setEnabled(false);
+            createStatusTv.setText("⏳ 發布序號中…");
+            createStatusTv.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#1D4ED8"));
+            createStatusTv.setVisibility(View.VISIBLE);
+
+            OnlineArcadeManager.ownerSaveRedeemCodeAsync(activity, rawCode, autoGen, label, expiresAt, maxUses,
+                    coins, tickets, exp, shards,
+                    new java.util.ArrayList<>(selectedLoots),
+                    new java.util.ArrayList<>(selectedBadges),
+                    res -> {
+                        publishBtn.setEnabled(true);
+                        if (activity.isFinishing() || activity.isDestroyed() || !sheet.isShowing()) return;
+                        createStatusTv.setText(res.message);
+                        createStatusTv.setTextColor(Color.parseColor(res.ok ? "#10B981" : "#EF4444"));
+                        if (res.ok && res.entry != null) {
+                            SoundFxManager.playLevelUp(activity);
+                            copyToClipboard(activity, res.entry.code);
+                            Toast.makeText(activity,
+                                    "🎉 已發布並複製序號：" + res.entry.code, Toast.LENGTH_LONG).show();
+                            codeInput.setText("");
+                            labelInput.setText("");
+                            activeTab[0] = 1;
+                            applyTab.run();
+                            if (onUpdated != null) onUpdated.run();
+                        }
+                    });
+        });
+
+        tCreate.setOnClickListener(v -> { activeTab[0] = 0; applyTab.run(); });
+        tList.setOnClickListener(v -> { activeTab[0] = 1; applyTab.run(); });
+        applyTab.run();
+        presentSheet(activity, sheet, root, 0.92f);
+    }
+
+    private static String generateRandomRedeemCode() {
+        String chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        StringBuilder sb = new StringBuilder("HYJ-");
+        for (int i = 0; i < 4; i++) sb.append(chars.charAt(RNG.nextInt(chars.length())));
+        sb.append('-');
+        for (int i = 0; i < 4; i++) sb.append(chars.charAt(RNG.nextInt(chars.length())));
+        return sb.toString();
+    }
+
+    private static int parseNonNegInt(EditText et) {
+        try {
+            String s = et.getText().toString().trim();
+            if (s.isEmpty()) return 0;
+            return Math.max(0, Integer.parseInt(s));
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static void copyToClipboard(Context ctx, String text) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("HYJ禮包序號", text));
+                Toast.makeText(ctx, "📋 已複製序號：" + text, Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static TextView makeFieldLabel(Context ctx, boolean dark, String text) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(Color.parseColor(dark ? "#CBD5E1" : "#334155"));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(ctx, 10);
+        lp.bottomMargin = dp(ctx, 4);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private static EditText makeStyledInput(Context ctx, boolean dark, String hint, int inputType) {
+        EditText et = new EditText(ctx);
+        et.setHint(hint);
+        et.setInputType(inputType);
+        et.setSingleLine(true);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        et.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+        et.setHintTextColor(Color.parseColor("#94A3B8"));
+        et.setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(ctx, 10));
+        bg.setColor(Color.parseColor(dark ? "#1E293B" : "#F8FAFC"));
+        bg.setStroke(dp(ctx, 1), Color.parseColor(dark ? "#475569" : "#CBD5E1"));
+        et.setBackground(bg);
+        return et;
+    }
+
+    private static EditText addNumberRewardRow(Activity act, boolean dark, LinearLayout parent,
+                                               String label, int[] presets) {
+        parent.addView(makeFieldLabel(act, dark, label));
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        final EditText input = makeStyledInput(act, dark, "0", android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setText("0");
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        iLp.rightMargin = dp(act, 6);
+        row.addView(input, iLp);
+        for (final int p : presets) {
+            Button chip = makeMiniBtn(act, "+" + p, dark ? "#334155" : "#64748B");
+            chip.setOnClickListener(v -> input.setText(String.valueOf(parseNonNegInt(input) + p)));
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cLp.rightMargin = dp(act, 4);
+            row.addView(chip, cLp);
+        }
+        parent.addView(row);
+        return input;
+    }
+
+    private static LinearLayout wrapSectionBox(Context ctx, boolean dark, View inner) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(ctx, 8), dp(ctx, 6), dp(ctx, 8), dp(ctx, 6));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(ctx, 12));
+        bg.setColor(Color.parseColor(dark ? "#1E293B" : "#F8FAFC"));
+        bg.setStroke(dp(ctx, 1), Color.parseColor(dark ? "#334155" : "#E2E8F0"));
+        box.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(ctx, 4);
+        box.setLayoutParams(lp);
+        box.addView(inner);
+        return box;
+    }
+
+    private static Button makeMiniBtn(Context ctx, String text, String hex) {
+        Button b = new Button(ctx);
+        b.setAllCaps(false);
+        b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setStateListAnimator(null);
+        b.setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(hex));
+        bg.setCornerRadius(dp(ctx, 999));
+        b.setBackground(bg);
+        return b;
     }
 
     // ==================== Shared UI Helpers ====================

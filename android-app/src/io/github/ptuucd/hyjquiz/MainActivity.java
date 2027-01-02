@@ -2382,6 +2382,14 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setOwnerJwt(String ownerJwt) {
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
+                BroadcastNoticeManager.saveOwnerJwt(MainActivity.this, ownerJwt);
+            });
+        }
+
+        @JavascriptInterface
         public void setAccountIdentity(String accountId, String accountLabel) {
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed() || !isCurrentWebViewInternal()) return;
@@ -2527,11 +2535,16 @@ public class MainActivity extends Activity {
                     + "if(sr==='owner'){isAdm=true;lbl=s.user.nickname||s.user.email||'總管理員';}}}}}"
                     + "var epRaw=localStorage.getItem('hyj_sync_endpoint_v1');"
                     + "if(epRaw){try{var ep=JSON.parse(epRaw);if(ep&&ep.userSyncApiUrl)syncUrl=String(ep.userSyncApiUrl);}catch(_){}}"
-                    + "if(!isAdm&&sessionStorage.getItem('hyj_admin_logged_out')!=='1'){"
-                    + "if(sessionStorage.getItem('hyj_owner_jwt')||sessionStorage.getItem('gh_unlocked_token')){"
+                    + "var ownerJwt='';"
+                    + "if(sessionStorage.getItem('hyj_admin_logged_out')!=='1'){"
+                    + "var oj=sessionStorage.getItem('hyj_owner_jwt');"
+                    + "if(oj)ownerJwt=String(oj).trim();"
+                    + "if(!isAdm&&(ownerJwt||sessionStorage.getItem('gh_unlocked_token'))){"
                     + "isAdm=true;lbl='總管理員';}}"
                     + "if(window.HYJAppBridge&&window.HYJAppBridge.setAdminAccountState){"
                     + "window.HYJAppBridge.setAdminAccountState(!!isAdm,String(lbl||''));}"
+                    + "if(window.HYJAppBridge&&window.HYJAppBridge.setOwnerJwt){"
+                    + "window.HYJAppBridge.setOwnerJwt(String(ownerJwt||''));}"
                     + "if(window.HYJAppBridge&&window.HYJAppBridge.setAccountIdentity){"
                     + "window.HYJAppBridge.setAccountIdentity(String(acctId||''),String(acctLbl||''));}"
                     + "if(window.HYJAppBridge&&window.HYJAppBridge.setSyncCredentials){"
