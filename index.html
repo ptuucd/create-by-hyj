@@ -45,9 +45,6 @@
     .wb-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
     .wb-head h2 { margin: 0; font-size: 16.5px; color: #fde68a; display: inline-flex; align-items: center; gap: 6px; line-height: 1.35; }
     .wb-chevron { font-size: 12.5px; font-weight: 700; color: #fcd34d; white-space: nowrap; opacity: 0.92; }
-    .wb-modal-box { background: linear-gradient(160deg, #111116 0%, #240c14 100%); border: 1px solid #f59e0b; color: #f8fafc; max-width: 560px; padding: 22px 22px 24px; }
-    .wb-modal-box .modal-close { background: rgba(255,255,255,0.12); color: #f8fafc; }
-    .wb-modal-box .modal-close:hover { background: rgba(255,255,255,0.22); }
     .wb-hp-track { height: 14px; border-radius: 999px; background: rgba(255,255,255,0.14); overflow: hidden; margin: 10px 0 6px; }
     .wb-hp-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #dc2626 0%, #f59e0b 100%); transition: width 0.35s ease; }
     .wb-split-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
@@ -156,6 +153,11 @@
     .modal-close:hover { background: #e2e8f0; }
     .modal-cover { width: 100%; max-height: 400px; object-fit: cover; border-radius: 10px; margin: 16px 0; cursor: zoom-in; }
     .modal-title { margin: 8px 0 12px; font-size: 24px; line-height: 1.35; color: #0f172a; }
+    .modal.wb-modal-box { background: linear-gradient(160deg, #111116 0%, #240c14 100%); background-color: #111116; border: 1px solid #f59e0b; color: #f8fafc; max-width: 560px; padding: 22px 22px 24px; box-shadow: 0 24px 48px rgba(0,0,0,0.48); }
+    .modal.wb-modal-box .modal-close { background: rgba(255,255,255,0.16); color: #f8fafc; border: 1px solid rgba(255,255,255,0.22); }
+    .modal.wb-modal-box .modal-close:hover { background: rgba(255,255,255,0.28); }
+    .wb-sub-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; }
+    .wb-btn-refresh { flex-shrink: 0; white-space: nowrap; }
 
     /* 圖片點擊放大檢視 (Lightbox) */
     .lightbox-backdrop { position: fixed; inset: 0; background: rgba(2,6,23,0.92); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 120; }
@@ -196,6 +198,7 @@
       .container { padding: 0 14px; margin-top: 18px; }
       .modal-backdrop { padding: 10px; }
       .modal { padding: 20px 18px; border-radius: 14px; }
+      .modal.wb-modal-box { padding: 18px 16px 20px; border-radius: 16px; }
       .modal-title { font-size: 20px; }
       .timeline-wrap { padding-left: 22px; }
       .timeline-item { padding: 16px; }
@@ -243,11 +246,13 @@
   <div id="wb-modal" class="modal-backdrop" role="dialog" aria-modal="true" onclick="if(event.target===this) closeModal('wb-modal')">
     <div class="modal wb-modal-box">
       <button type="button" class="modal-close" onclick="closeModal('wb-modal')" title="關閉 (Esc)">✕</button>
-      <div class="wb-head" style="padding-right:42px;flex-wrap:wrap;">
-        <h2 id="wb-modal-title" style="font-size:18px;">🐉 全服段考世界王</h2>
+      <div class="wb-head" style="padding-right:40px;">
+        <h2 id="wb-modal-title" style="font-size:16.5px;line-height:1.35;">🐉 全服段考世界王</h2>
+      </div>
+      <div class="wb-sub-row">
+        <div id="wb-sub" style="font-size:12.5px;color:#cbd5e1;">連線中…</div>
         <button type="button" class="wb-btn-refresh" onclick="refreshWorldBoss()">🔄 刷新血量</button>
       </div>
-      <div id="wb-sub" style="font-size:12.5px;color:#cbd5e1;margin-top:4px;">連線中…</div>
       <div class="wb-hp-track"><div id="wb-hp-fill" class="wb-hp-fill" style="width:100%;"></div></div>
       <div id="wb-hp-text" style="font-size:13px;font-weight:700;color:#fde68a;">HP -- / --</div>
       <div id="wb-source-split" class="wb-split-grid">
