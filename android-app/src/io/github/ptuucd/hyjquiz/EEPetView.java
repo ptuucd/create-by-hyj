@@ -169,6 +169,13 @@ public class EEPetView extends View {
 
     private int roomDecorMask = 0;
     private boolean customRoomDecorOverride = false;
+    private int roomThemeId = 0;
+    private boolean customRoomThemeOverride = false;
+    private int equippedSkillId = 0;
+    private boolean customSkillOverride = false;
+    private final float[] decorOffsetX = new float[6];
+    private final float[] decorOffsetY = new float[6];
+    private boolean customDecorOffsetsOverride = false;
     private boolean forceBlinkEyes = false;
     private boolean offscreenMode = false;
     private long reactionStartUptimeMs = 0L;
@@ -301,6 +308,16 @@ public class EEPetView extends View {
                                                           int widthPx, int heightPx,
                                                           int frameCount, int roomDecorMask,
                                                           WidgetFrameConsumer consumer) {
+        return renderWidgetShowcaseFramesStreaming(ctx, state, widthPx, heightPx, frameCount,
+                roomDecorMask, PetPowerupManager.getSelectedRoomTheme(ctx),
+                PetPowerupManager.getDecorOffsetsJson(ctx), consumer);
+    }
+
+    public static int renderWidgetShowcaseFramesStreaming(Context ctx, EEPetManager.PetState state,
+                                                          int widthPx, int heightPx,
+                                                          int frameCount, int roomDecorMask,
+                                                          int roomThemeId, String decorOffsetsJson,
+                                                          WidgetFrameConsumer consumer) {
         if (ctx == null || consumer == null) return 0;
         int count = Math.max(1, Math.min(16, frameCount));
         int safeW = Math.max(120, Math.min(400, widthPx));
@@ -313,6 +330,9 @@ public class EEPetView extends View {
         view.widgetShowcaseMode = true;
         view.customRoomDecorOverride = true;
         view.roomDecorMask = roomDecorMask;
+        view.customRoomThemeOverride = true;
+        view.roomThemeId = Math.max(0, Math.min(3, roomThemeId));
+        view.setDecorOffsetsFromJson(decorOffsetsJson);
         view.updateState(state, true);
         view.measure(
                 MeasureSpec.makeMeasureSpec(safeW, MeasureSpec.EXACTLY),
@@ -361,6 +381,9 @@ public class EEPetView extends View {
         view.widgetShowcaseMode = true;
         view.customRoomDecorOverride = true;
         view.roomDecorMask = roomDecorMask;
+        view.customRoomThemeOverride = true;
+        view.roomThemeId = PetPowerupManager.getSelectedRoomTheme(ctx);
+        view.setDecorOffsetsFromJson(PetPowerupManager.getDecorOffsetsJson(ctx));
         view.updateState(state, true);
         view.measure(
                 MeasureSpec.makeMeasureSpec(safeW, MeasureSpec.EXACTLY),
@@ -385,6 +408,69 @@ public class EEPetView extends View {
         this.roomDecorMask = mask;
         if (!offscreenMode) {
             invalidate();
+        }
+    }
+
+    public void setRoomThemeId(int themeId) {
+        this.customRoomThemeOverride = true;
+        this.roomThemeId = Math.max(0, Math.min(3, themeId));
+        if (!offscreenMode) {
+            invalidate();
+        }
+    }
+
+    public void setEquippedSkillId(int skillId) {
+        this.customSkillOverride = true;
+        this.equippedSkillId = Math.max(0, Math.min(PetPowerupManager.SKILLS.length - 1, skillId));
+    }
+
+    public void setDecorOffsetLocal(int bitFlag, float dxFrac, float dyFrac) {
+        int idx = decorBitIndex(bitFlag);
+        if (idx < 0) return;
+        this.customDecorOffsetsOverride = true;
+        decorOffsetX[idx] = Math.max(-0.45f, Math.min(0.45f, dxFrac));
+        decorOffsetY[idx] = Math.max(-0.40f, Math.min(0.40f, dyFrac));
+        if (!offscreenMode) {
+            invalidate();
+        }
+    }
+
+    public void setDecorOffsetsFromJson(String json) {
+        this.customDecorOffsetsOverride = true;
+        for (int i = 0; i < 6; i++) {
+            decorOffsetX[i] = 0f;
+            decorOffsetY[i] = 0f;
+        }
+        if (json == null || json.trim().isEmpty()) {
+            if (!offscreenMode) invalidate();
+            return;
+        }
+        try {
+            org.json.JSONObject obj = new org.json.JSONObject(json);
+            for (int i = 0; i < 6; i++) {
+                int bit = 1 << i;
+                org.json.JSONArray arr = obj.optJSONArray(String.valueOf(bit));
+                if (arr != null && arr.length() >= 2) {
+                    decorOffsetX[i] = Math.max(-0.45f, Math.min(0.45f, (float) arr.optDouble(0, 0.0)));
+                    decorOffsetY[i] = Math.max(-0.40f, Math.min(0.40f, (float) arr.optDouble(1, 0.0)));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!offscreenMode) {
+            invalidate();
+        }
+    }
+
+    private static int decorBitIndex(int bitFlag) {
+        switch (bitFlag) {
+            case FunArcadeManager.DECOR_OSCILLOSCOPE: return 0;
+            case FunArcadeManager.DECOR_NEON_SIGN: return 1;
+            case FunArcadeManager.DECOR_TROPHY_SHELF: return 2;
+            case FunArcadeManager.DECOR_XMAS_TREE: return 3;
+            case FunArcadeManager.DECOR_ENERGY_CRYSTAL: return 4;
+            case FunArcadeManager.DECOR_GAMING_CHAIR: return 5;
+            default: return -1;
         }
     }
 
@@ -453,6 +539,16 @@ public class EEPetView extends View {
         this.backGear = Math.max(1, Math.min(EEPetManager.BACK_STYLE_NAMES.length - 1, resolvedBackGear));
         if (!customRoomDecorOverride) {
             this.roomDecorMask = FunArcadeManager.getEquippedDecorMask(getContext());
+        }
+        if (!customRoomThemeOverride) {
+            this.roomThemeId = PetPowerupManager.getSelectedRoomTheme(getContext());
+        }
+        if (!customSkillOverride) {
+            this.equippedSkillId = PetPowerupManager.getEquippedSkillId(getContext());
+        }
+        if (!customDecorOffsetsOverride) {
+            setDecorOffsetsFromJson(PetPowerupManager.getDecorOffsetsJson(getContext()));
+            this.customDecorOffsetsOverride = false;
         }
         this.darkMode = dark;
         if (!offscreenMode) {
@@ -788,6 +884,9 @@ public class EEPetView extends View {
             canvas.save();
             canvas.clipPath(stageClipPath);
             drawScenicBackdrop(canvas, w, h, cx, cy, th);
+            if (roomThemeId > 0) {
+                drawRoomThemeOverlay(canvas, w, h);
+            }
             if (roomDecorMask != 0) {
                 drawRoomDecorBack(canvas, w, h, cx, cy, unit, th);
             }
@@ -1002,6 +1101,8 @@ public class EEPetView extends View {
                         drawFourPointStar(canvas, px, py, rPt, orbPaint);
                     }
                 }
+            } else if (activeReaction == REACTION_NORMAL && equippedSkillId > 0) {
+                drawEquippedSkillVfx(canvas, cx, cy, unit, burst, tapBounce, equippedSkillId);
             } else {
                 if (activeReaction == REACTION_COMBO) {
                     float shockR = unit * (0.20f + 0.28f * burst);
@@ -2042,8 +2143,57 @@ public class EEPetView extends View {
             case 16: // 💥 曜金星火光輪 (2027 Limited)
                 drawNy27StarfireWheel(c, cx, cy, bw, bh, unit);
                 break;
+            case 17: // 🐉 世界王霸主聖輪 (World Boss Exclusive — App claim only!)
+                drawWorldBossSovereignHalo(c, cx, cy, bw, bh, unit);
+                break;
             default:
                 break;
+        }
+    }
+
+    // 17: 🐉 世界王霸主聖輪 (World Boss Exclusive) — Twin obsidian-crimson dragon-scale rings + orbiting sovereign fangs
+    private void drawWorldBossSovereignHalo(Canvas c, float cx, float cy, float bw, float bh, float unit) {
+        float rOuter = Math.max(bw, bh) * 0.88f;
+        float rInner = Math.max(bw, bh) * 0.66f;
+        float pulse = 0.72f + 0.28f * (float) Math.sin(phase * 2f);
+
+        // Deep crimson outer aura glow
+        wingStrokePaint.setColor(Color.argb((int) (85 * pulse), 220, 38, 38));
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(8f), unit * 0.055f));
+        c.drawCircle(cx, cy, rOuter, wingStrokePaint);
+
+        // Obsidian forged ring + molten gold rim
+        wingStrokePaint.setColor(0xEE111116);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(5f), unit * 0.036f));
+        c.drawCircle(cx, cy, rOuter, wingStrokePaint);
+        wingStrokePaint.setColor(0xFFFACC15);
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.8f), unit * 0.014f));
+        c.drawCircle(cx, cy, rOuter, wingStrokePaint);
+
+        // Inner scarlet dragon rune ring
+        wingStrokePaint.setColor(Color.argb((int) (220 * pulse), 239, 68, 68));
+        wingStrokePaint.setStrokeWidth(Math.max(dpf(1.6f), unit * 0.013f));
+        c.drawCircle(cx, cy, rInner, wingStrokePaint);
+
+        // 8 outward sovereign dragon-blade spikes rotating seamlessly
+        for (int i = 0; i < 8; i++) {
+            double ang = (i * Math.PI / 4.0) + phase / 4.0;
+            float cos = (float) Math.cos(ang);
+            float sin = (float) Math.sin(ang);
+            float perpX = -sin;
+            float perpY = cos;
+            float baseR = rOuter * 0.92f;
+            float tipR = rOuter * (i % 2 == 0 ? 1.24f : 1.12f);
+            float hw = unit * (i % 2 == 0 ? 0.026f : 0.018f);
+            detailPath.reset();
+            detailPath.moveTo(cx + cos * tipR, cy + sin * tipR);
+            detailPath.lineTo(cx + cos * baseR + perpX * hw, cy + sin * baseR + perpY * hw);
+            detailPath.lineTo(cx + cos * baseR - perpX * hw, cy + sin * baseR - perpY * hw);
+            detailPath.close();
+            armorPaint.setColor(i % 2 == 0 ? 0xFFDC2626 : 0xFFFACC15);
+            c.drawPath(detailPath, armorPaint);
+            orbPaint.setColor(0xFFFEF08A);
+            c.drawCircle(cx + cos * rOuter, cy + sin * rOuter, Math.max(dpf(2.0f), unit * 0.015f), orbPaint);
         }
     }
 
@@ -3623,8 +3773,10 @@ public class EEPetView extends View {
     // ==================== 6 Secret Room Decor Canvas Renderers ====================
 
     private void drawRoomDecorBack(Canvas c, int w, int h, float cx, float cy, float unit, int[] th) {
-        // 1. Cyber RGB Gaming Chair directly behind pet
+        // 1. Cyber RGB Gaming Chair directly behind pet (bit 5)
         if ((roomDecorMask & FunArcadeManager.DECOR_GAMING_CHAIR) != 0) {
+            c.save();
+            c.translate(decorOffsetX[5] * w, decorOffsetY[5] * h);
             float cw = unit * (widgetShowcaseMode ? 0.40f : 0.48f);
             float ch = unit * (widgetShowcaseMode ? 0.50f : 0.62f);
             float cl = cx - cw * 0.5f;
@@ -3646,11 +3798,14 @@ public class EEPetView extends View {
             visorRect.set(cx - cw * 0.28f, ct + ch * 0.07f, cx + cw * 0.28f, ct + ch * 0.20f);
             bgDetailPaint.setColor(0xEE1E293B);
             c.drawRoundRect(visorRect, unit * 0.03f, unit * 0.03f, bgDetailPaint);
+            c.restore();
         }
 
-        // 2. Upper-left Golden Trophy Shelf (stays left-top, clear of widget battery pill!)
+        // 2. Upper-left Golden Trophy Shelf (bit 2, stays left-top, clear of widget battery pill!)
         if ((roomDecorMask & FunArcadeManager.DECOR_TROPHY_SHELF) != 0) {
-            float sl = w * (widgetShowcaseMode ? 0.05f : 0.05f);
+            c.save();
+            c.translate(decorOffsetX[2] * w, decorOffsetY[2] * h);
+            float sl = w * 0.05f;
             float sr = w * (widgetShowcaseMode ? 0.34f : 0.26f);
             float sy = h * (widgetShowcaseMode ? 0.22f : 0.28f);
             float sc = widgetShowcaseMode ? 0.72f : 1.0f;
@@ -3669,10 +3824,13 @@ public class EEPetView extends View {
             float mx = sl + (sr - sl) * 0.74f;
             orbPaint.setColor(0xFF93C5FD);
             drawFourPointStar(c, mx, sy - dpf(7.5f * sc), dpf(6.5f * sc), orbPaint);
+            c.restore();
         }
 
-        // 3. Glowing EE Neon Sign (shifted below battery chip on widget so it is always clearly visible!)
+        // 3. Glowing EE Neon Sign (bit 1, shifted below battery chip on widget so it is always clearly visible!)
         if ((roomDecorMask & FunArcadeManager.DECOR_NEON_SIGN) != 0) {
+            c.save();
+            c.translate(decorOffsetX[1] * w, decorOffsetY[1] * h);
             float nl = w * (widgetShowcaseMode ? 0.64f : 0.73f);
             float nr = w * (widgetShowcaseMode ? 0.95f : 0.94f);
             float nt = h * (widgetShowcaseMode ? 0.24f : 0.14f);
@@ -3708,10 +3866,13 @@ public class EEPetView extends View {
                 c.drawLine(ex, midY, ex + bs * 0.65f, midY, bgStrokePaint);
                 c.drawLine(ex, midY + bs * 0.62f, ex + bs * 0.80f, midY + bs * 0.62f, bgStrokePaint);
             }
+            c.restore();
         }
 
-        // 4. Left-Back Floating Superconducting Plasma Crystal Pillar
+        // 4. Left-Back Floating Superconducting Plasma Crystal Pillar (bit 4)
         if ((roomDecorMask & FunArcadeManager.DECOR_ENERGY_CRYSTAL) != 0) {
+            c.save();
+            c.translate(decorOffsetX[4] * w, decorOffsetY[4] * h);
             float kx = w * (widgetShowcaseMode ? 0.13f : 0.17f);
             float ky = h * (widgetShowcaseMode ? 0.45f : 0.51f) + (float) Math.sin(phase * 2f) * dpf(widgetShowcaseMode ? 3f : 4.5f);
             float kw = dpf(widgetShowcaseMode ? 8.5f : 11f);
@@ -3731,12 +3892,15 @@ public class EEPetView extends View {
             c.drawPath(scenePath, bgStrokePaint);
             orbPaint.setColor(0xFFFDE047);
             c.drawCircle(kx, ky, dpf(widgetShowcaseMode ? 1.8f : 2.4f), orbPaint);
+            c.restore();
         }
     }
 
     private void drawRoomDecorFront(Canvas c, int w, int h, float unit) {
-        // 5. Left Foreground Digital Oscilloscope Lab Bench (LIVE animated emerald sine wave, clears widget nameplate!)
+        // 5. Left Foreground Digital Oscilloscope Lab Bench (bit 0)
         if ((roomDecorMask & FunArcadeManager.DECOR_OSCILLOSCOPE) != 0) {
+            c.save();
+            c.translate(decorOffsetX[0] * w, decorOffsetY[0] * h);
             float ol = w * 0.045f;
             float or = w * (widgetShowcaseMode ? 0.33f : 0.245f);
             float ot = h * (widgetShowcaseMode ? 0.62f : 0.70f);
@@ -3787,10 +3951,13 @@ public class EEPetView extends View {
             c.drawCircle(kx, ot + oh * 0.34f, kr, orbPaint);
             orbPaint.setColor(0xFFFACC15);
             c.drawCircle(kx, ot + oh * 0.68f, kr, orbPaint);
+            c.restore();
         }
 
-        // 6. Right Foreground Cyber Christmas Tree with twinkling LEDs & gold star
+        // 6. Right Foreground Cyber Christmas Tree (bit 3)
         if ((roomDecorMask & FunArcadeManager.DECOR_XMAS_TREE) != 0) {
+            c.save();
+            c.translate(decorOffsetX[3] * w, decorOffsetY[3] * h);
             float tx = w * (widgetShowcaseMode ? 0.85f : 0.86f);
             float baseY = h * (widgetShowcaseMode ? 0.79f : 0.90f);
             float treeH = h * (widgetShowcaseMode ? 0.24f : 0.30f);
@@ -3826,6 +3993,107 @@ public class EEPetView extends View {
                 c.drawCircle(tx + treeW * XMAS_LED_COORDS[i][0],
                         baseY - trunkH * 0.85f - treeH * XMAS_LED_COORDS[i][1], ledR, orbPaint);
             }
+            c.restore();
+        }
+    }
+
+    // ==================== #13 Secret Room Wall/Floor Material Themes ====================
+
+    private void drawRoomThemeOverlay(Canvas c, int w, int h) {
+        float floorY = h * 0.72f;
+        int wallTint;
+        int floorTint;
+        int lineCol;
+        if (roomThemeId == 1) { // 曜石黑金室
+            wallTint = 0x550A0A0E;
+            floorTint = 0x8814120E;
+            lineCol = 0x66FACC15;
+        } else if (roomThemeId == 2) { // 駭客矩陣房
+            wallTint = 0x55041B14;
+            floorTint = 0x88032319;
+            lineCol = 0x6634D399;
+        } else { // 量子紫晶殿
+            wallTint = 0x55180B2C;
+            floorTint = 0x88240E3D;
+            lineCol = 0x66C084FC;
+        }
+        bgDetailPaint.setColor(wallTint);
+        c.drawRect(0f, 0f, w, floorY, bgDetailPaint);
+        bgDetailPaint.setColor(floorTint);
+        c.drawRect(0f, floorY, w, h, bgDetailPaint);
+
+        // Perspective grid floor lines + horizon molding
+        bgStrokePaint.setColor(lineCol);
+        bgStrokePaint.setStrokeWidth(dpf(1.4f));
+        c.drawLine(0f, floorY, w, floorY, bgStrokePaint);
+        bgStrokePaint.setStrokeWidth(dpf(0.9f));
+        for (int i = -4; i <= 4; i++) {
+            float topX = w * 0.5f + i * (w * 0.09f);
+            float botX = w * 0.5f + i * (w * 0.22f);
+            c.drawLine(topX, floorY, botX, h, bgStrokePaint);
+        }
+        float midFloor = floorY + (h - floorY) * 0.42f;
+        c.drawLine(0f, midFloor, w, midFloor, bgStrokePaint);
+    }
+
+    // ==================== #12 Interactive Tap Skill VFX ====================
+
+    private void drawEquippedSkillVfx(Canvas c, float cx, float cy, float unit,
+                                      float burst, float alphaFrac, int skillId) {
+        int a = Math.max(0, Math.min(255, (int) (245 * alphaFrac)));
+        if (skillId == PetPowerupManager.SKILL_EMP_WAVE) {
+            float r1 = unit * (0.18f + 0.36f * burst);
+            float r2 = unit * (0.10f + 0.26f * burst);
+            haloPaint.setColor(Color.argb(a, 34, 211, 238));
+            haloPaint.setStrokeWidth(Math.max(dpf(2.4f), unit * 0.026f * alphaFrac));
+            c.drawCircle(cx, cy, r1, haloPaint);
+            haloPaint.setColor(Color.argb((int) (a * 0.78f), 125, 211, 252));
+            haloPaint.setStrokeWidth(Math.max(dpf(1.4f), unit * 0.015f * alphaFrac));
+            c.drawCircle(cx, cy, r2, haloPaint);
+            haloPaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
+        } else if (skillId == PetPowerupManager.SKILL_THUNDER_SLASH) {
+            float reach = unit * (0.28f + 0.22f * burst);
+            sparkPaint.setStrokeWidth(Math.max(dpf(3.0f), unit * 0.032f * alphaFrac));
+            sparkPaint.setColor(Color.argb(a, 254, 240, 138));
+            c.drawLine(cx - reach, cy - reach * 0.65f, cx + reach, cy + reach * 0.65f, sparkPaint);
+            sparkPaint.setColor(Color.argb(a, 255, 255, 255));
+            sparkPaint.setStrokeWidth(Math.max(dpf(1.6f), unit * 0.014f * alphaFrac));
+            c.drawLine(cx + reach * 0.85f, cy - reach * 0.65f, cx - reach * 0.85f, cy + reach * 0.65f, sparkPaint);
+            sparkPaint.setAlpha(255);
+        } else if (skillId == PetPowerupManager.SKILL_OVERCLOCK_NOVA) {
+            float r = unit * (0.14f + 0.34f * burst);
+            orbPaint.setColor(Color.argb((int) (a * 0.35f), 239, 68, 68));
+            c.drawCircle(cx, cy, r, orbPaint);
+            haloPaint.setColor(Color.argb(a, 250, 204, 21));
+            haloPaint.setStrokeWidth(Math.max(dpf(2.4f), unit * 0.025f * alphaFrac));
+            c.drawCircle(cx, cy, r * 0.85f, haloPaint);
+            float ray = r * 1.25f;
+            sparkPaint.setColor(Color.argb(a, 253, 224, 71));
+            sparkPaint.setStrokeWidth(Math.max(dpf(2.0f), unit * 0.020f * alphaFrac));
+            c.drawLine(cx - ray, cy, cx + ray, cy, sparkPaint);
+            c.drawLine(cx, cy - ray, cx, cy + ray, sparkPaint);
+            sparkPaint.setAlpha(255);
+            haloPaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
+        } else if (skillId == PetPowerupManager.SKILL_ASTRAL_STORM) {
+            float ringR = unit * (0.24f + 0.24f * burst);
+            haloPaint.setColor(Color.argb(a, 250, 204, 21));
+            haloPaint.setStrokeWidth(Math.max(dpf(2.0f), unit * 0.018f));
+            c.drawCircle(cx, cy, ringR, haloPaint);
+            // 8-point astral star spikes + falling pillar
+            sparkPaint.setStrokeWidth(Math.max(dpf(1.8f), unit * 0.016f));
+            sparkPaint.setColor(Color.argb(a, 254, 240, 138));
+            for (int i = 0; i < 8; i++) {
+                double ang = (i * Math.PI / 4.0) + burst * 1.2f;
+                float sx = cx + (float) Math.cos(ang) * ringR * 1.15f;
+                float sy = cy + (float) Math.sin(ang) * ringR * 1.15f;
+                orbPaint.setColor(i % 2 == 0 ? Color.argb(a, 250, 204, 21) : Color.argb(a, 192, 132, 252));
+                drawFourPointStar(c, sx, sy, unit * 0.032f * alphaFrac, orbPaint);
+            }
+            sparkPaint.setColor(Color.argb((int) (a * 0.85f), 255, 255, 255));
+            sparkPaint.setStrokeWidth(Math.max(dpf(3.2f), unit * 0.028f * alphaFrac));
+            c.drawLine(cx, cy - unit * 0.48f, cx, cy + unit * 0.22f, sparkPaint);
+            sparkPaint.setAlpha(255);
+            haloPaint.setStrokeWidth(Math.max(dpf(1.5f), unit * 0.013f));
         }
     }
 

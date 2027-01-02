@@ -243,6 +243,7 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
 
     private static void updateAllWidgetsBlocking(Context appCtx, boolean forceRedraw) {
         try {
+            HYJMiniWidgetProvider.requestUpdate(appCtx);
             AppWidgetManager mgr = AppWidgetManager.getInstance(appCtx);
             if (mgr == null) return;
             ComponentName cn = new ComponentName(appCtx, HYJHomeWidgetProvider.class);
@@ -564,7 +565,9 @@ public class HYJHomeWidgetProvider extends AppWidgetProvider {
                     + ":bs" + (pet.appearance != null ? pet.appearance.bodyStyle : 0)
                     + ":es" + (pet.appearance != null ? pet.appearance.eyeStyle : 0)
                     + ":hd" + effHead + ":bk" + effBack
-                    + ":dc" + roomDecorMask;
+                    + ":dc" + roomDecorMask
+                    + ":rt" + PetPowerupManager.getSelectedRoomTheme(ctx)
+                    + ":do" + PetPowerupManager.getDecorOffsetsJson(ctx).hashCode();
 
             SharedPreferences cachePrefs = ctx.getSharedPreferences(PREFS_FRAME_CACHE, Context.MODE_PRIVATE);
             String sigKey = "sig_" + appWidgetId;

@@ -118,6 +118,7 @@ public final class GamificationManager {
         }
 
         public String seriesLabel() {
+            if ("world_boss".equals(seriesTag)) return "🐉 世界王限定";
             if (SERIES_XMAS_2026.equals(seriesTag)) return "🎄 2026 聖誕限定";
             if (SERIES_NY_2027.equals(seriesTag)) return "🎆 2027 曜黑赤金";
             return "";
@@ -154,6 +155,9 @@ public final class GamificationManager {
     }
 
     public static final LootItem[] BLIND_BOX_POOL = {
+            new LootItem("back_world_boss_crown", "🐉", "世界王霸主聖輪", "全服段考世界王共鬥限定獎勵！僅限 App 內領取（無法抽取／購買）",
+                    SLOT_BACK, 17, RARITY_SSR, false, "world_boss", 0),
+
             // 3 Active 2027 Obsidian-Gold Limited items (inGachaPool = true)
             new LootItem("head_ny27_visor", "🎆", "2027 星火脈衝冠", "曜黑流金賽博頭冠與頂端躍動金色煙火電弧！",
                     SLOT_HEAD, 16, RARITY_NY27, true, SERIES_NY_2027, 0),
@@ -242,7 +246,8 @@ public final class GamificationManager {
             new BadgeDef("xmas_spirit", "🎄", "聖誕刷題人", "解鎖任一件聖誕限定外觀", "聖誕雷電使者", "#DC2626"),
             new BadgeDef("pet_lv5", "🐉", "雷神覺醒", "EE 寵物進化達 Lv.5 以上", "雷神馭者", "#2563EB"),
             new BadgeDef("pet_lv10", "🌌", "至高雷皇", "EE 寵物突破 Lv.10 創世雷皇", "終極創世雷皇", "#D97706"),
-            new BadgeDef("pet_lv15", "✨", "創世星神", "EE 寵物突破 Lv.15 永恆滿等", "永恆電機創世神", "#A855F7")
+            new BadgeDef("pet_lv15", "✨", "創世星神", "EE 寵物突破 Lv.15 永恆滿等", "永恆電機創世神", "#A855F7"),
+            new BadgeDef("world_boss_slayer", "🐉", "屠龍先鋒", "參與討伐並領取全服世界王獎勵", "全服屠龍者", "#DC2626")
     };
 
     public static final class DailyQuest {
@@ -431,6 +436,9 @@ public final class GamificationManager {
 
     public static String lockSourceLabelForLoot(int slotType, int styleIndex) {
         LootItem loot = findLootBySlotAndStyle(slotType, styleIndex);
+        if (loot != null && "world_boss".equals(loot.seriesTag)) {
+            return "🐉 世界王限定";
+        }
         if (loot != null && loot.isLegacyShopItem()) {
             return "⏳ 返場商店";
         }
@@ -947,8 +955,13 @@ public final class GamificationManager {
             }
             ed.apply();
 
+            if (dupCount > 0) {
+                PetPowerupManager.addQuantumShardsLocked(ctx, dupCount);
+            }
+
             EEPetManager.rewardStudyMilestone(ctx, totalExp, Math.min(EEPetManager.MAX_BONUS_CHARGE, totalCharge));
             List<BadgeDef> newly = evaluateAndUnlockAchievements(ctx);
+            CloudSyncManager.scheduleAutoUpload(ctx);
 
             LootItem highlight = (bestNew != null) ? bestNew : bestDup;
             boolean highlightIsNew = (bestNew != null);
@@ -1146,6 +1159,23 @@ public final class GamificationManager {
         set.add(badgeId);
         prefs.edit().putString(KEY_UNLOCKED_BADGES_JSON, toJsonArrayString(set)).apply();
         newly.add(def);
+    }
+
+    /** Caller must already hold EEPetManager.STATE_LOCK. Directly unlocks a badge by ID (e.g. World Boss / Redeem Code). */
+    static boolean unlockBadgeDirectlyLocked(Context ctx, String badgeId) {
+        if (ctx == null || badgeId == null || findBadgeById(badgeId) == null) return false;
+        ensureInitialized(ctx);
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Set<String> set = loadStringSet(prefs, KEY_UNLOCKED_BADGES_JSON);
+        if (set.contains(badgeId)) return false;
+        set.add(badgeId);
+        SharedPreferences.Editor ed = prefs.edit().putString(KEY_UNLOCKED_BADGES_JSON, toJsonArrayString(set));
+        String eq = prefs.getString(KEY_EQUIPPED_TITLE_BADGE, "");
+        if (eq == null || eq.isEmpty()) {
+            ed.putString(KEY_EQUIPPED_TITLE_BADGE, badgeId);
+        }
+        ed.apply();
+        return true;
     }
 
     public static BadgeDef findBadgeById(String badgeId) {

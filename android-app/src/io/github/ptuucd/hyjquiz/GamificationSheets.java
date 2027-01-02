@@ -184,7 +184,9 @@ public final class GamificationSheets {
         stageBox.addView(revealNameTv);
 
         final TextView revealDescTv = new TextView(activity);
-        revealDescTv.setText("內含 🎄 聖誕限定、SSR／SR 造型共 20 款！支援單抽、5 連抽與 10 連抽（重複自動轉經驗，未中附微電能量）。");
+        revealDescTv.setText("內含 🎆 2027 曜黑赤金限定、SSR／SR 造型共 "
+                + GamificationManager.getActiveGachaPoolCount()
+                + " 款！每次抽到重複造型可獲 +1 量子碎片（10/12/15 片可熔爐換指定造型）。");
         revealDescTv.setTextColor(Color.parseColor("#BFDBFE"));
         revealDescTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
         revealDescTv.setGravity(Gravity.CENTER);
@@ -248,8 +250,15 @@ public final class GamificationSheets {
         drawHintTv.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
         LinearLayout.LayoutParams dhLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dhLp.bottomMargin = dp(activity, 14);
+        dhLp.bottomMargin = dp(activity, 8);
         body.addView(drawHintTv, dhLp);
+
+        final Button shardForgeBtn = createPrimaryPillButton(activity, "♻️ 量子碎片熔爐（0 片）", "#0F766E", "#0D9488");
+        shardForgeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        LinearLayout.LayoutParams sfLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sfLp.bottomMargin = dp(activity, 14);
+        body.addView(shardForgeBtn, sfLp);
 
         // Catalog Header & Container
         TextView catTitle = new TextView(activity);
@@ -320,6 +329,13 @@ public final class GamificationSheets {
             } else {
                 drawHintTv.setText("🔒 抽獎券已用完・完成今日全部 3 項每日任務即可領取 1 抽！");
             }
+
+            int shards = PetPowerupManager.getQuantumShards(activity);
+            shardForgeBtn.setText("♻️ 量子碎片熔爐（目前 " + shards + " 片・10/12/15 片換指定造型）");
+            shardForgeBtn.setOnClickListener(v -> showShardForgeDialog(activity, dark, () -> {
+                if (refreshUiRef[0] != null) refreshUiRef[0].run();
+                if (onPetUpdated != null) onPetUpdated.run();
+            }));
 
             // Rebuild catalog items: Active gacha pool first (18 items)
             catalogBox.removeAllViews();
@@ -612,10 +628,10 @@ public final class GamificationSheets {
                             winRb.setColor(Color.parseColor("#B45309"));
                             rarityBadgeTv.setBackground(winRb);
                             rarityBadgeTv.setTextColor(Color.parseColor("#FEF08A"));
-                            rarityBadgeTv.setText("♻️ 重複造型  ·  自動分解轉經驗");
+                            rarityBadgeTv.setText("♻️ 重複造型  ·  +1 量子碎片");
 
                             revealNameTv.setText("♻️ 重複抽中：" + loot.icon + " " + loot.name);
-                            revealDescTv.setText("你已經擁有這款造型！自動轉化為高壓能量：+" + res.totalBonusExp + " EXP ＋ 充能 ⚡");
+                            revealDescTv.setText("你已經擁有這款造型！自動分解獲 +1 量子碎片 ＋ " + res.totalBonusExp + " EXP ⚡");
                             quickEquipBtn.setText("✨ 直接換上此造型");
                         } else {
                             winRb.setColor(Color.parseColor(loot.rarityColorHex()));
@@ -1301,6 +1317,143 @@ public final class GamificationSheets {
         bg.setCornerRadius(dp(ctx, 999));
         btn.setBackground(bg);
         return btn;
+    }
+
+    // ==================== #8 Quantum Shard Forge Dialog ====================
+
+    public static void showShardForgeDialog(final Activity activity, final boolean dark, final Runnable onForged) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        final Dialog dlg = new Dialog(activity);
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        }
+
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(activity, 18), dp(activity, 18), dp(activity, 18), dp(activity, 16));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(activity, 20));
+        bg.setColor(Color.parseColor(dark ? "#0F172A" : "#FFFFFF"));
+        bg.setStroke(dp(activity, 1), Color.parseColor(dark ? "#334155" : "#CBD5E1"));
+        card.setBackground(bg);
+
+        TextView title = new TextView(activity);
+        title.setText("♻️ 量子碎片熔爐");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+        card.addView(title);
+
+        final TextView sub = new TextView(activity);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        sub.setTextColor(Color.parseColor(dark ? "#94A3B8" : "#64748B"));
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(activity, 4);
+        subLp.bottomMargin = dp(activity, 10);
+        card.addView(sub, subLp);
+
+        ScrollView sc = new ScrollView(activity);
+        final LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        sc.addView(list);
+        card.addView(sc, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 340)));
+
+        final Runnable[] rebuildRef = new Runnable[1];
+        rebuildRef[0] = () -> {
+            int shards = PetPowerupManager.getQuantumShards(activity);
+            sub.setText("目前持有：" + shards + " 片量子碎片（每抽到 1 次重複造型獲得 +1 片）\n鍛造門檻：SR 10 片 ・ SSR 12 片 ・ 2027 限定 15 片");
+            list.removeAllViews();
+            Set<String> ownedIds = GamificationManager.getUnlockedLootIds(activity);
+            int availCount = 0;
+            for (final GamificationManager.LootItem item : GamificationManager.getActiveGachaPool()) {
+                if (ownedIds.contains(item.id)) continue;
+                availCount++;
+                final int cost = PetPowerupManager.shardCostForLoot(item);
+                boolean canAfford = shards >= cost;
+
+                LinearLayout row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(activity, 11), dp(activity, 9), dp(activity, 11), dp(activity, 9));
+                GradientDrawable rBg = new GradientDrawable();
+                rBg.setCornerRadius(dp(activity, 13));
+                rBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F8FAFC"));
+                rBg.setStroke(dp(activity, 1), Color.parseColor(canAfford ? "#10B981" : (dark ? "#334155" : "#E2E8F0")));
+                row.setBackground(rBg);
+
+                TextView ic = new TextView(activity);
+                ic.setText(item.icon);
+                ic.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
+                LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(
+                        dp(activity, 32), ViewGroup.LayoutParams.WRAP_CONTENT);
+                icLp.rightMargin = dp(activity, 8);
+                row.addView(ic, icLp);
+
+                LinearLayout info = new LinearLayout(activity);
+                info.setOrientation(LinearLayout.VERTICAL);
+                TextView nm = new TextView(activity);
+                nm.setText(item.name + " [" + item.rarityLabel() + "]");
+                nm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
+                nm.setTypeface(Typeface.DEFAULT_BOLD);
+                nm.setTextColor(Color.parseColor(dark ? "#F8FAFC" : "#0F172A"));
+                info.addView(nm);
+
+                TextView ds = new TextView(activity);
+                ds.setText(item.slotLabel() + "・需 " + cost + " 片碎片");
+                ds.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f);
+                ds.setTextColor(Color.parseColor(canAfford ? "#10B981" : (dark ? "#94A3B8" : "#64748B")));
+                info.addView(ds);
+                row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                Button forgeBtn = createPrimaryPillButton(activity, "♻️ " + cost + "片",
+                        canAfford ? "#059669" : "#475569", canAfford ? "#0D9488" : "#64748B");
+                forgeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                forgeBtn.setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6));
+                forgeBtn.setAlpha(canAfford ? 1f : 0.62f);
+                forgeBtn.setOnClickListener(v -> {
+                    FunArcadeManager.LegacyPurchaseResult res = PetPowerupManager.forgeLootWithShards(activity, item.id);
+                    Toast.makeText(activity, res.message, Toast.LENGTH_SHORT).show();
+                    if (res.success) {
+                        SoundFxManager.playGachaOpen(activity, 2);
+                        rebuildRef[0].run();
+                        if (onForged != null) onForged.run();
+                    }
+                });
+                row.addView(forgeBtn);
+
+                LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rLp.bottomMargin = dp(activity, 8);
+                list.addView(row, rLp);
+            }
+            if (availCount == 0) {
+                TextView empty = new TextView(activity);
+                empty.setText("🎉 太強了！當期所有盲盒造型都已集滿，碎片將持續保留供未來新限定使用！");
+                empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                empty.setTextColor(Color.parseColor(dark ? "#6EE7B7" : "#047857"));
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(dp(activity, 10), dp(activity, 30), dp(activity, 10), dp(activity, 30));
+                list.addView(empty);
+            }
+        };
+        rebuildRef[0].run();
+
+        Button closeBtn = createPrimaryPillButton(activity, "關閉熔爐", "#334155", "#475569");
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.topMargin = dp(activity, 10);
+        closeBtn.setOnClickListener(v -> dlg.dismiss());
+        card.addView(closeBtn, cLp);
+
+        dlg.setContentView(card);
+        if (dlg.getWindow() != null) {
+            int w = (int) (activity.getResources().getDisplayMetrics().widthPixels * 0.92f);
+            dlg.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dlg.show();
     }
 
     private static int dp(Context ctx, int value) {

@@ -11,4 +11,6 @@
     <string name="widget_desc">段考倒數、連續刷題打卡與你的 EE 電子寵物桌面小工具</string>
     <string name="timetable_widget_label">HYJ 每週課表</string>
     <string name="timetable_widget_desc">手機桌面隨時查看每週課表，自動高亮今日與目前／下堂課程</string>
+    <string name="mini_widget_label">HYJ 迷你倒數</string>
+    <string name="mini_widget_desc">精巧 2×1 段考倒數與連續刷題打卡桌面小工具</string>
 </resources>

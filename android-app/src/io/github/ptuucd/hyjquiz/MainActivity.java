@@ -1031,6 +1031,47 @@ public class MainActivity extends Activity {
                         });
                     });
 
+            // 3h. v2.0.0 Overclock Lab & Tap Skills + Online World Boss / Rankings / Redeem Codes
+            addQuickToolItem(root, "🧪 電寶超頻實驗室＆互動招式庫",
+                    "升級暴擊／金幣／經驗晶片 (Lv.0→5) 與 5 種點擊電光招式",
+                    dark, v -> {
+                        sheet.dismiss();
+                        PowerupSheets.showOverclockAndSkillsSheet(this, darkModeEnabled, PowerupSheets.TAB_LAB, () -> {
+                            if (floatingPetOverlay != null) {
+                                floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                            }
+                        });
+                    });
+
+            addQuickToolItem(root, "🐉 全服段考世界王共鬥（領專屬外觀）",
+                    "全服共用血條，App 內可領「世界王霸主聖輪」與電能幣／盲盒券",
+                    dark, v -> {
+                        sheet.dismiss();
+                        OnlineArcadeSheets.showWorldBossSheet(this, darkModeEnabled, () -> {
+                            if (floatingPetOverlay != null) {
+                                floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                            }
+                        });
+                    });
+
+            addQuickToolItem(root, "🏟️ 全站 EE 電寶戰力榜＆討伐榜",
+                    "查看全站電寶等級／經驗與每週魔王擊殺排行榜",
+                    dark, v -> {
+                        sheet.dismiss();
+                        OnlineArcadeSheets.showRankingsSheet(this, darkModeEnabled);
+                    });
+
+            addQuickToolItem(root, "🎁 限時禮包序號兌換",
+                    "輸入活動序號領取電能幣、盲盒抽獎券或量子碎片",
+                    dark, v -> {
+                        sheet.dismiss();
+                        OnlineArcadeSheets.showRedeemCodeSheet(this, darkModeEnabled, () -> {
+                            if (floatingPetOverlay != null) {
+                                floatingPetOverlay.refreshFromStore(darkModeEnabled);
+                            }
+                        });
+                    });
+
             // Toggle 1: Dark Eye-Care Mode
             addToolsSwitchRow(root, "🌙 護眼深色模式", "夜間刷題不刺眼，全站與提醒頁同步深色", darkModeEnabled, dark, checked -> {
                 darkModeEnabled = checked;

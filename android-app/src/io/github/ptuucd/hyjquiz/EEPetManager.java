@@ -235,9 +235,10 @@ public final class EEPetManager {
             "🌀 時空光環陣",
             "🌌 星環神翼矩陣",
             "✨ 創世十二光輪",
-            "💥 曜金星火光輪"
+            "💥 曜金星火光輪",
+            "🐉 世界王霸主聖輪"
     };
-    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10, -1, -1, -1, -1, -1, -1, 12, 14, 15, -1};
+    public static final int[] BACK_UNLOCK_LEVELS = {1, 1, 4, 5, 6, 8, 10, -1, -1, -1, -1, -1, -1, 12, 14, 15, -1, -1};
 
     public static final String[] ACCESSORY_STYLE_NAMES = {
             "⚡ 依等級自動",
@@ -828,8 +829,9 @@ public final class EEPetManager {
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
             int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
+            int boostedExp = expGain > 0 ? PetPowerupManager.applyExpChipBonus(ctx, expGain) : 0;
             prefs.edit()
-                    .putInt(KEY_BONUS_EXP, curExp + Math.max(0, expGain))
+                    .putInt(KEY_BONUS_EXP, curExp + Math.max(0, boostedExp))
                     .putInt(KEY_BONUS_CHARGE, Math.min(MAX_BONUS_CHARGE, curCharge + Math.max(0, chargeGain)))
                     .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis())
                     .apply();
@@ -931,7 +933,8 @@ public final class EEPetManager {
             int todayEarned = today.equals(savedDate) ? prefs.getInt(KEY_QUIZ_REWARD_EXP, 0) : 0;
             long lastQuizMs = prefs.getLong(KEY_LAST_QUIZ_REWARD_MS, 0L);
 
-            int desiredExp = correct ? (2 + combo.extraComboExp) : 1;
+            int baseDesiredExp = correct ? (2 + combo.extraComboExp) : 1;
+            int desiredExp = PetPowerupManager.applyExpChipBonus(ctx, baseDesiredExp);
             int chargeGain = correct ? (combo.comboTier >= 2 ? 4 : 2) : 1;
             int awarded = 0;
 

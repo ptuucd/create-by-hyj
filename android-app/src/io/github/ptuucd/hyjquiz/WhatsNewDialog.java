@@ -34,10 +34,14 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
-            {"🛠️", "#DBEAFE", "日常維護與系統穩定性優化",
-                    "進行例行系統維護與底層效能調整，提升整體操作流暢度與使用體驗。"},
-            {"🐛", "#DCFCE7", "修復已知 BUG",
-                    "修正若干已知顯示與操作異常問題，讓各項功能運作更加穩定可靠。"}
+            {"🧪", "#E0F2FE", "超頻實驗室＆互動招式庫",
+                    "新增暴擊電容／金幣線圈／經驗超導 3 格可升級晶片，以及 5 種電寶點擊電光招式特效。"},
+            {"♻️", "#DCFCE7", "盲盒量子碎片熔爐",
+                    "每次抽到重複造型自動獲得 1 片量子碎片，集滿 10／12／15 片可於熔爐兌換指定當期造型。"},
+            {"🏠", "#FEF3C7", "秘密基地拖曳排版＋迷你 2×1 小工具",
+                    "新增 4 款牆面／地板材質、家具自由拖曳排版、3 套房型藍圖，與全新精巧 2×1 倒數／連勝桌面小工具。"},
+            {"🐉", "#FEE2E2", "全服世界王共鬥・戰力榜・禮包序號",
+                    "全新全站戰力／討伐排行榜、限時禮包碼兌換，以及全服共用血條世界王（限定外觀「世界王霸主聖輪」App 專屬領取）。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -75,7 +79,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 50L;
+        return 51L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {

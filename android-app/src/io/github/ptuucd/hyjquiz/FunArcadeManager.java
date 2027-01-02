@@ -555,12 +555,29 @@ public final class FunArcadeManager {
         synchronized (EEPetManager.STATE_LOCK) {
             if (ctx == null || cost < 0) return false;
             ensureInitialized(ctx);
-            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            int cur = Math.max(0, prefs.getInt(KEY_COINS, 0));
-            if (cur < cost) return false;
-            prefs.edit().putInt(KEY_COINS, cur - cost).apply();
-            return true;
+            return spendCoinsInternalLocked(ctx, cost);
         }
+    }
+
+    /** Caller must already hold EEPetManager.STATE_LOCK. */
+    static boolean spendCoinsInternalLocked(Context ctx, int cost) {
+        if (ctx == null || cost < 0) return false;
+        ensureInitialized(ctx);
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int cur = Math.max(0, prefs.getInt(KEY_COINS, 0));
+        if (cur < cost) return false;
+        prefs.edit().putInt(KEY_COINS, cur - cost).apply();
+        return true;
+    }
+
+    /** Caller must already hold EEPetManager.STATE_LOCK. Grants coins without chip multiplier (for exact API rewards). */
+    static int grantCoinsInternalLocked(Context ctx, int delta) {
+        if (ctx == null || delta <= 0) return getCoins(ctx);
+        ensureInitialized(ctx);
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int next = clampAdd(prefs.getInt(KEY_COINS, 0), delta, MAX_COINS);
+        prefs.edit().putInt(KEY_COINS, next).apply();
+        return next;
     }
 
     /**
@@ -680,7 +697,8 @@ public final class FunArcadeManager {
             }
 
             SharedPreferences.Editor ed = prefs.edit().putLong(KEY_QUIZ_ARCADE_LAST_MS, now);
-            int desiredCoins = correct ? (comboCount >= 5 ? 7 : (comboCount >= 3 ? 5 : 3)) : 1;
+            int baseCoins = correct ? (comboCount >= 5 ? 7 : (comboCount >= 3 ? 5 : 3)) : 1;
+            int desiredCoins = PetPowerupManager.applyCoinChipBonus(ctx, baseCoins);
             if (earnedToday < MAX_DAILY_QUIZ_COINS) {
                 int granted = Math.min(desiredCoins, MAX_DAILY_QUIZ_COINS - earnedToday);
                 int nextCoins = clampAdd(prefs.getInt(KEY_COINS, 0), granted, MAX_COINS);
@@ -1191,8 +1209,11 @@ public final class FunArcadeManager {
 
         // Only consume Cake guaranteed crit buff on allowCrit strikes (never wasted on wrong quiz answers!)
         boolean critBuff = allowCrit && prefs.getBoolean(KEY_BOSS_CRIT_BUFF, false);
-        boolean isCrit = critBuff || (allowCrit && RANDOM.nextInt(100) < (forceHighCritChance ? 55 : 35));
-        int finalDmg = Math.max(1, isCrit ? Math.round(baseDamage * 1.85f) : baseDamage);
+        int baseCritChance = forceHighCritChance ? 55 : 35;
+        int totalCritChance = Math.min(95, baseCritChance + PetPowerupManager.getCritChanceBonusPercent(ctx));
+        boolean isCrit = critBuff || (allowCrit && RANDOM.nextInt(100) < totalCritChance);
+        float critMult = 1.85f + PetPowerupManager.getCritDamageBonusMultiplier(ctx);
+        int finalDmg = Math.max(1, isCrit ? Math.round(baseDamage * critMult) : baseDamage);
 
         int rawNextHp = hp - finalDmg;
         boolean defeated = canKill && rawNextHp <= 0;
@@ -1216,7 +1237,7 @@ public final class FunArcadeManager {
             afterMaxHp = computeBossMaxHp(boss, afterTier);
             afterHp = afterMaxHp;
             afterKills = afterKills + 1;
-            rewardCoins = 100 + RANDOM.nextInt(81); // 隨機 100~180 電能幣
+            rewardCoins = PetPowerupManager.applyCoinChipBonus(ctx, 100 + RANDOM.nextInt(81)); // 隨機 100~180 電能幣 + 晶片加成
             rewardExp = 55 + RANDOM.nextInt(46);    // 隨機 55~100 EXP
             rewardTickets = 1;
             int nextCoins = clampAdd(prefs.getInt(KEY_COINS, 0), rewardCoins, MAX_COINS);
@@ -1337,6 +1358,15 @@ public final class FunArcadeManager {
             HYJHomeWidgetProvider.requestUpdate(ctx);
         }
         return nowEquipped;
+    }
+
+    /** Caller must already hold EEPetManager.STATE_LOCK. Applies equipped mask intersected with owned items. */
+    static void applyEquippedDecorMaskLocked(Context ctx, int mask) {
+        if (ctx == null) return;
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int owned = prefs.getInt(KEY_OWNED_DECOR_MASK, 0) & VALID_DECOR_MASK;
+        int next = (mask & VALID_DECOR_MASK) & owned;
+        prefs.edit().putInt(KEY_EQUIPPED_DECOR_MASK, next).apply();
     }
 
     public static RoomDecorDef findDecorByBit(int bitFlag) {

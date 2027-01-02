@@ -1189,7 +1189,40 @@ public class StudyHubActivity extends Activity {
         widgetBtn.setOnClickListener(v -> FunArcadeSheets.showWidgetCustomizerSheet(
                 this, darkMode, () -> refreshPetLiveViews(false)));
         row2.addView(widgetBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        card.addView(row2);
+        card.addView(row2, createMarginLp(0, 0, 0, dp(7)));
+
+        // Row 3: Overclock Lab & Tap Skills + Global Rankings
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button powerupBtn = createSmallChipButton("🧪 超頻＆招式", true);
+        powerupBtn.setOnClickListener(v -> PowerupSheets.showOverclockAndSkillsSheet(
+                this, darkMode, PowerupSheets.TAB_LAB, () -> refreshPetLiveViews(false)));
+        LinearLayout.LayoutParams r3Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        r3Lp.rightMargin = dp(6);
+        row3.addView(powerupBtn, r3Lp);
+
+        Button rankingsBtn = createSmallChipButton("🏟️ 全站戰力榜", false);
+        rankingsBtn.setOnClickListener(v -> OnlineArcadeSheets.showRankingsSheet(this, darkMode));
+        row3.addView(rankingsBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(row3, createMarginLp(0, 0, 0, dp(7)));
+
+        // Row 4: Shared World Boss Co-op + Redeem Gift Codes
+        LinearLayout row4 = new LinearLayout(this);
+        row4.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button worldBossBtn = createSmallChipButton("🐉 全服世界王", true);
+        worldBossBtn.setOnClickListener(v -> OnlineArcadeSheets.showWorldBossSheet(
+                this, darkMode, () -> refreshPetLiveViews(false)));
+        LinearLayout.LayoutParams r4Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        r4Lp.rightMargin = dp(6);
+        row4.addView(worldBossBtn, r4Lp);
+
+        Button redeemBtn = createSmallChipButton("🎁 序號兌換", false);
+        redeemBtn.setOnClickListener(v -> OnlineArcadeSheets.showRedeemCodeSheet(
+                this, darkMode, () -> refreshPetLiveViews(false)));
+        row4.addView(redeemBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(row4);
 
         return card;
     }

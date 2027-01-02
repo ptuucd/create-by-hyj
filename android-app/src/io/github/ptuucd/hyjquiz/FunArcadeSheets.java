@@ -2079,15 +2079,48 @@ public final class FunArcadeSheets {
 
         final TextView coinPill = createCoinPill(activity, dark);
         outerRoot.addView(createSheetHeader(activity, dark, "🏠 電寶秘密基地裝潢",
-                "購買家具並自由開關擺設，會同步顯示在電寶舞台與手機桌面小工具！", coinPill));
+                "切換牆地材質、拖曳排版家具、儲存 3 套房型藍圖，並同步到桌面小工具！", coinPill));
 
         final EEPetView previewPet = new EEPetView(activity);
         LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 174));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 184));
         pvLp.leftMargin = dp(activity, 20);
         pvLp.rightMargin = dp(activity, 20);
-        pvLp.bottomMargin = dp(activity, 8);
+        pvLp.bottomMargin = dp(activity, 6);
         outerRoot.addView(previewPet, pvLp);
+
+        final boolean[] dragMode = {false};
+        final int[] selectedDragBit = {0};
+        final float[] touchStart = {0f, 0f, 0f, 0f};
+
+        previewPet.setOnTouchListener((v, ev) -> {
+            if (!dragMode[0] || selectedDragBit[0] == 0) return false;
+            int w = Math.max(1, v.getWidth());
+            int h = Math.max(1, v.getHeight());
+            int act = ev.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+                float[] cur = PetPowerupManager.getDecorOffset(activity, selectedDragBit[0]);
+                touchStart[0] = ev.getX();
+                touchStart[1] = ev.getY();
+                touchStart[2] = cur[0];
+                touchStart[3] = cur[1];
+                return true;
+            } else if (act == android.view.MotionEvent.ACTION_MOVE) {
+                float dx = touchStart[2] + (ev.getX() - touchStart[0]) / w;
+                float dy = touchStart[3] + (ev.getY() - touchStart[1]) / h;
+                previewPet.setDecorOffsetLocal(selectedDragBit[0], dx, dy);
+                return true;
+            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                float dx = touchStart[2] + (ev.getX() - touchStart[0]) / w;
+                float dy = touchStart[3] + (ev.getY() - touchStart[1]) / h;
+                PetPowerupManager.setDecorOffset(activity, selectedDragBit[0], dx, dy);
+                if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
+                if (onUpdated != null) onUpdated.run();
+                return true;
+            }
+            return false;
+        });
 
         ScrollView scroll = new ScrollView(activity);
         final LinearLayout listContainer = new LinearLayout(activity);
@@ -2101,10 +2134,205 @@ public final class FunArcadeSheets {
         rebuildRef[0] = () -> {
             int coins = FunArcadeManager.getCoins(activity);
             coinPill.setText("⚡ " + coins + " 幣");
-            previewPet.setRoomDecorMask(FunArcadeManager.getEquippedDecorMask(activity));
+            int equippedMask = FunArcadeManager.getEquippedDecorMask(activity);
+            int curTheme = PetPowerupManager.getSelectedRoomTheme(activity);
+            previewPet.setRoomDecorMask(equippedMask);
+            previewPet.setRoomThemeId(curTheme);
+            previewPet.setDecorOffsetsFromJson(PetPowerupManager.getDecorOffsetsJson(activity));
             previewPet.updateState(EEPetManager.getState(activity), dark);
 
+            // Auto-pick first equipped item if selectedDragBit is invalid
+            if (selectedDragBit[0] == 0 || (equippedMask & selectedDragBit[0]) == 0) {
+                selectedDragBit[0] = 0;
+                for (FunArcadeManager.RoomDecorDef d : FunArcadeManager.ROOM_DECORS) {
+                    if ((equippedMask & d.bitFlag) != 0) {
+                        selectedDragBit[0] = d.bitFlag;
+                        break;
+                    }
+                }
+            }
+
             listContainer.removeAllViews();
+
+            // ---- Section 1: Drag-to-Place Control Strip ----
+            LinearLayout dragBar = new LinearLayout(activity);
+            dragBar.setOrientation(LinearLayout.HORIZONTAL);
+            dragBar.setGravity(Gravity.CENTER_VERTICAL);
+            Button toggleDragBtn = createCompactPillButton(activity,
+                    dragMode[0] ? "🖐 拖曳中（點此結束）" : "🖐 開啟拖曳排版",
+                    dragMode[0] ? "#059669" : "#2563EB");
+            toggleDragBtn.setOnClickListener(v -> {
+                dragMode[0] = !dragMode[0];
+                Toast.makeText(activity,
+                        dragMode[0] ? "請選下方一件已擺設家具，直接在上方舞台拖曳位置！" : "已關閉拖曳排版模式",
+                        Toast.LENGTH_SHORT).show();
+                rebuildRef[0].run();
+            });
+            LinearLayout.LayoutParams tdLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tdLp.rightMargin = dp(activity, 8);
+            dragBar.addView(toggleDragBtn, tdLp);
+
+            Button resetPosBtn = createCompactPillButton(activity, "↺ 重置位置", "#475569");
+            resetPosBtn.setOnClickListener(v -> {
+                PetPowerupManager.resetAllDecorOffsets(activity);
+                Toast.makeText(activity, "已將所有家具重置回預設位置", Toast.LENGTH_SHORT).show();
+                rebuildRef[0].run();
+                if (onUpdated != null) onUpdated.run();
+            });
+            dragBar.addView(resetPosBtn);
+            LinearLayout.LayoutParams dbLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dbLp.bottomMargin = dp(activity, 6);
+            listContainer.addView(dragBar, dbLp);
+
+            if (dragMode[0]) {
+                HorizontalScrollView hs = new HorizontalScrollView(activity);
+                hs.setHorizontalScrollBarEnabled(false);
+                LinearLayout pickRow = new LinearLayout(activity);
+                pickRow.setOrientation(LinearLayout.HORIZONTAL);
+                int countEq = 0;
+                for (final FunArcadeManager.RoomDecorDef d : FunArcadeManager.ROOM_DECORS) {
+                    if ((equippedMask & d.bitFlag) == 0) continue;
+                    countEq++;
+                    boolean sel = (selectedDragBit[0] == d.bitFlag);
+                    Button ch = createCompactPillButton(activity, d.emoji + " " + d.name,
+                            sel ? "#D97706" : (dark ? "#334155" : "#64748B"));
+                    LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    cLp.rightMargin = dp(activity, 6);
+                    ch.setOnClickListener(v -> {
+                        selectedDragBit[0] = d.bitFlag;
+                        rebuildRef[0].run();
+                    });
+                    pickRow.addView(ch, cLp);
+                }
+                if (countEq == 0) {
+                    TextView hint = new TextView(activity);
+                    hint.setText("目前沒有已擺設的家具，請先購買並擺出家具後再拖曳！");
+                    hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                    hint.setTextColor(Color.parseColor("#F59E0B"));
+                    pickRow.addView(hint);
+                }
+                hs.addView(pickRow);
+                LinearLayout.LayoutParams hsLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                hsLp.bottomMargin = dp(activity, 8);
+                listContainer.addView(hs, hsLp);
+            }
+
+            // ---- Section 2: 4 Wall/Floor Themes ----
+            TextView themeLabel = new TextView(activity);
+            themeLabel.setText("🧱 牆面／地板材質主題");
+            themeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            themeLabel.setTypeface(Typeface.DEFAULT_BOLD);
+            themeLabel.setTextColor(Color.parseColor(dark ? "#93C5FD" : "#1D4ED8"));
+            LinearLayout.LayoutParams tlLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlLp.bottomMargin = dp(activity, 6);
+            listContainer.addView(themeLabel, tlLp);
+
+            HorizontalScrollView themeScroll = new HorizontalScrollView(activity);
+            themeScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout themeRow = new LinearLayout(activity);
+            themeRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int t = 0; t < PetPowerupManager.ROOM_THEME_NAMES.length; t++) {
+                final int tid = t;
+                boolean tOwned = PetPowerupManager.isRoomThemeOwned(activity, tid);
+                boolean tSel = (curTheme == tid);
+                int cost = PetPowerupManager.ROOM_THEME_COSTS[tid];
+                String label = PetPowerupManager.ROOM_THEME_NAMES[tid]
+                        + (tSel ? " ✓" : (tOwned ? "" : (" (⚡" + cost + ")")));
+                Button tBtn = createCompactPillButton(activity, label,
+                        tSel ? "#7C3AED" : (tOwned ? "#334155" : (coins >= cost ? "#D97706" : "#64748B")));
+                tBtn.setOnClickListener(v -> {
+                    if (PetPowerupManager.buyOrSelectRoomTheme(activity, tid)) {
+                        SoundFxManager.playPetPat(activity);
+                        Toast.makeText(activity, "🧱 已切換材質「" + PetPowerupManager.ROOM_THEME_NAMES[tid] + "」",
+                                Toast.LENGTH_SHORT).show();
+                        rebuildRef[0].run();
+                        if (onUpdated != null) onUpdated.run();
+                    } else {
+                        Toast.makeText(activity, "電能幣不足（需要 " + cost + " 幣）", Toast.LENGTH_SHORT).show();
+                    }
+                });
+                LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tbLp.rightMargin = dp(activity, 6);
+                themeRow.addView(tBtn, tbLp);
+            }
+            themeScroll.addView(themeRow);
+            LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tsLp.bottomMargin = dp(activity, 10);
+            listContainer.addView(themeScroll, tsLp);
+
+            // ---- Section 3: 3 Saved Room Blueprints (A/B/C) ----
+            TextView bpLabel = new TextView(activity);
+            bpLabel.setText("📐 房型藍圖（最多 3 套一鍵儲存／套用）");
+            bpLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            bpLabel.setTypeface(Typeface.DEFAULT_BOLD);
+            bpLabel.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#B45309"));
+            LinearLayout.LayoutParams blLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blLp.bottomMargin = dp(activity, 6);
+            listContainer.addView(bpLabel, blLp);
+
+            LinearLayout bpRow = new LinearLayout(activity);
+            bpRow.setOrientation(LinearLayout.HORIZONTAL);
+            String[] slotNames = {"藍圖 A", "藍圖 B", "藍圖 C"};
+            for (int s = 0; s < 3; s++) {
+                final int slot = s;
+                boolean saved = PetPowerupManager.hasBlueprint(activity, slot);
+                LinearLayout bpCol = new LinearLayout(activity);
+                bpCol.setOrientation(LinearLayout.VERTICAL);
+                bpCol.setPadding(dp(activity, 6), dp(activity, 6), dp(activity, 6), dp(activity, 6));
+                GradientDrawable bpBg = new GradientDrawable();
+                bpBg.setCornerRadius(dp(activity, 12));
+                bpBg.setColor(Color.parseColor(dark ? "#1E293B" : "#F1F5F9"));
+                bpBg.setStroke(dp(activity, 1), Color.parseColor(saved ? "#F59E0B" : (dark ? "#334155" : "#CBD5E1")));
+                bpCol.setBackground(bpBg);
+
+                Button saveBtn = createCompactPillButton(activity, "💾 存" + slotNames[slot], "#0284C7");
+                saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                saveBtn.setOnClickListener(v -> {
+                    PetPowerupManager.saveRoomBlueprint(activity, slot);
+                    Toast.makeText(activity, "已將目前裝潢儲存至「" + slotNames[slot] + "」！", Toast.LENGTH_SHORT).show();
+                    rebuildRef[0].run();
+                });
+                bpCol.addView(saveBtn, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                Button loadBtn = createCompactPillButton(activity, saved ? "✨ 套用" : "尚無存檔",
+                        saved ? "#059669" : "#64748B");
+                loadBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                loadBtn.setAlpha(saved ? 1f : 0.55f);
+                loadBtn.setOnClickListener(v -> {
+                    if (!saved) {
+                        Toast.makeText(activity, "請先按「存" + slotNames[slot] + "」建立藍圖！", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (PetPowerupManager.loadRoomBlueprint(activity, slot)) {
+                        SoundFxManager.playGachaOpen(activity, 1);
+                        Toast.makeText(activity, "已套用「" + slotNames[slot] + "」裝潢配置！", Toast.LENGTH_SHORT).show();
+                        rebuildRef[0].run();
+                        if (onUpdated != null) onUpdated.run();
+                    }
+                });
+                LinearLayout.LayoutParams lBtnLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lBtnLp.topMargin = dp(activity, 4);
+                bpCol.addView(loadBtn, lBtnLp);
+
+                LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (s < 2) colLp.rightMargin = dp(activity, 6);
+                bpRow.addView(bpCol, colLp);
+            }
+            LinearLayout.LayoutParams bprLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bprLp.bottomMargin = dp(activity, 12);
+            listContainer.addView(bpRow, bprLp);
+
+            // ---- Section 4: Furniture List ----
             for (final FunArcadeManager.RoomDecorDef decor : FunArcadeManager.ROOM_DECORS) {
                 boolean owned = FunArcadeManager.isDecorOwned(activity, decor.bitFlag);
                 boolean equipped = FunArcadeManager.isDecorEquipped(activity, decor.bitFlag);
@@ -2385,6 +2613,20 @@ public final class FunArcadeSheets {
             });
             footerRow.addView(refreshBtn, new LinearLayout.LayoutParams(0, dp(activity, 44), 1f));
             body.addView(footerRow, frLp);
+
+            Button pinMiniBtn = createPrimaryButton(activity, "📌 新增迷你 2×1 倒數／連勝小工具", "#0F766E");
+            pinMiniBtn.setOnClickListener(v -> {
+                boolean launched = HYJMiniWidgetProvider.requestPinWidget(activity);
+                if (!launched) {
+                    Toast.makeText(activity,
+                            "請長按手機桌面空白處 → 小工具 → 找到「HYJ 迷你倒數」即可新增！",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+            LinearLayout.LayoutParams pmLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 44));
+            pmLp.topMargin = dp(activity, 8);
+            body.addView(pinMiniBtn, pmLp);
         };
 
         rebuildRef[0].run();

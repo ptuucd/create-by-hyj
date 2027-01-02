@@ -1,0 +1,430 @@
+package io.github.ptuucd.hyjquiz;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Online GAS v9 client for:
+ * - #28 Global EE Pet Power & Boss Kill Rankings (sanitized public fields only)
+ * - #29 Shared Global World Boss Co-op (App attacks + strictly App-only account-bound reward claiming)
+ * - #30 Time-Limited Gift / Redeem Codes
+ */
+public final class OnlineArcadeManager {
+
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "hyj-online-arcade");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    public static final class RankingEntry {
+        public final int rank;
+        public final String nickname;
+        public final String petName;
+        public final int petLevel;
+        public final int petExp;
+        public final int bossTotalKills;
+
+        RankingEntry(int rank, String nickname, String petName, int petLevel, int petExp, int bossTotalKills) {
+            this.rank = rank;
+            this.nickname = nickname;
+            this.petName = petName;
+            this.petLevel = petLevel;
+            this.petExp = petExp;
+            this.bossTotalKills = bossTotalKills;
+        }
+    }
+
+    public static final class RankingsResult {
+        public final boolean ok;
+        public final String message;
+        public final int totalPlayers;
+        public final List<RankingEntry> powerTop;
+        public final List<RankingEntry> bossKillTop;
+
+        RankingsResult(boolean ok, String message, int totalPlayers,
+                       List<RankingEntry> powerTop, List<RankingEntry> bossKillTop) {
+            this.ok = ok;
+            this.message = message;
+            this.totalPlayers = totalPlayers;
+            this.powerTop = powerTop;
+            this.bossKillTop = bossKillTop;
+        }
+    }
+
+    public static final class RewardBundle {
+        public final int coins;
+        public final int tickets;
+        public final int exp;
+        public final int shards;
+        public final List<String> lootIds;
+        public final List<String> badgeIds;
+
+        RewardBundle(int coins, int tickets, int exp, int shards,
+                     List<String> lootIds, List<String> badgeIds) {
+            this.coins = coins;
+            this.tickets = tickets;
+            this.exp = exp;
+            this.shards = shards;
+            this.lootIds = lootIds;
+            this.badgeIds = badgeIds;
+        }
+
+        public String describeShort() {
+            List<String> parts = new ArrayList<>();
+            if (coins > 0) parts.add("⚡ +" + coins + " 電能幣");
+            if (tickets > 0) parts.add("🎟️ +" + tickets + " 盲盒券");
+            if (shards > 0) parts.add("♻️ +" + shards + " 量子碎片");
+            if (exp > 0) parts.add("🧬 +" + exp + " EXP");
+            for (String lid : lootIds) {
+                GamificationManager.LootItem item = GamificationManager.findLootById(lid);
+                parts.add(item != null ? (item.icon + " " + item.name) : lid);
+            }
+            for (String bid : badgeIds) {
+                GamificationManager.BadgeDef b = GamificationManager.findBadgeById(bid);
+                parts.add(b != null ? (b.icon + " 稱號「" + b.titleReward + "」") : bid);
+            }
+            return parts.isEmpty() ? "無額外獎勵" : android.text.TextUtils.join(" · ", parts);
+        }
+    }
+
+    public static final class WorldBossContrib {
+        public final int rank;
+        public final String nickname;
+        public final int totalDamage;
+
+        WorldBossContrib(int rank, String nickname, int totalDamage) {
+            this.rank = rank;
+            this.nickname = nickname;
+            this.totalDamage = totalDamage;
+        }
+    }
+
+    public static final class WorldBossResult {
+        public final boolean ok;
+        public final String message;
+        public final int tier;
+        public final String name;
+        public final int maxHp;
+        public final int currentHp;
+        public final int totalHits;
+        public final int defeatedCount;
+        public final int myDamage;
+        public final int myAppHitsToday;
+        public final int appDailyLimit;
+        public final boolean hasPendingReward;
+        public final RewardBundle pendingReward;
+        public final List<WorldBossContrib> topContributors;
+
+        WorldBossResult(boolean ok, String message, int tier, String name, int maxHp, int currentHp,
+                        int totalHits, int defeatedCount, int myDamage, int myAppHitsToday, int appDailyLimit,
+                        boolean hasPendingReward, RewardBundle pendingReward,
+                        List<WorldBossContrib> topContributors) {
+            this.ok = ok;
+            this.message = message;
+            this.tier = tier;
+            this.name = name;
+            this.maxHp = maxHp;
+            this.currentHp = currentHp;
+            this.totalHits = totalHits;
+            this.defeatedCount = defeatedCount;
+            this.myDamage = myDamage;
+            this.myAppHitsToday = myAppHitsToday;
+            this.appDailyLimit = appDailyLimit;
+            this.hasPendingReward = hasPendingReward;
+            this.pendingReward = pendingReward;
+            this.topContributors = topContributors;
+        }
+    }
+
+    public static final class ClaimResult {
+        public final boolean ok;
+        public final String message;
+        public final RewardBundle reward;
+
+        ClaimResult(boolean ok, String message, RewardBundle reward) {
+            this.ok = ok;
+            this.message = message;
+            this.reward = reward;
+        }
+    }
+
+    public interface Callback<T> {
+        void onResult(T result);
+    }
+
+    private OnlineArcadeManager() {
+    }
+
+    public static boolean isLoggedIn(Context ctx) {
+        String token = BroadcastNoticeManager.getUserToken(ctx);
+        return token != null && !token.trim().isEmpty();
+    }
+
+    private static String friendlyGasError(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "連線失敗，請稍後再試";
+        if (raw.contains("未知的操作類型")) {
+            return "此功能需等待總管理員更新後端至 v9 後啟用";
+        }
+        return raw;
+    }
+
+    public static void fetchRankingsAsync(Context ctx, final Callback<RankingsResult> cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        IO.execute(() -> {
+            RankingsResult out;
+            try {
+                String apiUrl = BroadcastNoticeManager.getSyncApiUrl(appCtx);
+                JSONObject req = new JSONObject();
+                req.put("action", "appGetRankings");
+                String resp = BroadcastNoticeManager.postJsonToGas(apiUrl, req.toString(), 12000, 20000);
+                JSONObject obj = new JSONObject(resp != null ? resp : "{}");
+                if (!obj.optBoolean("ok", false)) {
+                    out = new RankingsResult(false, friendlyGasError(obj.optString("error")),
+                            0, new ArrayList<>(), new ArrayList<>());
+                } else {
+                    out = new RankingsResult(true, "", obj.optInt("totalPlayers", 0),
+                            parseRankList(obj.optJSONArray("powerTop")),
+                            parseRankList(obj.optJSONArray("bossKillTop")));
+                }
+            } catch (Throwable t) {
+                out = new RankingsResult(false, "讀取排行榜失敗，請確認網路連線",
+                        0, new ArrayList<>(), new ArrayList<>());
+            }
+            final RankingsResult fin = out;
+            MAIN.post(() -> cb.onResult(fin));
+        });
+    }
+
+    public static void fetchWorldBossStateAsync(Context ctx, final Callback<WorldBossResult> cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        IO.execute(() -> {
+            WorldBossResult out;
+            try {
+                String apiUrl = BroadcastNoticeManager.getSyncApiUrl(appCtx);
+                String token = BroadcastNoticeManager.getUserToken(appCtx);
+                JSONObject req = new JSONObject();
+                req.put("action", "worldBossGetState");
+                if (token != null && !token.trim().isEmpty()) req.put("token", token);
+                String resp = BroadcastNoticeManager.postJsonToGas(apiUrl, req.toString(), 12000, 20000);
+                JSONObject obj = new JSONObject(resp != null ? resp : "{}");
+                out = parseWorldBossResult(obj, obj.optBoolean("ok", false),
+                        friendlyGasError(obj.optString("error")));
+            } catch (Throwable t) {
+                out = parseWorldBossResult(new JSONObject(), false, "連線世界王失敗，請稍後再試");
+            }
+            final WorldBossResult fin = out;
+            MAIN.post(() -> cb.onResult(fin));
+        });
+    }
+
+    public static void attackWorldBossAsync(Context ctx, int damage, final Callback<WorldBossResult> cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        final int safeDmg = Math.max(10, Math.min(60, damage));
+        IO.execute(() -> {
+            WorldBossResult out;
+            try {
+                String token = BroadcastNoticeManager.getUserToken(appCtx);
+                if (token == null || token.trim().isEmpty()) {
+                    out = parseWorldBossResult(new JSONObject(), false, "請先回首頁登入帳號再挑戰世界王！");
+                } else {
+                    String apiUrl = BroadcastNoticeManager.getSyncApiUrl(appCtx);
+                    JSONObject req = new JSONObject();
+                    req.put("action", "worldBossAttack");
+                    req.put("token", token);
+                    req.put("source", "app");
+                    req.put("damage", safeDmg);
+                    String resp = BroadcastNoticeManager.postJsonToGas(apiUrl, req.toString(), 12000, 25000);
+                    JSONObject obj = new JSONObject(resp != null ? resp : "{}");
+                    boolean ok = obj.optBoolean("ok", false);
+                    String msg = ok ? obj.optString("message", "攻擊成功！")
+                            : friendlyGasError(obj.optString("error"));
+                    out = parseWorldBossResult(obj, ok, msg);
+                }
+            } catch (Throwable t) {
+                out = parseWorldBossResult(new JSONObject(), false, "攻擊請求失敗，請稍後再試");
+            }
+            final WorldBossResult fin = out;
+            MAIN.post(() -> cb.onResult(fin));
+        });
+    }
+
+    public static void claimWorldBossRewardAsync(Context ctx, final Callback<ClaimResult> cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        IO.execute(() -> {
+            ClaimResult out;
+            try {
+                String token = BroadcastNoticeManager.getUserToken(appCtx);
+                if (token == null || token.trim().isEmpty()) {
+                    out = new ClaimResult(false, "請先登入帳號後再領取獎勵！", null);
+                } else {
+                    String apiUrl = BroadcastNoticeManager.getSyncApiUrl(appCtx);
+                    JSONObject req = new JSONObject();
+                    req.put("action", "worldBossClaimReward");
+                    req.put("token", token);
+                    req.put("source", "app");
+                    String resp = BroadcastNoticeManager.postJsonToGas(apiUrl, req.toString(), 12000, 25000);
+                    JSONObject obj = new JSONObject(resp != null ? resp : "{}");
+                    if (!obj.optBoolean("ok", false)) {
+                        out = new ClaimResult(false, friendlyGasError(obj.optString("error")), null);
+                    } else {
+                        RewardBundle bundle = parseRewardBundle(obj.optJSONObject("reward"));
+                        applyRewardBundle(appCtx, bundle);
+                        out = new ClaimResult(true,
+                                "🎉 已領取世界王獎勵！\n" + bundle.describeShort(), bundle);
+                    }
+                }
+            } catch (Throwable t) {
+                out = new ClaimResult(false, "領獎失敗，請稍後重試", null);
+            }
+            final ClaimResult fin = out;
+            MAIN.post(() -> cb.onResult(fin));
+        });
+    }
+
+    public static void redeemCodeAsync(Context ctx, final String rawCode, final Callback<ClaimResult> cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        final String code = rawCode == null ? "" : rawCode.trim().toUpperCase();
+        IO.execute(() -> {
+            ClaimResult out;
+            try {
+                String token = BroadcastNoticeManager.getUserToken(appCtx);
+                if (token == null || token.trim().isEmpty()) {
+                    out = new ClaimResult(false, "請先登入帳號後再兌換禮包序號！", null);
+                } else if (code.isEmpty()) {
+                    out = new ClaimResult(false, "請輸入禮包序號！", null);
+                } else {
+                    String apiUrl = BroadcastNoticeManager.getSyncApiUrl(appCtx);
+                    JSONObject req = new JSONObject();
+                    req.put("action", "redeemCode");
+                    req.put("token", token);
+                    req.put("code", code);
+                    String resp = BroadcastNoticeManager.postJsonToGas(apiUrl, req.toString(), 12000, 25000);
+                    JSONObject obj = new JSONObject(resp != null ? resp : "{}");
+                    if (!obj.optBoolean("ok", false)) {
+                        out = new ClaimResult(false, friendlyGasError(obj.optString("error")), null);
+                    } else {
+                        RewardBundle bundle = parseRewardBundle(obj.optJSONObject("reward"));
+                        applyRewardBundle(appCtx, bundle);
+                        String label = obj.optString("label", code);
+                        out = new ClaimResult(true,
+                                "🎁 序號「" + label + "」兌換成功！\n" + bundle.describeShort(), bundle);
+                    }
+                }
+            } catch (Throwable t) {
+                out = new ClaimResult(false, "兌換失敗，請確認網路連線", null);
+            }
+            final ClaimResult fin = out;
+            MAIN.post(() -> cb.onResult(fin));
+        });
+    }
+
+    /** Atomically applies an authenticated server-granted reward payload inside STATE_LOCK. */
+    private static void applyRewardBundle(Context ctx, RewardBundle b) {
+        if (ctx == null || b == null) return;
+        synchronized (EEPetManager.STATE_LOCK) {
+            if (b.coins > 0) FunArcadeManager.grantCoinsInternalLocked(ctx, b.coins);
+            if (b.tickets > 0) GamificationManager.grantGachaTickets(ctx, b.tickets);
+            if (b.shards > 0) PetPowerupManager.addQuantumShardsLocked(ctx, b.shards);
+            if (b.exp > 0) EEPetManager.rewardStudyMilestone(ctx, b.exp, 25);
+            for (String lid : b.lootIds) {
+                GamificationManager.unlockLootItemDirectlyLocked(ctx, lid);
+            }
+            for (String bid : b.badgeIds) {
+                GamificationManager.unlockBadgeDirectlyLocked(ctx, bid);
+            }
+            GamificationManager.evaluateAndUnlockAchievements(ctx);
+        }
+        HYJHomeWidgetProvider.requestUpdate(ctx);
+        CloudSyncManager.scheduleAutoUpload(ctx);
+    }
+
+    private static List<RankingEntry> parseRankList(JSONArray arr) {
+        List<RankingEntry> list = new ArrayList<>();
+        if (arr == null) return list;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            list.add(new RankingEntry(
+                    o.optInt("rank", i + 1),
+                    o.optString("nickname", "電機刷題玩家"),
+                    o.optString("petName", "EE 電寶"),
+                    o.optInt("petLevel", 1),
+                    o.optInt("petExp", 0),
+                    o.optInt("bossTotalKills", 0)
+            ));
+        }
+        return list;
+    }
+
+    private static RewardBundle parseRewardBundle(JSONObject o) {
+        if (o == null) return new RewardBundle(0, 0, 0, 0, new ArrayList<>(), new ArrayList<>());
+        List<String> loots = new ArrayList<>();
+        JSONArray la = o.optJSONArray("lootIds");
+        if (la != null) {
+            for (int i = 0; i < la.length(); i++) {
+                String id = la.optString(i, "").trim();
+                if (!id.isEmpty()) loots.add(id);
+            }
+        }
+        List<String> badges = new ArrayList<>();
+        JSONArray ba = o.optJSONArray("badgeIds");
+        if (ba != null) {
+            for (int i = 0; i < ba.length(); i++) {
+                String id = ba.optString(i, "").trim();
+                if (!id.isEmpty()) badges.add(id);
+            }
+        }
+        return new RewardBundle(
+                Math.max(0, o.optInt("coins", 0)),
+                Math.max(0, o.optInt("tickets", 0)),
+                Math.max(0, o.optInt("exp", 0)),
+                Math.max(0, o.optInt("shards", 0)),
+                loots,
+                badges
+        );
+    }
+
+    private static WorldBossResult parseWorldBossResult(JSONObject obj, boolean ok, String msg) {
+        JSONObject boss = obj != null ? obj.optJSONObject("boss") : null;
+        int tier = boss != null ? boss.optInt("tier", 1) : 1;
+        String name = boss != null ? boss.optString("name", "2027 段考超巨型世界王") : "2027 段考超巨型世界王";
+        int maxHp = boss != null ? boss.optInt("maxHp", 1_000_000) : 1_000_000;
+        int curHp = boss != null ? boss.optInt("currentHp", maxHp) : maxHp;
+        int totalHits = boss != null ? boss.optInt("totalHits", 0) : 0;
+        int defeated = boss != null ? boss.optInt("defeatedCount", 0) : 0;
+
+        int myDmg = obj != null ? obj.optInt("myDamage", 0) : 0;
+        int appHits = obj != null ? obj.optInt("myAppHitsToday", 0) : 0;
+        int appLimit = obj != null ? obj.optInt("appDailyLimit", 15) : 15;
+        boolean hasPend = obj != null && obj.optBoolean("hasPendingReward", false);
+        RewardBundle pend = (obj != null && obj.optJSONObject("pendingReward") != null)
+                ? parseRewardBundle(obj.optJSONObject("pendingReward")) : null;
+
+        List<WorldBossContrib> tops = new ArrayList<>();
+        JSONArray ta = obj != null ? obj.optJSONArray("topContributors") : null;
+        if (ta != null) {
+            for (int i = 0; i < ta.length(); i++) {
+                JSONObject c = ta.optJSONObject(i);
+                if (c == null) continue;
+                tops.add(new WorldBossContrib(
+                        c.optInt("rank", i + 1),
+                        c.optString("nickname", "勇者"),
+                        c.optInt("totalDamage", 0)
+                ));
+            }
+        }
+        return new WorldBossResult(ok, msg, tier, name, maxHp, curHp, totalHits, defeated,
+                myDmg, appHits, appLimit, hasPend, pend, tops);
+    }
+}

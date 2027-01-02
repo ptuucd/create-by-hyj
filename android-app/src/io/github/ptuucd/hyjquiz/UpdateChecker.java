@@ -125,7 +125,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "1.9.8";
+        return "2.0.0";
     }
 
     public static boolean isForceUpdateShowing() {
