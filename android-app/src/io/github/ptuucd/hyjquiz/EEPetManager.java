@@ -823,19 +823,33 @@ public final class EEPetManager {
 
     /**
      * Awards bonus EXP & battery when user completes a checklist task or study milestone.
+     * Returns the actual boosted EXP granted so callers can enforce caps and display exact numbers.
      */
-    public static void rewardStudyMilestone(Context ctx, int expGain, int chargeGain) {
+    public static int rewardStudyMilestone(Context ctx, int expGain, int chargeGain) {
         synchronized (STATE_LOCK) {
-            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            int curExp = prefs.getInt(KEY_BONUS_EXP, 0);
-            int curCharge = prefs.getInt(KEY_BONUS_CHARGE, 0);
             int boostedExp = expGain > 0 ? PetPowerupManager.applyExpChipBonus(ctx, expGain) : 0;
-            prefs.edit()
-                    .putInt(KEY_BONUS_EXP, curExp + Math.max(0, boostedExp))
-                    .putInt(KEY_BONUS_CHARGE, Math.min(MAX_BONUS_CHARGE, curCharge + Math.max(0, chargeGain)))
-                    .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis())
-                    .apply();
+            return grantBonusExpExactLocked(ctx, boostedExp, chargeGain);
         }
+    }
+
+    /**
+     * Grants an exact EXP amount without applying chip multipliers (for server rewards or pre-clamped totals).
+     * Must be called with STATE_LOCK held.
+     */
+    public static int grantBonusExpExactLocked(Context ctx, int exactExp, int chargeGain) {
+        if (ctx == null) return 0;
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int curExp = Math.max(0, prefs.getInt(KEY_BONUS_EXP, 0));
+        int curCharge = Math.max(0, prefs.getInt(KEY_BONUS_CHARGE, 0));
+        int safeAdd = Math.max(0, exactExp);
+        long nextExp = Math.min(9_999_999L, (long) curExp + safeAdd);
+        int actualAdded = (int) Math.max(0L, nextExp - curExp);
+        prefs.edit()
+                .putInt(KEY_BONUS_EXP, (int) nextExp)
+                .putInt(KEY_BONUS_CHARGE, Math.min(MAX_BONUS_CHARGE, curCharge + Math.max(0, chargeGain)))
+                .putLong(KEY_LAST_INTERACT_MS, System.currentTimeMillis())
+                .commit();
+        return actualAdded;
     }
 
     /**

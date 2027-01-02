@@ -195,6 +195,7 @@ public final class PetPowerupManager {
             return new FunArcadeManager.LegacyPurchaseResult(false, false, 0, "此項目無法使用碎片鍛造");
         }
         int cost = shardCostForLoot(item);
+        FunArcadeManager.LegacyPurchaseResult out;
         synchronized (EEPetManager.STATE_LOCK) {
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             int cur = Math.max(0, prefs.getInt(KEY_QUANTUM_SHARDS, 0));
@@ -210,17 +211,19 @@ public final class PetPowerupManager {
             if (check != 0) {
                 return new FunArcadeManager.LegacyPurchaseResult(false, false, cur, "此項目不可鍛造");
             }
+            int next = cur - cost;
+            prefs.edit().putInt(KEY_QUANTUM_SHARDS, next).commit();
             if (!GamificationManager.unlockLootItemDirectlyLocked(ctx, item.id)) {
+                prefs.edit().putInt(KEY_QUANTUM_SHARDS, cur).commit();
                 return new FunArcadeManager.LegacyPurchaseResult(false, true, cur, "你已擁有「" + item.name + "」囉！");
             }
-            int next = cur - cost;
-            prefs.edit().putInt(KEY_QUANTUM_SHARDS, next).apply();
             GamificationManager.evaluateAndUnlockAchievements(ctx);
-            HYJHomeWidgetProvider.requestUpdate(ctx);
-            CloudSyncManager.scheduleAutoUpload(ctx);
-            return new FunArcadeManager.LegacyPurchaseResult(true, false, next,
+            out = new FunArcadeManager.LegacyPurchaseResult(true, false, next,
                     "♻️ 熔爐鍛造成功！獲得「" + item.icon + " " + item.name + "」（剩 " + next + " 碎片）");
         }
+        HYJHomeWidgetProvider.requestUpdate(ctx);
+        CloudSyncManager.scheduleAutoUpload(ctx);
+        return out;
     }
 
     // ==================== #12 Interactive Tap Skill Moves ====================
@@ -460,6 +463,7 @@ public final class PetPowerupManager {
     }
 
     private static float clampFloat(float v, float lo, float hi) {
+        if (Float.isNaN(v) || Float.isInfinite(v)) return 0f;
         return Math.max(lo, Math.min(hi, v));
     }
 }

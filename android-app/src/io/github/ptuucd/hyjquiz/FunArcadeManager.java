@@ -995,7 +995,9 @@ public final class FunArcadeManager {
             String today = todayDateKey();
             int usedSnackExp = today.equals(prefs.getString(KEY_SNACK_EXP_DATE, ""))
                     ? prefs.getInt(KEY_SNACK_EXP_USED, 0) : 0;
-            int expAward = Math.min(snack.expGain, Math.max(0, MAX_DAILY_SNACK_EXP - usedSnackExp));
+            int boostedSnackExp = snack.expGain > 0
+                    ? PetPowerupManager.applyExpChipBonus(ctx, snack.expGain) : 0;
+            int expAward = Math.min(boostedSnackExp, Math.max(0, MAX_DAILY_SNACK_EXP - usedSnackExp));
 
             // Guard against burning coins/free candy for zero benefit
             if (snack.grantsBossCrit && alreadyHasCritBuff && expAward == 0 && beforeBattery >= 100) {
@@ -1025,7 +1027,7 @@ public final class FunArcadeManager {
             }
             ed.apply();
 
-            EEPetManager.rewardStudyMilestone(ctx, expAward, snack.chargeGain);
+            int grantedExp = EEPetManager.grantBonusExpExactLocked(ctx, expAward, snack.chargeGain);
             EEPetManager.PetState afterState = EEPetManager.getState(ctx);
             int afterLevel = afterState.level;
             int batteryGain = Math.max(0, afterState.batteryPercent - beforeBattery);
@@ -1038,17 +1040,18 @@ public final class FunArcadeManager {
             String msg;
             if (leveledUp) {
                 msg = "🎉 吃下" + snack.name + "進化到 Lv." + afterLevel + "！" + snack.petQuote;
-            } else if (expAward > 0) {
-                msg = snack.petQuote + " (+" + expAward + " EXP" + buffTag + ")";
+            } else if (grantedExp > 0) {
+                msg = snack.petQuote + " (+" + grantedExp + " EXP" + buffTag + ")";
             } else if (grantedNewCritBuff) {
                 msg = snack.petQuote + "（今日餵食經驗已滿，已啟動魔王必暴擊 Buff"
                         + (batteryGain > 0 ? ("・電量 +" + batteryGain + "%") : "") + "）";
             } else {
                 msg = snack.petQuote + "（今日餵食經驗已滿，電量補充 +" + batteryGain + "% ⚡）";
             }
-            result = new FeedResult(true, msg, expAward, leveledUp, useFree, coins);
+            result = new FeedResult(true, msg, grantedExp, leveledUp, useFree, coins);
         }
         HYJHomeWidgetProvider.requestUpdate(ctx);
+        CloudSyncManager.scheduleAutoUpload(ctx);
         return result;
     }
 
@@ -1313,7 +1316,7 @@ public final class FunArcadeManager {
 
     public static boolean buyRoomDecor(Context ctx, int bitFlag) {
         RoomDecorDef target = findDecorByBit(bitFlag);
-        if (ctx == null || target == null) return false;
+        if (ctx == null || target == null || !target.inPermanentShop) return false;
         boolean boughtNew = false;
         synchronized (EEPetManager.STATE_LOCK) {
             ensureInitialized(ctx);

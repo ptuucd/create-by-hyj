@@ -807,6 +807,9 @@ public final class GamificationSheets {
         refreshUiRef[0].run();
 
         sheet.setOnDismissListener(d -> {
+            if (ACTIVE_SHEETS.get(activity) == sheet) {
+                ACTIVE_SHEETS.remove(activity);
+            }
             handler.removeCallbacksAndMessages(null);
             if (activeShakeAnim[0] != null) {
                 try { activeShakeAnim[0].cancel(); } catch (Throwable ignored) {}
@@ -943,6 +946,11 @@ public final class GamificationSheets {
         renderRef[0].run();
 
         registerActiveSheet(activity, sheet);
+        sheet.setOnDismissListener(d -> {
+            if (ACTIVE_SHEETS.get(activity) == sheet) {
+                ACTIVE_SHEETS.remove(activity);
+            }
+        });
         sheet.setContentView(BottomSheetDragHelper.wrap(sheet, outerRoot, true));
         Window w = sheet.getWindow();
         if (w != null) {
@@ -1358,8 +1366,10 @@ public final class GamificationSheets {
         final LinearLayout list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
         sc.addView(list);
+        int maxListH = Math.min(dp(activity, 340),
+                Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.50f));
         card.addView(sc, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 340)));
+                ViewGroup.LayoutParams.MATCH_PARENT, maxListH));
 
         final Runnable[] rebuildRef = new Runnable[1];
         rebuildRef[0] = () -> {
@@ -1453,6 +1463,7 @@ public final class GamificationSheets {
             int w = (int) (activity.getResources().getDisplayMetrics().widthPixels * 0.92f);
             dlg.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+        BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, dlg);
         dlg.show();
     }
 

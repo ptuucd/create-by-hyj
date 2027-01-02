@@ -1857,8 +1857,9 @@ public final class FunArcadeSheets {
         hpTxtLp.topMargin = dp(activity, 6);
         arenaCard.addView(hpTextTv, hpTxtLp);
 
+        final float totalCritMult = 1.85f + PetPowerupManager.getCritDamageBonusMultiplier(activity);
         final TextView critBuffTv = new TextView(activity);
-        critBuffTv.setText("🔥 滿分蛋糕必暴擊 Buff 生效中！下次強攻保證 1.85× 超級暴擊！");
+        critBuffTv.setText(String.format(Locale.US, "🔥 滿分蛋糕必暴擊 Buff 生效中！下次強攻保證 %.2f× 超級暴擊！", totalCritMult));
         critBuffTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         critBuffTv.setTypeface(Typeface.DEFAULT_BOLD);
         critBuffTv.setTextColor(Color.parseColor("#FDE68A"));
@@ -1993,10 +1994,10 @@ public final class FunArcadeSheets {
 
         // Combat Guide Card
         TextView guideTv = new TextView(activity);
-        guideTv.setText("📖 討伐指南\n"
-                + "• 刷題答對：每題自動攻擊魔王（連擊 3 題以上有機率觸發 1.85× 暴擊！）\n"
+        guideTv.setText(String.format(Locale.US, "📖 討伐指南\n"
+                + "• 刷題答對：每題自動攻擊魔王（連擊 3 題以上有機率觸發 %.2f× 暴擊！）\n"
                 + "• 複習里程碑：勾選考前清單 (-18 HP) 與拍錯題入圖庫 (-15 HP)\n"
-                + "• 討伐成功獎勵：+100~180 電能幣 ＋ 盲盒抽獎券 ×1 ＋ +55~100 EXP，並解鎖更強 Lv. 魔王！");
+                + "• 討伐成功獎勵：+100~180 電能幣 ＋ 盲盒抽獎券 ×1 ＋ +55~100 EXP，並解鎖更強 Lv. 魔王！", totalCritMult));
         guideTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         guideTv.setLineSpacing(dp(activity, 3), 1f);
         guideTv.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
@@ -2111,12 +2112,18 @@ public final class FunArcadeSheets {
                 float dy = touchStart[3] + (ev.getY() - touchStart[1]) / h;
                 previewPet.setDecorOffsetLocal(selectedDragBit[0], dx, dy);
                 return true;
-            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+            } else if (act == android.view.MotionEvent.ACTION_CANCEL) {
+                previewPet.setDecorOffsetLocal(selectedDragBit[0], touchStart[2], touchStart[3]);
+                if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
+                return true;
+            } else if (act == android.view.MotionEvent.ACTION_UP) {
                 float dx = touchStart[2] + (ev.getX() - touchStart[0]) / w;
                 float dy = touchStart[3] + (ev.getY() - touchStart[1]) / h;
-                PetPowerupManager.setDecorOffset(activity, selectedDragBit[0], dx, dy);
                 if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
-                if (onUpdated != null) onUpdated.run();
+                if (Math.abs(dx - touchStart[2]) > 0.001f || Math.abs(dy - touchStart[3]) > 0.001f) {
+                    PetPowerupManager.setDecorOffset(activity, selectedDragBit[0], dx, dy);
+                    if (onUpdated != null) onUpdated.run();
+                }
                 return true;
             }
             return false;

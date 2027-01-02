@@ -160,7 +160,7 @@ public final class UpdateChecker {
             }
         } catch (Throwable ignored) {
         }
-        return "2.0.2";
+        return "2.0.3";
     }
 
     public static boolean isForceUpdateShowing() {
@@ -377,7 +377,8 @@ public final class UpdateChecker {
 
         if (!forceNetwork) {
             long lastCheck = prefs.getLong(KEY_LAST_CHECK_MS, 0L);
-            if (System.currentTimeMillis() - lastCheck < RESUME_CHECK_COOLDOWN_MS) {
+            long elapsed = System.currentTimeMillis() - lastCheck;
+            if (elapsed >= 0L && elapsed < RESUME_CHECK_COOLDOWN_MS) {
                 notifyDone.run();
                 return;
             }
@@ -426,6 +427,7 @@ public final class UpdateChecker {
                 List<String[]> tagAndBodies = new ArrayList<>();
                 String respEtag = null;
                 boolean fromListEndpoint = false;
+                boolean listParseFailed = false;
 
                 if (code == 200) {
                     respEtag = conn.getHeaderField("ETag");
@@ -453,16 +455,26 @@ public final class UpdateChecker {
                     } catch (Throwable ignored) {
                         bestJson = null;
                         tagAndBodies.clear();
+                        listParseFailed = true;
                     }
                 }
 
                 if (bestJson == null) {
-                    JSONObject fallbackJson = fetchLatestReleaseFallback(currentVersion);
-                    if (fallbackJson == null) {
-                        if (manual && code != 200) {
+                    if (code == 403 || code == 429) {
+                        if (manual) {
                             final int finalCode = code;
                             mainHandler.post(() -> showToastSafe(activityRef.get(),
-                                    "檢查更新失敗（HTTP " + finalCode + "）"));
+                                    "GitHub API 請求過於頻繁（HTTP " + finalCode + "），請稍後再試"));
+                        }
+                        return;
+                    }
+                    JSONObject fallbackJson = fetchLatestReleaseFallback(currentVersion);
+                    if (fallbackJson == null) {
+                        if (manual && (code != 200 || listParseFailed)) {
+                            final String msg = listParseFailed
+                                    ? "解析更新資訊失敗，請稍後再試"
+                                    : ("檢查更新失敗（HTTP " + code + "）");
+                            mainHandler.post(() -> showToastSafe(activityRef.get(), msg));
                         } else if (manual) {
                             mainHandler.post(() -> showToastSafe(activityRef.get(),
                                     "目前已是最新版本（v" + currentVersion + "）"));
@@ -489,6 +501,9 @@ public final class UpdateChecker {
                 }
                 if (fromListEndpoint && respEtag != null && !respEtag.trim().isEmpty()) {
                     metaEditor.putString(KEY_LAST_ETAG, respEtag.trim());
+                } else if (!fromListEndpoint) {
+                    // Do not let a stale list ETag trap future checks on a 1-version fallback body
+                    metaEditor.remove(KEY_LAST_ETAG);
                 }
                 metaEditor.apply();
 
@@ -523,25 +538,39 @@ public final class UpdateChecker {
 
                 String downloadUrl = resolveApkDownloadUrl(bestJson, tagName, latestBody, htmlUrl);
                 DiffSummary diff = aggregateVersionDiffNotes(currentVersion, tagName, tagAndBodies);
-                List<ReleaseHighlight> highlights = parseReleaseHighlights(diff.aggregatedBody);
+                int prevDiffCount = cachedReqFromVer.equals(currentVersion)
+                        ? prefs.getInt(KEY_REQ_DIFF_COUNT, 1) : 1;
+                boolean keepRicherCache = !fromListEndpoint
+                        && tagName.equals(cachedReqTag)
+                        && cachedReqFromVer.equals(currentVersion)
+                        && prevDiffCount > diff.versionCount;
+                String bodyToUse = keepRicherCache ? prefs.getString(KEY_REQ_BODY, diff.aggregatedBody) : diff.aggregatedBody;
+                int diffCountToUse = keepRicherCache ? prevDiffCount : diff.versionCount;
+                List<ReleaseHighlight> highlights = parseReleaseHighlights(bodyToUse);
                 String displayTag = formatDisplayTag(tagName);
                 String conciseSubtitle;
-                if (diff.versionCount > 1) {
+                if (keepRicherCache) {
+                    conciseSubtitle = prefs.getString(KEY_REQ_SUBTITLE, extractReleaseSubtitle(releaseTitle));
+                } else if (diff.versionCount > 1 && diff.uniqueItemCount > 0) {
                     conciseSubtitle = "已比對 v" + currentVersion + " → " + displayTag
                             + "（跨 " + diff.versionCount + " 版・" + diff.uniqueItemCount + " 項新增與優化）";
                 } else {
                     conciseSubtitle = extractReleaseSubtitle(releaseTitle);
                 }
-                saveCachedRequiredUpdate(prefs, tagName, conciseSubtitle, diff.aggregatedBody,
-                        downloadUrl, currentVersion, diff.versionCount);
+                if (!keepRicherCache) {
+                    saveCachedRequiredUpdate(prefs, tagName, conciseSubtitle, bodyToUse,
+                            downloadUrl, currentVersion, diffCountToUse);
+                }
 
                 handedToSheet = true;
+                final String finalSub = conciseSubtitle;
+                final int finalDiffCount = diffCountToUse;
                 mainHandler.post(() -> {
                     Activity act = activityRef.get();
                     if (act != null && !act.isFinishing() && !act.isDestroyed()) {
                         CHECK_IN_FLIGHT.set(false);
                         showUpdateSheet(act, currentVersion, tagName,
-                                conciseSubtitle, highlights, downloadUrl, diff.versionCount, onFinished);
+                                finalSub, highlights, downloadUrl, finalDiffCount, onFinished);
                     } else {
                         CHECK_IN_FLIGHT.set(false);
                         if (onFinished != null) onFinished.run();
@@ -691,8 +720,10 @@ public final class UpdateChecker {
 
             if (trimmed.startsWith("#")) {
                 String headingText = trimmed.replaceFirst("^#+\\s*", "").trim();
-                if (headingText.contains("下載") || headingText.contains("安裝")
-                        || headingText.contains("📥") || headingText.contains("📲")) {
+                if (headingText.contains("直接下載") || headingText.contains("下載連結")
+                        || headingText.contains("下載方式") || headingText.contains("安裝步驟")
+                        || headingText.contains("安裝方式") || headingText.contains("📥")
+                        || headingText.contains("📲")) {
                     skipSection = true;
                 } else {
                     skipSection = false;
@@ -706,12 +737,15 @@ public final class UpdateChecker {
 
             if (skipSection) continue;
             if (trimmed.startsWith(">") || trimmed.startsWith("👉")) continue;
-            if (trimmed.contains("http://") || trimmed.contains("https://") || trimmed.contains(".apk")) continue;
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                current = null;
+                continue;
+            }
 
             Matcher numMatcher = NUMBERED_ITEM_PATTERN.matcher(trimmed);
             if (numMatcher.matches()) {
                 String clean = stripMarkdown(numMatcher.group(1));
-                if (!clean.isEmpty()) {
+                if (!clean.isEmpty() && !clean.startsWith("http://") && !clean.startsWith("https://")) {
                     String[] split = splitLeadingEmoji(clean);
                     int colon = split[1].indexOf('：');
                     if (colon > 1 && colon < 48) {
@@ -721,6 +755,8 @@ public final class UpdateChecker {
                         current = new ReleaseHighlight(split[0], split[1]);
                     }
                     items.add(current);
+                } else {
+                    current = null;
                 }
                 continue;
             }
@@ -728,10 +764,13 @@ public final class UpdateChecker {
             Matcher bulletMatcher = BULLET_ITEM_PATTERN.matcher(trimmed);
             if (bulletMatcher.matches()) {
                 String clean = stripMarkdown(bulletMatcher.group(1));
-                if (clean.isEmpty()) continue;
+                if (clean.isEmpty() || clean.startsWith("http://") || clean.startsWith("https://")) {
+                    current = null;
+                    continue;
+                }
 
                 boolean isIndented = raw.startsWith("  ") || raw.startsWith("\t");
-                if (current != null && (isIndented || !hasLeadingEmoji(clean))) {
+                if (current != null && isIndented) {
                     if (current.desc.length() > 0) {
                         current.desc.append('\n');
                     }
@@ -751,7 +790,7 @@ public final class UpdateChecker {
             }
 
             String clean = stripMarkdown(trimmed);
-            if (!clean.isEmpty()) {
+            if (!clean.isEmpty() && !clean.startsWith("http://") && !clean.startsWith("https://")) {
                 if (current != null) {
                     if (current.desc.length() > 0) current.desc.append('\n');
                     current.desc.append(clean);
@@ -1471,7 +1510,8 @@ public final class UpdateChecker {
                                          DownloadCompleteCallback completeCb) {
         HttpURLConnection conn = null;
         File finalApk = ApkFileProvider.getUpdateApkFile(appContext);
-        File partFile = new File(finalApk.getParentFile(), finalApk.getName() + ".part");
+        File partFile = new File(finalApk.getParentFile(),
+                finalApk.getName() + "." + java.util.UUID.randomUUID().toString() + ".part");
         try {
             if (partFile.exists()) {
                 //noinspection ResultOfMethodCallIgnored
@@ -1582,6 +1622,11 @@ public final class UpdateChecker {
                 return;
             }
 
+            if (cancelled.get()) {
+                //noinspection ResultOfMethodCallIgnored
+                partFile.delete();
+                return;
+            }
             if (finalApk.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 finalApk.delete();
@@ -1750,6 +1795,10 @@ public final class UpdateChecker {
         int dash = cleaned.indexOf('-');
         if (dash >= 0) {
             cleaned = cleaned.substring(0, dash);
+        }
+        int plus = cleaned.indexOf('+');
+        if (plus >= 0) {
+            cleaned = cleaned.substring(0, plus);
         }
         String[] rawParts = cleaned.split("\\.");
         int[] nums = new int[rawParts.length];

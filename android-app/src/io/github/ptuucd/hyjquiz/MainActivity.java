@@ -4582,6 +4582,9 @@ public class MainActivity extends Activity {
 
     void onCloudStateRestored() {
         try {
+            loadUserPreferences();
+            applyAppearanceMode();
+            applyKeepScreenOn();
             updateReminderBadge();
             if (webView != null) {
                 String currentUrl = webView.getUrl();
@@ -4592,6 +4595,7 @@ public class MainActivity extends Activity {
             }
             HYJHomeWidgetProvider.requestUpdate(this);
             HYJTimetableWidgetProvider.requestUpdate(this);
+            HYJMiniWidgetProvider.requestUpdate(this);
         } catch (Throwable ignored) {
         }
     }

@@ -34,6 +34,8 @@ public final class WhatsNewDialog {
     private static final String KEY_DARK_MODE = "dark_mode_enabled";
 
     private static final String[][] UPDATE_NOTES_V120 = {
+            {"🐉", "#FEE2E2", "世界王改版（血量 ÷10・答題無限攻擊）",
+                    "取消每日次數限制，改為每答 1 題自動累積 1 次攻擊機會（支援連擊）；Lv.1 血量調降為 10 萬，App 版傷害依電寶等級加成（50 + (等級-1) × 10）。"},
             {"🆕", "#DBEAFE", "更新視窗跨版本差異總覽",
                     "自動比對目前安裝版本與最新版本，跨版本更新一次列出中間所有新增功能並自動去重，不怕漏看改版內容。"},
             {"🧪", "#E0F2FE", "超頻實驗室＆互動招式庫",
@@ -41,9 +43,7 @@ public final class WhatsNewDialog {
             {"♻️", "#DCFCE7", "盲盒量子碎片熔爐",
                     "每次抽到重複造型自動獲得 1 片量子碎片，集滿 10／12／15 片可於熔爐兌換指定當期造型。"},
             {"🏠", "#FEF3C7", "秘密基地拖曳排版＋迷你 2×1 小工具",
-                    "新增 4 款牆面／地板材質、家具自由拖曳排版、3 套房型藍圖，與全新精巧 2×1 倒數／連勝桌面小工具。"},
-            {"🐉", "#FEE2E2", "全服世界王共鬥・戰力榜・禮包序號",
-                    "全新全站戰力／討伐排行榜、限時禮包碼兌換，以及全服共用血條世界王（限定外觀「世界王霸主聖輪」App 專屬領取）。"}
+                    "新增 4 款牆面／地板材質、家具自由拖曳排版、3 套房型藍圖，與全新精巧 2×1 倒數／連勝桌面小工具。"}
     };
 
     private static final String[][] APP_EXCLUSIVE_FEATURES = {
@@ -81,7 +81,7 @@ public final class WhatsNewDialog {
             }
         } catch (Throwable ignored) {
         }
-        return 53L;
+        return 54L;
     }
 
     public static void showIfNeeded(Activity activity, Runnable onOpenReminders) {
@@ -235,7 +235,7 @@ public final class WhatsNewDialog {
         body.setPadding(dp(activity, 18), dp(activity, 16), dp(activity, 18), dp(activity, 12));
 
         if (isUpgrade) {
-            body.addView(createGroupHeader(activity, "✨ v" + versionName + " 本次更新亮點", dark));
+            body.addView(createGroupHeader(activity, "✨ v2.0.0–v" + versionName + " 重點更新", dark));
             for (String[] row : UPDATE_NOTES_V120) {
                 body.addView(createFeatureCard(activity, row[0], row[1], row[2], row[3], dark));
             }
@@ -253,7 +253,7 @@ public final class WhatsNewDialog {
             for (String[] row : APP_EXCLUSIVE_FEATURES) {
                 body.addView(createFeatureCard(activity, row[0], row[1], row[2], row[3], dark));
             }
-            TextView secondHeader = createGroupHeader(activity, "✨ v" + versionName + " 最新機能", dark);
+            TextView secondHeader = createGroupHeader(activity, "✨ v2.0.0–v" + versionName + " 最新機能", dark);
             LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             shLp.topMargin = dp(activity, 8);

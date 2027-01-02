@@ -37,7 +37,8 @@ public final class PowerupSheets {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         FunArcadeManager.ensureInitialized(activity);
 
-        final Dialog sheet = new Dialog(activity);
+        final Dialog sheet = new Dialog(activity,
+                dark ? android.R.style.Theme_Material_Dialog : android.R.style.Theme_Material_Light_Dialog);
         sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
         if (sheet.getWindow() != null) {
             sheet.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -374,13 +375,14 @@ public final class PowerupSheets {
         });
 
         rebuildRef[0].run();
-        sheet.setContentView(root);
+        sheet.setContentView(BottomSheetDragHelper.wrap(sheet, root, true));
         Window w = sheet.getWindow();
         if (w != null) {
             w.setGravity(Gravity.BOTTOM);
             int maxH = (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.88f);
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, maxH);
         }
+        BottomSheetDragHelper.bindAutoDismissOnDestroy(activity, sheet);
         sheet.show();
     }
 

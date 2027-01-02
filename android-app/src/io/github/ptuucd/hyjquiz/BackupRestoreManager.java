@@ -492,10 +492,22 @@ public final class BackupRestoreManager {
 
                 // Fresh install onSessionResume sets totalCheckInDays=1, bestStreak=1, totalExp=15 (day-1 check-in bonus).
                 // Require progress genuinely beyond fresh-install launch defaults so reinstalls auto-restore cleanly!
+                SharedPreferences pwSp = ctx.getSharedPreferences("hyj_pet_powerup_prefs", Context.MODE_PRIVATE);
+                boolean hasPowerupData = pwSp.getInt("quantum_shards", 0) > 0
+                        || pwSp.getInt("chip_lv_crit", 0) > 0
+                        || pwSp.getInt("chip_lv_coin", 0) > 0
+                        || pwSp.getInt("chip_lv_exp", 0) > 0
+                        || (pwSp.getInt("owned_skills_mask", 1) & ~1) != 0
+                        || (pwSp.getInt("owned_room_themes_mask", 1) & ~1) != 0
+                        || !"{}".equals(pwSp.getString("decor_offsets_json", "{}").trim())
+                        || !pwSp.getString("room_blueprint_0", "").trim().isEmpty()
+                        || !pwSp.getString("room_blueprint_1", "").trim().isEmpty()
+                        || !pwSp.getString("room_blueprint_2", "").trim().isEmpty();
                 if (pet.level > 1 || pet.totalExp > 15 || stats.totalCheckInDays > 1 || stats.bestStreak > 1
                         || stats.totalMinutes > 0 || lootCount > 0 || badgeCount > 0
                         || countdownCount > 0 || noteCount > 0 || passiveDecorMask > 0
-                        || passiveBossKills > 0 || passiveFreeCandy > 0 || passiveGachaTickets > 1) {
+                        || passiveBossKills > 0 || passiveFreeCandy > 0 || passiveGachaTickets > 1
+                        || hasPowerupData) {
                     meaningful = true;
                 }
             }
@@ -669,7 +681,7 @@ public final class BackupRestoreManager {
         JSONObject root = new JSONObject();
         root.put("format", FORMAT_ID);
         root.put("schemaVersion", SCHEMA_VERSION);
-        root.put("appVersion", appVersion != null ? appVersion : "2.0.2");
+        root.put("appVersion", appVersion != null ? appVersion : "2.0.3");
         root.put("exportedAt", exportedAtMs);
         root.put("ownerHint", ownerHint != null ? ownerHint : "已綁定帳號");
         root.put("ownerTag", ownerTag);

@@ -65,7 +65,8 @@ public class HYJMiniWidgetProvider extends AppWidgetProvider {
                 if (list != null && !list.isEmpty()) {
                     StudyHubStore.CountdownItem first = list.get(0);
                     String rawTitle = DiscordMarkdown.strip(first.title != null ? first.title : "段考");
-                    examTitle = "⚡ " + (rawTitle.length() > 10 ? rawTitle.substring(0, 10) : rawTitle);
+                    int cpCount = rawTitle.codePointCount(0, rawTitle.length());
+                    examTitle = "⚡ " + (cpCount > 10 ? rawTitle.substring(0, rawTitle.offsetByCodePoints(0, 10)) : rawTitle);
                     int days = first.daysRemainingFrom(Calendar.getInstance());
                     daysText = days <= 0 ? "今天" : ("D-" + days);
                 }

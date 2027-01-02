@@ -428,8 +428,10 @@ public class EEPetView extends View {
         int idx = decorBitIndex(bitFlag);
         if (idx < 0) return;
         this.customDecorOffsetsOverride = true;
-        decorOffsetX[idx] = Math.max(-0.45f, Math.min(0.45f, dxFrac));
-        decorOffsetY[idx] = Math.max(-0.40f, Math.min(0.40f, dyFrac));
+        float safeDx = (Float.isNaN(dxFrac) || Float.isInfinite(dxFrac)) ? 0f : dxFrac;
+        float safeDy = (Float.isNaN(dyFrac) || Float.isInfinite(dyFrac)) ? 0f : dyFrac;
+        decorOffsetX[idx] = Math.max(-0.45f, Math.min(0.45f, safeDx));
+        decorOffsetY[idx] = Math.max(-0.40f, Math.min(0.40f, safeDy));
         if (!offscreenMode) {
             invalidate();
         }
@@ -451,8 +453,10 @@ public class EEPetView extends View {
                 int bit = 1 << i;
                 org.json.JSONArray arr = obj.optJSONArray(String.valueOf(bit));
                 if (arr != null && arr.length() >= 2) {
-                    decorOffsetX[i] = Math.max(-0.45f, Math.min(0.45f, (float) arr.optDouble(0, 0.0)));
-                    decorOffsetY[i] = Math.max(-0.40f, Math.min(0.40f, (float) arr.optDouble(1, 0.0)));
+                    float rawX = (float) arr.optDouble(0, 0.0);
+                    float rawY = (float) arr.optDouble(1, 0.0);
+                    decorOffsetX[i] = (Float.isNaN(rawX) || Float.isInfinite(rawX)) ? 0f : Math.max(-0.45f, Math.min(0.45f, rawX));
+                    decorOffsetY[i] = (Float.isNaN(rawY) || Float.isInfinite(rawY)) ? 0f : Math.max(-0.40f, Math.min(0.40f, rawY));
                 }
             }
         } catch (Throwable ignored) {
@@ -2153,8 +2157,8 @@ public class EEPetView extends View {
 
     // 17: 🐉 世界王霸主聖輪 (World Boss Exclusive) — Twin obsidian-crimson dragon-scale rings + orbiting sovereign fangs
     private void drawWorldBossSovereignHalo(Canvas c, float cx, float cy, float bw, float bh, float unit) {
-        float rOuter = Math.max(bw, bh) * 0.88f;
-        float rInner = Math.max(bw, bh) * 0.66f;
+        float rOuter = Math.max(bw, bh) * 0.78f;
+        float rInner = Math.max(bw, bh) * 0.59f;
         float pulse = 0.72f + 0.28f * (float) Math.sin(phase * 2f);
 
         // Deep crimson outer aura glow
@@ -4084,8 +4088,12 @@ public class EEPetView extends View {
             sparkPaint.setColor(Color.argb(a, 254, 240, 138));
             for (int i = 0; i < 8; i++) {
                 double ang = (i * Math.PI / 4.0) + burst * 1.2f;
-                float sx = cx + (float) Math.cos(ang) * ringR * 1.15f;
-                float sy = cy + (float) Math.sin(ang) * ringR * 1.15f;
+                float cos = (float) Math.cos(ang);
+                float sin = (float) Math.sin(ang);
+                c.drawLine(cx + cos * ringR * 0.45f, cy + sin * ringR * 0.45f,
+                        cx + cos * ringR * 1.08f, cy + sin * ringR * 1.08f, sparkPaint);
+                float sx = cx + cos * ringR * 1.15f;
+                float sy = cy + sin * ringR * 1.15f;
                 orbPaint.setColor(i % 2 == 0 ? Color.argb(a, 250, 204, 21) : Color.argb(a, 192, 132, 252));
                 drawFourPointStar(c, sx, sy, unit * 0.032f * alphaFrac, orbPaint);
             }
